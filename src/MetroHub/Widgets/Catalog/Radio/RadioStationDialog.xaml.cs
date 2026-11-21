@@ -930,6 +930,15 @@ public sealed partial class RadioStationDialog : MetroDialog
 
     #region Categories Management & Drag-Drop Reordering
 
+    private void OnNewCategoryTextBoxTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (AddCategoryButton == null || NewCategoryNameTextBox == null) return;
+        bool hasText = !string.IsNullOrWhiteSpace(NewCategoryNameTextBox.Text);
+        AddCategoryButton.SetResourceReference(
+            FrameworkElement.StyleProperty,
+            hasText ? "AccentButtonStyle" : "DefaultButtonStyle");
+    }
+
     private void OnNewCategoryTextBoxKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

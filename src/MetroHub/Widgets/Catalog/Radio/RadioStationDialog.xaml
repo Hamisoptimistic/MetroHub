@@ -10,6 +10,53 @@
                      Width="680"
                      Height="480">
 
+    <dialogs:MetroDialog.Template>
+        <ControlTemplate TargetType="{x:Type dialogs:MetroDialog}">
+            <Border Background="Transparent"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource DialogCornerRadius}"
+                    SnapsToDevicePixels="True">
+                <Grid RenderOptions.ClearTypeHint="Enabled"
+                      controls:ClipHelper.IsCornerClipped="True"
+                      controls:ClipHelper.CornerRadius="{DynamicResource DialogCornerRadius}"
+                      controls:ClipHelper.BorderThickness="1">
+                    <Grid.ColumnDefinitions>
+                        <!-- COLUMN 0: FROSTED ACRYLIC SIDEBAR -->
+                        <ColumnDefinition Width="155" />
+                        <!-- COLUMN 1: OBSIDIAN DARK CONTENT PANEL -->
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- COLUMN 0: ACRYLIC SIDEBAR -->
+                    <Grid Grid.Column="0" Background="Transparent">
+                        <ContentPresenter Content="{TemplateBinding SidebarContent}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- COLUMN 1: OBSIDIAN DARK CONTENT PANEL -->
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource DialogPanelBackground}"
+                            CornerRadius="{DynamicResource DialogCornerRadius}"
+                            RenderOptions.ClearTypeHint="Enabled">
+                        <ContentPresenter />
+                    </Border>
+
+                    <!-- Universal Modal Close [X] Button (Top-Right Chrome Overlay) -->
+                    <Button x:Name="PART_CloseButton"
+                            Grid.Column="1"
+                            Style="{DynamicResource ModalDismissButtonStyle}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,10,10,0"
+                            Panel.ZIndex="100"
+                            ToolTip="Close (Esc)" />
+                </Grid>
+            </Border>
+        </ControlTemplate>
+    </dialogs:MetroDialog.Template>
+
     <Window.Resources>
         <DrawingImage x:Key="RadioVectorImage" po:Freeze="True">
             <DrawingImage.Drawing>
@@ -417,33 +464,30 @@
     </dialogs:MetroDialog.SidebarContent>
 
     <!-- Dark Obsidian Form Content Slot -->
-    <Grid>
+    <Grid Margin="24,14,24,20">
         <Grid.RowDefinitions>
+            <!-- Row 0: Top Title Bar Row with Centered Tabs -->
+            <RowDefinition Height="Auto" />
+            <!-- Row 1: Dialog Content Body -->
             <RowDefinition Height="*" />
+            <!-- Row 2: Dialog Footer -->
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Body: Radio Station Form -->
-        <Grid Grid.Row="0">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+        <!-- Top Title Bar Row: Centered MetroTabStrip (36px right margin for [X] close button clearance) -->
+        <Grid Grid.Row="0" Margin="0,0,36,16">
+            <controls:MetroTabStrip x:Name="RadioModeTabSelector"
+                                    SelectedIndex="0"
+                                    SelectionChanged="OnRadioTabSelectionChanged"
+                                    HorizontalAlignment="Center">
+                <ListBoxItem Content="Search" Style="{StaticResource MetroTabStripItemStyle}" />
+                <ListBoxItem Content="Custom URL" Style="{StaticResource MetroTabStripItemStyle}" />
+                <ListBoxItem Content="Categories" Style="{StaticResource MetroTabStripItemStyle}" />
+            </controls:MetroTabStrip>
+        </Grid>
 
-                        <!-- Three-Tab MetroTabStrip Selector -->
-                        <controls:MetroTabStrip x:Name="RadioModeTabSelector"
-                                                Grid.Row="0"
-                                                SelectedIndex="0"
-                                                SelectionChanged="OnRadioTabSelectionChanged"
-                                                Margin="0,0,0,16"
-                                                HorizontalAlignment="Left">
-                            <ListBoxItem Content="Search" Style="{StaticResource MetroTabStripItemStyle}" />
-                            <ListBoxItem Content="Custom URL" Style="{StaticResource MetroTabStripItemStyle}" />
-                            <ListBoxItem Content="Categories" Style="{StaticResource MetroTabStripItemStyle}" />
-                        </controls:MetroTabStrip>
-
-                        <!-- TAB 1: Search Stations Panel -->
-                        <Grid Grid.Row="1" x:Name="RadioSearchPanel" Visibility="Visible">
+        <!-- TAB 1: Search Stations Panel -->
+        <Grid Grid.Row="1" x:Name="RadioSearchPanel" Visibility="Visible">
                             <!-- VIEW 1: Search Input & Results List -->
                             <Grid x:Name="RadioSearchBrowseView" Visibility="Visible">
                                 <Grid.RowDefinitions>
@@ -708,38 +752,70 @@
                         <!-- TAB 2: Direct Stream URL Panel -->
                         <Grid Grid.Row="1" x:Name="RadioDirectPanel" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Audio Stream URL"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Margin="0,0,0,6" />
+                                <Grid>
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Margin" Value="0,0,0,6" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=RadioDirectUrlInput}" Value="">
+                                                    <Setter Property="Margin" Value="0,0,0,16" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+                                    <TextBox x:Name="RadioDirectUrlInput"
+                                             controls:InputHelper.Icon="Link24"
+                                             TextChanged="OnRadioDirectUrlTextChanged"
+                                             KeyDown="OnRadioDirectInputKeyDown" />
+                                    <TextBlock x:Name="RadioDirectUrlWatermark"
+                                               Text="Audio Stream URL..."
+                                               FontSize="{DynamicResource TypeBodyFontSize}"
+                                               FontWeight="Normal"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               IsHitTestVisible="False"
+                                               VerticalAlignment="Center"
+                                               Margin="34,0,10,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=RadioDirectUrlInput}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
 
-                                <TextBox x:Name="RadioDirectUrlInput"
-                                         controls:InputHelper.Icon="Link24"
-                                         TextChanged="OnRadioDirectUrlTextChanged"
-                                         KeyDown="OnRadioDirectInputKeyDown" />
-
-                                <Grid Margin="0,6,0,0" MinHeight="18">
+                                <!-- Probe Status & Validation Message (Accordion Dynamic Push-Down) -->
+                                <Grid x:Name="RadioProbeStatusContainer" Margin="0,0,0,12">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=RadioDirectUrlInput}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Top" Margin="2,1,6,0">
                                         <ui:ProgressRing x:Name="RadioProbeSpinner"
                                                          Width="12" Height="12"
                                                          IsIndeterminate="True"
-                                                         Visibility="Collapsed"
-                                                         Margin="0,0,6,0" />
+                                                         Visibility="Collapsed" />
                                         <ui:SymbolIcon x:Name="RadioProbeIcon"
                                                        Symbol="Checkmark24"
                                                        FontSize="13"
-                                                       Visibility="Collapsed"
-                                                       Margin="0,0,6,0"
-                                                       VerticalAlignment="Center" />
+                                                       Visibility="Collapsed" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1"
                                                x:Name="RadioProbeStatusText"
-                                               Text="Supports MP3/AAC/OGG streams or single-station .pls/.m3u"
                                                FontSize="{DynamicResource TypeCaptionFontSize}"
                                                FontWeight="Normal"
                                                Foreground="{DynamicResource TextSecondaryBrush}"
@@ -747,14 +823,31 @@
                                                VerticalAlignment="Center" />
                                 </Grid>
 
-                                <TextBlock Text="Station Name"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Margin="0,8,0,6" />
-                                <TextBox x:Name="RadioDirectNameInput"
-                                         TextChanged="OnRadioDirectNameTextChanged"
-                                         KeyDown="OnRadioDirectInputKeyDown" />
+                                <Grid>
+                                    <TextBox x:Name="RadioDirectNameInput"
+                                             controls:InputHelper.Icon="Rename20"
+                                             TextChanged="OnRadioDirectNameTextChanged"
+                                             KeyDown="OnRadioDirectInputKeyDown" />
+                                    <TextBlock x:Name="RadioDirectNameWatermark"
+                                               Text="Station Name..."
+                                               FontSize="{DynamicResource TypeBodyFontSize}"
+                                               FontWeight="Normal"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               IsHitTestVisible="False"
+                                               VerticalAlignment="Center"
+                                               Margin="34,0,10,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=RadioDirectNameInput}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
 
                                 <TextBlock x:Name="RadioDirectStatusMessage"
                                            FontSize="{DynamicResource TypeCaptionFontSize}"
@@ -863,6 +956,7 @@
                                                  Text="{Binding NewCategoryName, UpdateSourceTrigger=PropertyChanged}"
                                                  MaxLength="24"
                                                  Height="36"
+                                                 TextChanged="OnNewCategoryTextBoxTextChanged"
                                                  KeyDown="OnNewCategoryTextBoxKeyDown" />
                                         <TextBlock Text="Category name..."
                                                    FontSize="{DynamicResource TypeBodyFontSize}"
@@ -884,11 +978,14 @@
                                         </TextBlock>
                                     </Grid>
 
-                                    <!-- Flat hairline "+ Add" button -->
-                                    <Button Grid.Column="2"
-                                            Content="+ Add"
+                                    <!-- Flat hairline "Add" button (Locked width so accent color switch does not resize button) -->
+                                    <Button x:Name="AddCategoryButton"
+                                            Grid.Column="2"
+                                            Content="Add"
                                             Height="36"
-                                            Padding="16,0"
+                                            Width="72"
+                                            MinWidth="0"
+                                            Padding="0"
                                             Style="{DynamicResource DefaultButtonStyle}"
                                             Command="{Binding AddCategoryCommand}" />
                                 </Grid>
@@ -1257,10 +1354,8 @@
                             </Popup>
                         </Grid>
 
-                    </Grid>
-
                     <!-- Footer: Target Category Selector & Action Button -->
-                    <Grid Grid.Row="1" x:Name="DialogFooterPanel" Margin="0,14,0,0">
+                    <Grid Grid.Row="2" x:Name="DialogFooterPanel" Margin="0,14,0,0">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBlock Text="Category:"
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
