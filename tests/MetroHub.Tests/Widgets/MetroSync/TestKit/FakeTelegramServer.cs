@@ -161,6 +161,10 @@ public sealed class FakeTelegramServer : IAsyncDisposable
                 case "sendMessage": await SendMessageAsync(ctx).ConfigureAwait(false); break;
                 case "sendPhoto": await SendPhotoAsync(ctx).ConfigureAwait(false); break;
                 case "sendDocument": await SendDocumentAsync(ctx).ConfigureAwait(false); break;
+                case "deleteWebhook":
+                    ctx.Response.ContentType = "application/json";
+                    await ctx.Response.WriteAsync("{\"ok\":true,\"result\":true}").ConfigureAwait(false);
+                    break;
                 default: await WriteErrorAsync(ctx, 404, "Not Found").ConfigureAwait(false); break;
             }
         }

@@ -660,4 +660,27 @@ public sealed class MetroSyncOutboundTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public async Task TelegramHttpTransport_SendPhotoAsync_WithProgress_ReportsUploadProgress()
+    {
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var client = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, client);
+
+        using var stream = CreateTestPngStream(100, 100);
+        var progressList = new List<double>();
+        var progress = new SyncProgress(progressList);
+
+        var doc = await transport.SendPhotoAsync(123456789, stream, "Progress test", progress, CancellationToken.None);
+
+        Assert.NotNull(doc);
+        Assert.NotEmpty(progressList);
+        Assert.Contains(1.0, progressList);
+    }
+
+    private sealed class SyncProgress(List<double> sink) : IProgress<double>
+    {
+        public void Report(double value) { lock (sink) sink.Add(value); }
+    }
 }

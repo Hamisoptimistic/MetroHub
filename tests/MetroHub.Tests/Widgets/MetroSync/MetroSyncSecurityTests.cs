@@ -53,10 +53,11 @@ public sealed class MetroSyncSecurityTests
         using var sandbox = new WidgetTestSandbox();
         var security = new MetroSyncSecurity(sandbox.Root);
 
-        bool success = security.TryLoadCredentials(out var creds);
+        bool success = security.TryLoadCredentials(out var creds, out var status);
 
         Assert.False(success);
         Assert.Null(creds);
+        Assert.Equal(CredentialLoadStatus.NotFound, status);
     }
 
     [Fact]
@@ -68,10 +69,11 @@ public sealed class MetroSyncSecurityTests
         Directory.CreateDirectory(sandbox.Root);
         File.WriteAllBytes(security.CredentialsPath, Array.Empty<byte>());
 
-        bool success = security.TryLoadCredentials(out var creds);
+        bool success = security.TryLoadCredentials(out var creds, out var status);
 
         Assert.False(success);
         Assert.Null(creds);
+        Assert.Equal(CredentialLoadStatus.Corrupted, status);
     }
 
     [Fact]
@@ -85,10 +87,11 @@ public sealed class MetroSyncSecurityTests
         byte[] garbage = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04 };
         File.WriteAllBytes(security.CredentialsPath, garbage);
 
-        bool success = security.TryLoadCredentials(out var creds);
+        bool success = security.TryLoadCredentials(out var creds, out var status);
 
         Assert.False(success);
         Assert.Null(creds);
+        Assert.Equal(CredentialLoadStatus.Corrupted, status);
     }
 
     [Fact]

@@ -96,7 +96,9 @@ public sealed class MetroSyncWidgetViewModelTests
         Assert.Equal(50, vm.Items.Count);
         Assert.Equal("Message #11", ((TextPayloadItem)vm.Items[0]).Text);
         Assert.Equal("Message #60", ((TextPayloadItem)vm.Items[^1]).Text);
-        Assert.True(vm.IsConnected);
+        // While polling is in flight with ScriptedTransport (idle wait), IsConnecting is true and IsConnected is false
+        Assert.True(vm.IsConnecting);
+        Assert.False(vm.IsConnected);
     }
 
     [Fact]
@@ -287,9 +289,20 @@ public sealed class MetroSyncWidgetViewModelTests
         vm.InputText = "Failed message";
         await vm.SendCommand.ExecuteAsync(null);
 
-        Assert.NotNull(vm.ErrorMessage);
-        Assert.DoesNotContain(BotToken, vm.ErrorMessage);
-        Assert.Equal("Failed message", vm.InputText);
+        // InputText clears immediately when send begins; failed bubble remains in Items
+        Assert.Empty(vm.InputText);
+        Assert.Equal(1, vm.Items.Count);
+        var failedBubble = Assert.IsType<TextPayloadItem>(vm.Items[0]);
+        Assert.True(failedBubble.HasSendError);
+        Assert.NotNull(failedBubble.SendErrorMessage);
+        Assert.DoesNotContain(BotToken, failedBubble.SendErrorMessage);
+        Assert.False(failedBubble.IsSending);
+
+        // vm.ErrorMessage stays null — error lives on the bubble, not the global bar
+        Assert.Null(vm.ErrorMessage);
+
+        // DismissSendErrorCommand removes the bubble
+        vm.DismissSendErrorCommand.Execute(failedBubble);
         Assert.Empty(vm.Items);
     }
 
@@ -468,10 +481,24 @@ public sealed class MetroSyncWidgetViewModelTests
 
         await vm.AttachFilesCommand.ExecuteAsync(null);
 
-        Assert.NotNull(vm.ErrorMessage);
-        Assert.Single(vm.Items);
-        var item = Assert.IsType<FilePayloadItem>(vm.Items[0]);
-        Assert.Equal("valid.txt", item.FileName);
+        // Large file: a failed pending bubble stays in Items with SendErrorMessage (readable MB limit)
+        // The valid file also sends successfully, so Items.Count == 2
+        Assert.Equal(2, vm.Items.Count);
+
+        // First item (oversized) stays as failed bubble with readable error
+        var failedBubble = Assert.IsType<FilePayloadItem>(vm.Items[0]);
+        Assert.Equal("oversized.iso", failedBubble.FileName);
+        Assert.True(failedBubble.HasSendError);
+        Assert.NotNull(failedBubble.SendErrorMessage);
+        Assert.Contains("MB", failedBubble.SendErrorMessage); // readable MB limit
+
+        // Second item (valid) succeeded
+        var successItem = Assert.IsType<FilePayloadItem>(vm.Items[1]);
+        Assert.Equal("valid.txt", successItem.FileName);
+        Assert.False(successItem.HasSendError);
+
+        // Global vm.ErrorMessage stays null — error is on the bubble
+        Assert.Null(vm.ErrorMessage);
     }
 
     [Fact]
@@ -838,7 +865,9 @@ public sealed class MetroSyncWidgetViewModelTests
         await vm.ConnectAsync(newCredentials);
 
         Assert.True(vm.IsPaired);
-        Assert.True(vm.IsConnected);
+        // Engine is in Connecting state while idle poll is in flight
+        Assert.True(vm.IsConnecting);
+        Assert.False(vm.IsConnected);
         Assert.Single(vm.Items);
         Assert.Equal("Durable message across re-pair", ((TextPayloadItem)vm.Items[0]).Text);
     }
@@ -1383,13 +1412,40 @@ public sealed class MetroSyncWidgetViewModelTests
 
         await vm.InitializationTask;
         Assert.True(vm.IsPaired);
+        // While idle polling is in flight, IsConnecting is true and IsConnected is false
+        Assert.True(vm.IsConnecting);
+        Assert.False(vm.IsConnected);
 
         vm.Pause();
         await Eventually.AssertAsync(() => vm.EngineState == EngineState.Stopped, TimeSpan.FromSeconds(5), "paused stops engine");
         Assert.True(vm.IsPaired);
 
         vm.Resume();
-        await Eventually.AssertAsync(() => vm.IsConnected, TimeSpan.FromSeconds(5), "resume restarts engine");
+        await Eventually.AssertAsync(() => vm.IsConnecting, TimeSpan.FromSeconds(5), "resume restarts engine");
+        Assert.False(vm.IsConnected);
+    }
+
+    [Fact]
+    public async Task EngineState_WhenFirstPollReturns_TransitionsToOnline_AndIsConnectedIsTrue()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        // When the initial poll completes, the engine transitions from Connecting to Online
+        var transport = new ScriptedTransport().ThenReturn();
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        await Eventually.AssertAsync(() => vm.IsConnected, TimeSpan.FromSeconds(5), "engine transitions to Online");
+        Assert.False(vm.IsConnecting);
+        Assert.Equal(EngineState.Online, vm.EngineState);
     }
 
     [Fact]
@@ -1415,5 +1471,639 @@ public sealed class MetroSyncWidgetViewModelTests
         Assert.NotNull(vm.ErrorMessage);
         Assert.True(vm.HasError);
         Assert.DoesNotContain(BotToken, vm.ErrorMessage);
+    }
+
+    // ── New tests covering UX fixes ───────────────────────────────────────────
+
+    private sealed class ProgressCapturingTransport : ITelegramTransport
+    {
+        private readonly List<double> _progressValues = new();
+        public IReadOnlyList<double> ProgressValues => _progressValues;
+
+        public Task<TelegramBotUser> GetMeAsync(CancellationToken ct) =>
+            Task.FromResult(new TelegramBotUser(1, true, "bot", "bot"));
+
+        public Task<IReadOnlyList<RawUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken ct) =>
+            Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => (IReadOnlyList<RawUpdate>)Array.Empty<RawUpdate>(), ct);
+
+        public Task<TelegramFileInfo> GetFileAsync(string fileId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DownloadAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<JsonDocument> SendMessageAsync(long chatId, string text, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":10}}"));
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":11,\"photo\":[{\"file_id\":\"ph1\",\"file_unique_id\":\"u1\",\"width\":100,\"height\":100}]}}"));
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, IProgress<double>? progress, CancellationToken ct)
+        {
+            progress?.Report(0.5);
+            progress?.Report(1.0);
+            lock (_progressValues) { _progressValues.Add(0.5); _progressValues.Add(1.0); }
+            return SendPhotoAsync(chatId, imageStream, caption, ct);
+        }
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":12,\"document\":{\"file_id\":\"doc1\",\"file_name\":\"" + fileName + "\"}}}"));
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, IProgress<double>? progress, CancellationToken ct)
+        {
+            progress?.Report(1.0);
+            lock (_progressValues) { _progressValues.Add(1.0); }
+            return SendDocumentAsync(chatId, documentStream, fileName, caption, ct);
+        }
+    }
+
+    [Fact]
+    public async Task SendCommand_OptimisticBubble_InsertedImmediately_And_Clears_On_Success()
+    {
+        // Verify: InputText clears immediately when send begins; bubble replaces pending item on success
+        using var sandbox = new WidgetTestSandbox();
+        var transport = new ProgressCapturingTransport();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        using var historyStore = new MetroSyncHistoryStore(sandbox.Root);
+        var thumbnails = new MetroSyncThumbnails(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            historyStore: historyStore,
+            thumbnails: thumbnails,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        vm.InputText = "Hello optimistic";
+        await vm.SendCommand.ExecuteAsync(null);
+
+        // After success: exactly 1 item (the confirmed sent item), InputText is empty
+        Assert.Empty(vm.InputText);
+        Assert.Null(vm.ErrorMessage);
+        Assert.Equal(1, vm.Items.Count);
+        var sent = Assert.IsType<TextPayloadItem>(vm.Items[0]);
+        Assert.True(sent.IsOutgoing);
+        Assert.False(sent.IsSending);
+        Assert.False(sent.HasSendError);
+    }
+
+    [Fact]
+    public async Task SendCommand_InFlight_NewInputTextNotWiped()
+    {
+        // Typing new text while send is in flight must NOT be wiped when send finishes
+        using var sandbox = new WidgetTestSandbox();
+        var sendStartedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSendTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var transport = new ScriptedTransport();
+        // The ScriptedTransport.SendMessageAsync returns immediately; we need a custom one
+        // We'll use a delayed transport via a custom minimal ITelegramTransport
+        var slowTransport = new SlowSendTransport(sendStartedTcs, releaseSendTcs);
+
+        var security = new MetroSyncSecurity(sandbox.Root);
+        using var historyStore = new MetroSyncHistoryStore(sandbox.Root);
+        var thumbnails = new MetroSyncThumbnails(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            historyStore: historyStore,
+            thumbnails: thumbnails,
+            transport: slowTransport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        vm.InputText = "First message";
+        var sendTask = vm.SendCommand.ExecuteAsync(null);
+
+        // Wait for send to start
+        await sendStartedTcs.Task;
+
+        // Type a new message while first is in flight
+        vm.InputText = "Second message typed while first sends";
+
+        // Let first send complete
+        releaseSendTcs.SetResult(true);
+        await sendTask;
+
+        // The new InputText must NOT be wiped by the first send's completion
+        Assert.Equal("Second message typed while first sends", vm.InputText);
+    }
+
+    private sealed class SlowSendTransport : ITelegramTransport
+    {
+        private readonly TaskCompletionSource<bool> _startedTcs;
+        private readonly TaskCompletionSource<bool> _releaseTcs;
+
+        public SlowSendTransport(TaskCompletionSource<bool> startedTcs, TaskCompletionSource<bool> releaseTcs)
+        {
+            _startedTcs = startedTcs;
+            _releaseTcs = releaseTcs;
+        }
+
+        public Task<TelegramBotUser> GetMeAsync(CancellationToken ct) =>
+            Task.FromResult(new TelegramBotUser(1, true, "bot", "bot"));
+
+        public Task<IReadOnlyList<RawUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken ct) =>
+            Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => (IReadOnlyList<RawUpdate>)Array.Empty<RawUpdate>(), ct);
+
+        public Task<TelegramFileInfo> GetFileAsync(string fileId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DownloadAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct) => throw new NotSupportedException();
+
+        public async Task<JsonDocument> SendMessageAsync(long chatId, string text, CancellationToken ct)
+        {
+            _startedTcs.TrySetResult(true);
+            await _releaseTcs.Task.WaitAsync(ct);
+            return JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":1}}");
+        }
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":2,\"photo\":[{\"file_id\":\"p1\",\"file_unique_id\":\"u1\",\"width\":1,\"height\":1}]}}"));
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":3,\"document\":{\"file_id\":\"d1\",\"file_name\":\"" + fileName + "\"}}}"));
+    }
+
+    [Fact]
+    public async Task CancelSendCommand_RemovesPendingBubbleFromItems()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var sendStartedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSendTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowTransport = new SlowSendTransport(sendStartedTcs, releaseSendTcs);
+
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: slowTransport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        vm.InputText = "Cancel me";
+        var sendTask = vm.SendCommand.ExecuteAsync(null);
+        await sendStartedTcs.Task;
+
+        // Cancel the pending item
+        Assert.Equal(1, vm.Items.Count);
+        vm.CancelSendCommand.Execute(vm.Items[0]);
+
+        // Let send try to proceed (it's already cancelling)
+        releaseSendTcs.SetResult(true);
+        await sendTask;
+
+        // Cancelled pending bubble must be removed from Items
+        Assert.Empty(vm.Items);
+    }
+
+    [Fact]
+    public async Task RetrySendCommand_SucceedsInPlace_OnFailedTextBubble()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        // First send fails, second succeeds
+        int sendCallCount = 0;
+        var transport = new ConditionalTransport(() =>
+        {
+            int call = Interlocked.Increment(ref sendCallCount);
+            if (call == 1) throw new TelegramApiException(500, $"Internal error for {BotToken}");
+            return JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":42}}");
+        });
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        vm.InputText = "Will fail then retry";
+        await vm.SendCommand.ExecuteAsync(null);
+
+        // After failure: failed bubble in Items
+        Assert.Equal(1, vm.Items.Count);
+        var failedBubble = Assert.IsType<TextPayloadItem>(vm.Items[0]);
+        Assert.True(failedBubble.HasSendError);
+        Assert.DoesNotContain(BotToken, failedBubble.SendErrorMessage);
+
+        // Retry in-place succeeds
+        await vm.RetrySendCommand.ExecuteAsync(failedBubble);
+
+        Assert.Equal(1, vm.Items.Count);
+        var retriedItem = Assert.IsType<TextPayloadItem>(vm.Items[0]);
+        Assert.False(retriedItem.HasSendError);
+        Assert.False(retriedItem.IsSending);
+        Assert.True(retriedItem.IsOutgoing);
+    }
+
+    private sealed class ConditionalTransport : ITelegramTransport
+    {
+        private readonly Func<JsonDocument> _sendMessageFactory;
+
+        public ConditionalTransport(Func<JsonDocument> sendMessageFactory)
+            => _sendMessageFactory = sendMessageFactory;
+
+        public Task<TelegramBotUser> GetMeAsync(CancellationToken ct) =>
+            Task.FromResult(new TelegramBotUser(1, true, "bot", "bot"));
+
+        public Task<IReadOnlyList<RawUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken ct) =>
+            Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => (IReadOnlyList<RawUpdate>)Array.Empty<RawUpdate>(), ct);
+
+        public Task<TelegramFileInfo> GetFileAsync(string fileId, CancellationToken ct) => throw new NotSupportedException();
+        public Task DownloadAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<JsonDocument> SendMessageAsync(long chatId, string text, CancellationToken ct) =>
+            Task.FromResult(_sendMessageFactory());
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":2,\"photo\":[{\"file_id\":\"p1\",\"file_unique_id\":\"u1\",\"width\":1,\"height\":1}]}}"));
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":3,\"document\":{\"file_id\":\"d1\",\"file_name\":\"" + fileName + "\"}}}"));
+    }
+
+    [Fact]
+    public async Task IsFatalEngineError_Unauthorized_DisablesCanSendAndCanAttachFiles()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var transport = new ScriptedTransport()
+            .ThenThrow(new TelegramApiException(401, "Unauthorized"));
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+        await Eventually.AssertAsync(() => vm.EngineState == EngineState.Unauthorized, TimeSpan.FromSeconds(5), "unauthorized");
+
+        Assert.True(vm.IsFatalEngineError);
+        Assert.False(vm.CanSend);
+        Assert.False(vm.CanAttachFiles);
+        Assert.False(vm.CanSendClipboardImage);
+        Assert.NotNull(vm.ErrorMessage);
+
+        // DismissError clears ErrorMessage
+        vm.DismissErrorCommand.Execute(null);
+        Assert.Null(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task IsFatalEngineError_Conflict_DisablesCanSendAndCanAttachFiles()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var transport = new ScriptedTransport()
+            .ThenThrow(new TelegramApiException(409, "Conflict: terminated by other getUpdates request"));
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+        await Eventually.AssertAsync(() => vm.EngineState == EngineState.Conflict, TimeSpan.FromSeconds(5), "conflict");
+
+        Assert.True(vm.IsFatalEngineError);
+        Assert.False(vm.CanSend);
+        Assert.False(vm.CanAttachFiles);
+    }
+
+    [Fact]
+    public void OpenFileCommand_OutgoingFile_ExistsLocally_OpensFile()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var filePath = Path.Combine(sandbox.Root, "sent.txt");
+        File.WriteAllText(filePath, "content");
+
+        string? openedPath = null;
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            openFileAction: path => openedPath = path,
+            baseDirectory: sandbox.Root);
+
+        // IsOutgoing == true bypasses the Downloads dir containment check
+        var item = new FilePayloadItem { LocalPath = filePath, IsOutgoing = true };
+        vm.OpenFileCommand.Execute(item);
+
+        Assert.Equal(Path.GetFullPath(filePath), openedPath);
+    }
+
+    [Fact]
+    public void OpenFileCommand_LocalPathMissing_SetsErrorMessage()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        string? openedPath = null;
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            openFileAction: path => openedPath = path,
+            baseDirectory: sandbox.Root);
+
+        var item = new FilePayloadItem { LocalPath = Path.Combine(sandbox.Root, "doesnotexist.txt"), IsOutgoing = true };
+        vm.OpenFileCommand.Execute(item);
+
+        Assert.Null(openedPath);
+        Assert.True(item.HasError);
+    }
+
+    [Fact]
+    public void ShowInFolderCommand_OutgoingFile_ExistsLocally_ShowsInFolder()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var filePath = Path.Combine(sandbox.Root, "shown.txt");
+        File.WriteAllText(filePath, "content");
+
+        string? shownPath = null;
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            showInFolderAction: path => shownPath = path,
+            baseDirectory: sandbox.Root);
+
+        var item = new FilePayloadItem { LocalPath = filePath, IsOutgoing = true };
+        vm.ShowInFolderCommand.Execute(item);
+
+        Assert.Equal(Path.GetFullPath(filePath), shownPath);
+    }
+
+    [Fact]
+    public async Task HistoryStore_UpdateLocalPathAsync_PersistsLocalPath_AcrossReload()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        using var store = new MetroSyncHistoryStore(sandbox.Root);
+
+        var item = new FilePayloadItem
+        {
+            UpdateId = 50,
+            MessageId = 500,
+            FileName = "doc.pdf",
+            FileSize = 1234
+        };
+        await store.AppendAsync(item);
+
+        // Set LocalPath and persist
+        item.LocalPath = Path.Combine(sandbox.Root, "Downloads", "doc.pdf");
+        bool updated = await store.UpdateLocalPathAsync(item);
+        Assert.True(updated);
+
+        // Reload from disk and verify LocalPath survived
+        var loaded = await store.LoadLatestAsync(10);
+        Assert.Single(loaded);
+        var loadedFile = Assert.IsType<FilePayloadItem>(loaded[0]);
+        Assert.Equal(item.LocalPath, loadedFile.LocalPath);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_FileTooLarge_SetsReadableMbErrorMessage()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        // Transport that throws FileTooLargeException for GetFile
+        var transport = new ScriptedTransport();
+        // We need a transport that throws on GetFileAsync (DownloadImageAsync calls downloader which calls GetFileAsync)
+        var failTransport = new FileTooLargeDownloadTransport();
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: failTransport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        var imageItem = new ImagePayloadItem
+        {
+            MessageId = 100,
+            FileId = "big_file_id"
+        };
+
+        await vm.DownloadImageAsync(imageItem);
+
+        // Error must be human-readable, not raw bytes
+        Assert.Equal("Too large for bot download (20 MB limit)", imageItem.ErrorMessage);
+        Assert.False(imageItem.IsDownloading);
+        Assert.False(imageItem.IsDownloaded);
+    }
+
+    private sealed class FileTooLargeDownloadTransport : ITelegramTransport
+    {
+        public Task<TelegramBotUser> GetMeAsync(CancellationToken ct) =>
+            Task.FromResult(new TelegramBotUser(1, true, "bot", "bot"));
+
+        public Task<IReadOnlyList<RawUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken ct) =>
+            Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => (IReadOnlyList<RawUpdate>)Array.Empty<RawUpdate>(), ct);
+
+        public Task<TelegramFileInfo> GetFileAsync(string fileId, CancellationToken ct) =>
+            Task.FromResult(new TelegramFileInfo(fileId, fileId, 20 * 1024 * 1024 + 1, "files/" + fileId));
+
+        public Task DownloadAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct) =>
+            throw new FileTooLargeException(20 * 1024 * 1024);
+
+        public Task<JsonDocument> SendMessageAsync(long chatId, string text, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":1}}"));
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":2,\"photo\":[]}}"));
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":3,\"document\":{\"file_id\":\"d1\",\"file_name\":\"" + fileName + "\"}}}"));
+    }
+
+    [Fact]
+    public async Task Security_CorruptFile_VMSurfaces_ErrorMessage_InsteadOfSilentReset()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+
+        // Write corrupt bytes that DPAPI cannot decrypt
+        Directory.CreateDirectory(sandbox.Root);
+        File.WriteAllBytes(security.CredentialsPath, new byte[] { 0xDE, 0xAD, 0xBE, 0xEF });
+
+        // Verify security layer reports Corrupted
+        bool loaded = security.TryLoadCredentials(out _, out var status);
+        Assert.False(loaded);
+        Assert.Equal(CredentialLoadStatus.Corrupted, status);
+
+        // VM should surface an ErrorMessage, not silently reset to Unpaired with no message
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        Assert.False(vm.IsPaired);
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.Contains("reconnect", vm.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SendPhotoAsync_BitmapSource_FileTooLarge_ReturnsReadableMbMessage()
+    {
+        // Test that FileTooLargeException from EncodeBitmap produces an MB-readable message in the bubble
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        // Create a BitmapSource that will encode to > 10 MB (very large)
+        // We can't actually make 10MB+ in tests reasonably, so test via service directly
+        // Test FileTooLargeException message format
+        var ex = new FileTooLargeException(10 * 1024 * 1024, "Image");
+        Assert.Equal("Image exceeds 10 MB limit.", ex.Message);
+    }
+
+    [Fact]
+    public void FileTooLargeException_FormatsReadableMbMessage()
+    {
+        // 50 MB limit → "File exceeds 50 MB limit."
+        var ex50 = new FileTooLargeException(50 * 1024 * 1024);
+        Assert.Equal("File exceeds 50 MB limit.", ex50.Message);
+
+        // 10 MB image limit → "Image exceeds 10 MB limit."
+        var ex10 = new FileTooLargeException(10 * 1024 * 1024, "Image");
+        Assert.Equal("Image exceeds 10 MB limit.", ex10.Message);
+
+        // 20 MB download limit — exact MB
+        var ex20 = new FileTooLargeException(20 * 1024 * 1024);
+        Assert.Equal("File exceeds 20 MB limit.", ex20.Message);
+    }
+
+    [Fact]
+    public async Task CancelDownloadCommand_CancelsInFlightDownload()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var downloadStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDownload = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var transport = new DelayedDownloadTransport(downloadStarted, releaseDownload);
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        var fileItem = new FilePayloadItem
+        {
+            FileId = "doc_in_flight",
+            FileName = "in_flight.txt",
+            FileSize = 100
+        };
+
+        var downloadTask = vm.DownloadFileCommand.ExecuteAsync(fileItem);
+        await downloadStarted.Task;
+
+        Assert.True(fileItem.IsDownloading);
+
+        // Cancel the download
+        vm.CancelDownloadCommand.Execute(fileItem);
+
+        // Complete the transport
+        releaseDownload.TrySetResult(true);
+        await downloadTask;
+
+        Assert.False(fileItem.IsDownloading);
+        Assert.Null(fileItem.LocalPath);
+        Assert.False(fileItem.IsDownloaded);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_FileTooLarge_DoesNotOpenThumbnail()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var failTransport = new FileTooLargeDownloadTransport();
+        string? openedPath = null;
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: failTransport,
+            openFileAction: p => openedPath = p,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+
+        var imageItem = new ImagePayloadItem
+        {
+            MessageId = 101,
+            FileId = "huge_photo_id",
+            ThumbnailFilePath = Path.Combine(sandbox.Root, "thumb_101.jpg")
+        };
+        Directory.CreateDirectory(sandbox.Root);
+        File.WriteAllBytes(imageItem.ThumbnailFilePath, [1, 2, 3]);
+
+        var result = await vm.DownloadImageAsync(imageItem, openWhenDone: true);
+
+        Assert.Null(result);
+        Assert.Null(openedPath); // Must NOT have opened the thumbnail
+        Assert.Equal("Too large for bot download (20 MB limit)", imageItem.ErrorMessage);
+        Assert.False(imageItem.IsDownloading);
+    }
+
+    private sealed class DelayedDownloadTransport(
+        TaskCompletionSource<bool> startedTcs,
+        TaskCompletionSource<bool> releaseTcs) : ITelegramTransport
+    {
+        public Task<TelegramBotUser> GetMeAsync(CancellationToken ct) =>
+            Task.FromResult(new TelegramBotUser(1, true, "bot", "bot"));
+
+        public Task<IReadOnlyList<RawUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken ct) =>
+            Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => (IReadOnlyList<RawUpdate>)Array.Empty<RawUpdate>(), ct);
+
+        public Task<TelegramFileInfo> GetFileAsync(string fileId, CancellationToken ct) =>
+            Task.FromResult(new TelegramFileInfo(fileId, fileId, 100, "files/" + fileId));
+
+        public async Task DownloadAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct)
+        {
+            startedTcs.TrySetResult(true);
+            await releaseTcs.Task.WaitAsync(ct);
+            destination.Write(new byte[100]);
+        }
+
+        public Task<JsonDocument> SendMessageAsync(long chatId, string text, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":1}}"));
+
+        public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":2}}"));
+
+        public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+            Task.FromResult(JsonDocument.Parse("{\"ok\":true,\"result\":{\"message_id\":3}}"));
     }
 }

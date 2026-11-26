@@ -715,4 +715,36 @@ public sealed class MetroSyncPairingServiceTests
         Assert.Throws<InvalidOperationException>(() => PairingResult.IncorrectPinResult().EnsureSuccess());
         Assert.Throws<InvalidOperationException>(() => PairingResult.FailedResult("custom").EnsureSuccess());
     }
+
+    [Fact]
+    public async Task ClearWebhookAsync_WithValidServer_SendsDeleteWebhookRequest()
+    {
+        await using var server = await FakeTelegramServer.StartAsync();
+        await MetroSyncPairingService.ClearWebhookAsync(FakeTelegramServer.Token, server.BaseAddress);
+        Assert.Equal(1, server.Requests("deleteWebhook"));
+    }
+
+    [Fact]
+    public async Task PairingService_On409Conflict_ReturnsConflictResult()
+    {
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, http);
+
+        server.Chaos.Script("getUpdates", new RespondStatus(409, "Conflict: terminated by other getUpdates request"));
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.FromMilliseconds(10)
+        };
+        var service = new MetroSyncPairingService(MetroSyncSecurity.Default, TimeProvider.System, options);
+
+        var result = await service.WaitForPairingAsync(transport, FakeTelegramServer.Token, "123456", CancellationToken.None);
+
+        Assert.Equal(PairingStatus.Failed, result.Status);
+        Assert.True(result.IsConflict);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("webhook", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
 }

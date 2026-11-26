@@ -66,7 +66,7 @@ public sealed class MetroSyncPresentationTests
     public void FilePayloadItem_FileSizeDisplay_FormatsBytesCorrectly()
     {
         var itemNull = new FilePayloadItem { FileSize = null };
-        Assert.Equal(FormatUtils.FormatBytes(0), itemNull.FileSizeDisplay);
+        Assert.Equal(string.Empty, itemNull.FileSizeDisplay); // null FileSize now returns empty string, not "0 B"
         Assert.False(itemNull.HasError);
         Assert.False(itemNull.IsDownloaded);
 
