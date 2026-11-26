@@ -211,7 +211,11 @@ public sealed class MetroSyncPairingService
         if (trimmed.StartsWith("/start", StringComparison.OrdinalIgnoreCase))
         {
             var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2)
+            bool isStartCommand = parts.Length > 0 &&
+                (parts[0].Equals("/start", StringComparison.OrdinalIgnoreCase) ||
+                 parts[0].StartsWith("/start@", StringComparison.OrdinalIgnoreCase));
+
+            if (!isStartCommand || parts.Length < 2)
             {
                 // Plain "/start" or "/start@bot" with no code attached
                 return false;
@@ -225,8 +229,7 @@ public sealed class MetroSyncPairingService
                 return true;
             }
 
-            code = parts[1].Trim();
-            return true;
+            return false;
         }
 
         // Direct PIN entry: "123456", "123 456", "123-456"
@@ -289,9 +292,17 @@ public sealed class MetroSyncPairingService
             return PairingStepResult.IncorrectPin(fromId, username, receivedCode);
         }
 
+        // Never drop a matching PIN due to clock skew between local PC and Telegram servers.
         if (ValidatePin(receivedCode))
         {
             return PairingStepResult.Success(fromId, chatId, username, firstName);
+        }
+
+        if (PinCreatedAt.HasValue &&
+            TryGetMessageDate(update, out var msgDateUnix) &&
+            msgDateUnix < PinCreatedAt.Value.ToUnixTimeSeconds() - 5)
+        {
+            return PairingStepResult.Ignored();
         }
 
         FailedAttempts++;
@@ -325,6 +336,7 @@ public sealed class MetroSyncPairingService
         FailedAttempts = 0;
 
         var seenUpdates = new HashSet<long>();
+        long pollOffset = 0;
 
         try
         {
@@ -343,8 +355,8 @@ public sealed class MetroSyncPairingService
                 IReadOnlyList<RawUpdate> updates;
                 try
                 {
-                    // Pairing mode never acknowledges updates (offset = 0)
-                    updates = await transport.GetUpdatesAsync(0, _options.PollTimeoutSeconds, ct).ConfigureAwait(false);
+                    // Pairing mode starts at offset = 0 and only advances if Telegram returns a full 100-update page.
+                    updates = await transport.GetUpdatesAsync(pollOffset, _options.PollTimeoutSeconds, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
                 {
@@ -353,24 +365,24 @@ public sealed class MetroSyncPairingService
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode == 409)
                 {
-                    Safe.LogThrottled(ex, "MetroSyncPairingService.Conflict");
+                    TelegramHttpTransport.LogThrottledRedacted(ex, "MetroSyncPairingService.Conflict", botToken);
                     return PairingResult.FailedResult("Another app or webhook is already using this bot.");
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode == 401)
                 {
-                    Safe.Log(ex, "MetroSyncPairingService.Unauthorized");
+                    TelegramHttpTransport.LogRedacted(ex, "MetroSyncPairingService.Unauthorized", botToken);
                     return PairingResult.FailedResult("Token not valid.");
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode == 429)
                 {
-                    Safe.LogThrottled(ex, "MetroSyncPairingService.RateLimited");
+                    TelegramHttpTransport.LogThrottledRedacted(ex, "MetroSyncPairingService.RateLimited", botToken);
                     var delaySeconds = ex.RetryAfterSeconds ?? 1;
                     await Task.Delay(TimeSpan.FromSeconds(delaySeconds), _timeProvider, ct).ConfigureAwait(false);
                     continue;
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode >= 500)
                 {
-                    Safe.LogThrottled(ex, "MetroSyncPairingService.ServerError");
+                    TelegramHttpTransport.LogThrottledRedacted(ex, "MetroSyncPairingService.ServerError", botToken);
                     // Transient server error (e.g. 502 Bad Gateway)
                     var delay = _options.PollDelay > TimeSpan.Zero ? _options.PollDelay : TimeSpan.FromMilliseconds(50);
                     await Task.Delay(delay, _timeProvider, ct).ConfigureAwait(false);
@@ -378,7 +390,7 @@ public sealed class MetroSyncPairingService
                 }
                 catch (Exception ex) when (IsTransient(ex))
                 {
-                    Safe.LogThrottled(ex, "MetroSyncPairingService.TransientError");
+                    TelegramHttpTransport.LogThrottledRedacted(ex, "MetroSyncPairingService.TransientError", botToken);
                     // Transient network / socket / I/O blip
                     var delay = _options.PollDelay > TimeSpan.Zero ? _options.PollDelay : TimeSpan.FromMilliseconds(50);
                     await Task.Delay(delay, _timeProvider, ct).ConfigureAwait(false);
@@ -414,7 +426,7 @@ public sealed class MetroSyncPairingService
                         {
                             // Best-effort confirmation: if Telegram fails to acknowledge outbound confirmation,
                             // do not abort or crash an already verified handshake.
-                            Safe.Log(ex, "MetroSyncPairingService.ConfirmationMessageError");
+                            TelegramHttpTransport.LogRedacted(ex, "MetroSyncPairingService.ConfirmationMessageError", botToken);
                         }
 
                         // Store verified credentials in MetroSyncSecurity vault (credentials.dat)
@@ -429,6 +441,11 @@ public sealed class MetroSyncPairingService
                     }
                 }
 
+                if (updates.Count >= 100)
+                {
+                    pollOffset = updates[^1].UpdateId + 1;
+                }
+
                 if (_options.PollDelay > TimeSpan.Zero)
                 {
                     await Task.Delay(_options.PollDelay, _timeProvider, ct).ConfigureAwait(false);
@@ -439,6 +456,10 @@ public sealed class MetroSyncPairingService
         {
             Safe.Ignore(ex, "MetroSyncPairingService.RunPairingLoopCanceled");
             return PairingResult.CancelledResult();
+        }
+        finally
+        {
+            ActivePin = null;
         }
 
         return PairingResult.CancelledResult();
@@ -547,6 +568,8 @@ public sealed class MetroSyncPairingService
 
         if (!message.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Object) return false;
         if (!from.TryGetProperty("id", out var fromIdProp) || !fromIdProp.TryGetInt64(out fromId)) return false;
+        if (chatId != fromId) return false;
+        if (from.TryGetProperty("is_bot", out var isBotProp) && isBotProp.ValueKind == JsonValueKind.True) return false;
 
         if (from.TryGetProperty("username", out var u) && u.ValueKind == JsonValueKind.String)
             username = u.GetString();
@@ -558,5 +581,14 @@ public sealed class MetroSyncPairingService
             text = t.GetString();
 
         return true;
+    }
+
+    private static bool TryGetMessageDate(RawUpdate update, out long unixSeconds)
+    {
+        unixSeconds = 0;
+        var root = update.Json;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return false;
+        return message.TryGetProperty("date", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt64(out unixSeconds);
     }
 }

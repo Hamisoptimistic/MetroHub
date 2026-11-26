@@ -23,6 +23,7 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
     private readonly ConduitEngineOptions _opt;
     private readonly TimeProvider _time;
     private readonly Channel<MetroSyncMessageItem> _out;
+    private readonly Lock _lifecycleLock = new();
 
     private CancellationTokenSource? _cts;
     private Task? _loop;
@@ -80,13 +81,16 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
 
     public void Start()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (Interlocked.Exchange(ref _started, 1) != 0) return;
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            if (Interlocked.Exchange(ref _started, 1) != 0) return;
 
-        var cts = new CancellationTokenSource();
-        _cts = cts;
-        SetState(EngineState.Connecting);
-        _loop = Task.Run(() => RunAsync(cts.Token)); // Task.Run: never capture a UI sync context
+            var cts = new CancellationTokenSource();
+            _cts = cts;
+            SetState(EngineState.Connecting);
+            _loop = Task.Run(() => RunAsync(cts.Token)); // Task.Run: never capture a UI sync context
+        }
     }
 
     private async Task RunAsync(CancellationToken ct)
@@ -109,6 +113,8 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
 
                     foreach (var update in batch)
                     {
+                        if (ct.IsCancellationRequested) break;
+
                         if (!_gate.IsAllowed(update))
                         {
                             Interlocked.Increment(ref _dropped); // silent: never reply, never log content
@@ -146,21 +152,26 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
                     Safe.Ignore(ex, "ConduitEngine.LoopCanceled");
                     break;
                 }
+                catch (ObjectDisposedException ex) when (ct.IsCancellationRequested)
+                {
+                    Safe.Ignore(ex, "ConduitEngine.LoopDisposed");
+                    break;
+                }
                 catch (TelegramApiException e) when (e.ErrorCode == 401)
                 {
-                    Safe.Log(e, "ConduitEngine.Unauthorized");
+                    TelegramHttpTransport.LogRedacted(e, "ConduitEngine.Unauthorized");
                     SetState(EngineState.Unauthorized); // terminal: token revoked
                     return;
                 }
                 catch (TelegramApiException e) when (e.ErrorCode == 409)
                 {
-                    Safe.LogThrottled(e, "ConduitEngine.Conflict");
+                    TelegramHttpTransport.LogThrottledRedacted(e, "ConduitEngine.Conflict");
                     SetState(EngineState.Conflict); // another poller or an active webhook
                     await Task.Delay(_opt.ConflictDelay, _time, ct).ConfigureAwait(false);
                 }
                 catch (TelegramApiException e)
                 {
-                    Safe.LogThrottled(e, "ConduitEngine.ApiError");
+                    TelegramHttpTransport.LogThrottledRedacted(e, "ConduitEngine.ApiError");
                     SetState(EngineState.Backoff);
                     var wait = e.ErrorCode == 429 && e.RetryAfterSeconds is { } seconds
                         ? TimeSpan.FromSeconds(seconds)
@@ -169,7 +180,7 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
                 }
                 catch (Exception e) when (IsTransient(e))
                 {
-                    Safe.LogThrottled(e, "ConduitEngine.TransientError");
+                    TelegramHttpTransport.LogThrottledRedacted(e, "ConduitEngine.TransientError");
                     SetState(EngineState.Backoff);
                     await Task.Delay(NextBackoff(), _time, ct).ConfigureAwait(false);
                 }
@@ -180,9 +191,13 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
             // normal shutdown (cancellation raised from a delay inside a catch block)
             Safe.Ignore(ex, "ConduitEngine.Shutdown");
         }
+        catch (ObjectDisposedException ex) when (ct.IsCancellationRequested)
+        {
+            Safe.Ignore(ex, "ConduitEngine.ShutdownDisposed");
+        }
         catch (Exception ex)
         {
-            Safe.Log(ex, "ConduitEngine.LoopFaulted");
+            TelegramHttpTransport.LogRedacted(ex, "ConduitEngine.LoopFaulted");
             SetState(EngineState.Faulted);
             throw; // surfaces through Completion
         }
@@ -220,12 +235,17 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return; // idempotent
-
-        StateChanged = null; // 1. stop new notifications
-        OffsetChanged = null;
-        var cts = _cts;
-        var loop = _loop;
+        CancellationTokenSource? cts;
+        Task? loop;
+        lock (_lifecycleLock)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return; // idempotent
+            StateChanged = null; // 1. stop new notifications
+            OffsetChanged = null;
+            cts = _cts;
+            loop = _loop;
+            _cts = null;
+        }
 
         try { cts?.Cancel(); } // 2. aborts the in-flight HTTP read
         catch (ObjectDisposedException ex) { Safe.Ignore(ex, "ConduitEngine.DisposeAsync.Cancel"); }
@@ -238,19 +258,65 @@ public sealed class ConduitEngine : IAsyncDisposable, IDisposable
             catch (Exception ex) { Safe.Ignore(ex, "ConduitEngine.DisposeAsync.Loop"); /* loop faulted or was cancelled: observed here so nothing goes unobserved */ }
         }
 
-        if (exited) cts?.Dispose(); // 4. only after the loop has exited
+        if (exited)
+        {
+            cts?.Dispose(); // 4. only after the loop has exited
+        }
+        else if (cts is not null && loop is not null)
+        {
+            _ = loop.ContinueWith(
+                static (_, state) =>
+                {
+                    try { ((CancellationTokenSource)state!).Dispose(); }
+                    catch (ObjectDisposedException) { }
+                },
+                cts,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
         _out.Writer.TryComplete();  // 5. release readers
         _state = EngineState.Stopped;
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        CancellationTokenSource? cts;
+        Task? loop;
+        lock (_lifecycleLock)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            StateChanged = null;
+            OffsetChanged = null;
+            cts = _cts;
+            loop = _loop;
+            _cts = null;
+        }
 
-        StateChanged = null;
-        OffsetChanged = null;
-        try { _cts?.Cancel(); }
+        try { cts?.Cancel(); }
         catch (ObjectDisposedException ex) { Safe.Ignore(ex, "ConduitEngine.Dispose.Cancel"); }
+
+        if (cts is not null)
+        {
+            if (loop is null || loop.IsCompleted)
+            {
+                cts.Dispose();
+            }
+            else
+            {
+                _ = loop.ContinueWith(
+                    static (_, state) =>
+                    {
+                        try { ((CancellationTokenSource)state!).Dispose(); }
+                        catch (ObjectDisposedException) { }
+                    },
+                    cts,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
 
         _out.Writer.TryComplete();
         _state = EngineState.Stopped;

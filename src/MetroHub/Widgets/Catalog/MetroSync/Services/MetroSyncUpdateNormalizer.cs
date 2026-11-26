@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+using System.IO;
 using System.Text.Json;
 using MetroHub.Core.Services;
 using MetroHub.Widgets.Catalog.MetroSync.Models;
@@ -6,6 +8,35 @@ namespace MetroHub.Widgets.Catalog.MetroSync.Services;
 
 public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
 {
+    private static readonly FrozenSet<string> SafeMediaExtensions = FrozenSet.ToFrozenSet(
+        [".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".tgs"],
+        StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsSafeMediaExtension(string? fileNameOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(fileNameOrPath)) return false;
+        var ext = Path.GetExtension(fileNameOrPath.Trim());
+        return !string.IsNullOrEmpty(ext) && SafeMediaExtensions.Contains(ext);
+    }
+
+    internal static string EnsureSafeMediaFileName(string? fileName, string fallbackFileName, string fallbackExtension)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return fallbackFileName;
+        }
+
+        var sanitized = MetroSyncDownloader.SanitizeFileName(fileName);
+        if (IsSafeMediaExtension(sanitized))
+        {
+            return sanitized;
+        }
+
+        var baseName = Path.GetFileNameWithoutExtension(sanitized);
+        return string.IsNullOrWhiteSpace(baseName)
+            ? fallbackFileName
+            : baseName + fallbackExtension;
+    }
     public MetroSyncMessageItem? Normalize(RawUpdate update, DateTimeOffset receivedAt)
     {
         try
@@ -189,7 +220,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                 IsOutgoing = isOutgoing,
                 ThumbnailFileId = thumbFileId ?? fileId,
                 FileId = fileId,
-                FileName = string.IsNullOrWhiteSpace(fileName) ? "animation.mp4" : fileName,
+                FileName = EnsureSafeMediaFileName(fileName, "animation.mp4", ".mp4"),
                 Caption = caption,
                 IsAnimation = true
             };
@@ -204,8 +235,12 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
             var mimeType = TryGetString(docElem, "mime_type");
             var caption = TryGetString(message, "caption");
 
-            if (string.Equals(mimeType, "image/gif", StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(fileName) && fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)))
+            bool isGifDocument =
+                (!string.IsNullOrEmpty(fileName) && fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) ||
+                (string.Equals(mimeType, "image/gif", StringComparison.OrdinalIgnoreCase) &&
+                 (string.IsNullOrWhiteSpace(fileName) || IsSafeMediaExtension(fileName)));
+
+            if (isGifDocument)
             {
                 var thumbFileId = ExtractThumbFileId(docElem);
                 return new ImagePayloadItem
@@ -216,7 +251,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                     IsOutgoing = isOutgoing,
                     ThumbnailFileId = thumbFileId ?? fileId,
                     FileId = fileId,
-                    FileName = string.IsNullOrWhiteSpace(fileName) ? "animation.gif" : fileName,
+                    FileName = EnsureSafeMediaFileName(fileName, "animation.gif", ".gif"),
                     Caption = caption,
                     IsAnimation = true
                 };

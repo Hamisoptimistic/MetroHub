@@ -618,4 +618,46 @@ public sealed class MetroSyncOutboundTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public async Task SendPhotoAsync_NonSeekableHugeStream_StopsReadingAtLimit()
+    {
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var client = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, client);
+
+        using var sandbox = new WidgetTestSandbox();
+        using var historyStore = new MetroSyncHistoryStore(sandbox.Root);
+        var outbound = new MetroSyncOutboundService(transport, new MetroSyncUpdateNormalizer(), historyStore, new MetroSyncThumbnails(sandbox.Root));
+
+        using var hugeStream = new HugeCountingNonSeekableStream(100L * 1024 * 1024);
+
+        await Assert.ThrowsAsync<FileTooLargeException>(() =>
+            outbound.SendPhotoAsync(123456789, hugeStream));
+
+        Assert.True(hugeStream.TotalRead <= MetroSyncOutboundService.MaxPhotoSizeBytes + 64 * 1024);
+    }
+
+    private sealed class HugeCountingNonSeekableStream(long virtualLength) : Stream
+    {
+        public long TotalRead { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            long remaining = virtualLength - TotalRead;
+            if (remaining <= 0) return 0;
+            int toRead = (int)Math.Min(count, remaining);
+            Array.Fill(buffer, (byte)0x41, offset, toRead);
+            TotalRead += toRead;
+            return toRead;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }

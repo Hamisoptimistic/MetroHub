@@ -49,6 +49,9 @@ public sealed class MetroSyncPairingServiceTests
     [Theory]
     [InlineData("/start")]
     [InlineData("/start@MyBot")]
+    [InlineData("/start invalidpin")]
+    [InlineData("/start 1234567")]
+    [InlineData("/starter 123456")]
     [InlineData("hello world")]
     [InlineData("123")]
     [InlineData("1234567")]
@@ -529,7 +532,7 @@ public sealed class MetroSyncPairingServiceTests
     }
 
     [Fact]
-    public void ValidatePin_TimingSafe_AndChecksExpired()
+    public async Task ValidatePin_TimingSafe_AndChecksExpired()
     {
         using var sandbox = new WidgetTestSandbox();
         var security = new MetroSyncSecurity(sandbox.Root);
@@ -538,16 +541,17 @@ public sealed class MetroSyncPairingServiceTests
         // Before any PIN is active
         Assert.False(service.ValidatePin("123456"));
 
-        // Generate and set active PIN via WaitForPairingAsync reflection or test options
-        var options = new MetroSyncPairingOptions { ExpiryTimeout = TimeSpan.FromMilliseconds(20) };
-        var activeService = new MetroSyncPairingService(security, TimeProvider.System, options);
+        var time = new ManualTimeProvider();
+        var options = new MetroSyncPairingOptions
+        {
+            ExpiryTimeout = TimeSpan.FromMinutes(10),
+            PollDelay = TimeSpan.FromMilliseconds(5)
+        };
+        var activeService = new MetroSyncPairingService(security, time, options);
 
-        // Directly invoke WaitForPairingAsync with a cancelled token just to initialize ActivePin and ExpiresAt
         using var cts = new CancellationTokenSource();
-        cts.Cancel();
-        using var client = TelegramHttpTransport.CreateDedicatedClient();
-        var transport = new TelegramHttpTransport(client, new Uri("https://127.0.0.1"), "token", allowInsecureLoopbackForTests: true);
-        _ = activeService.WaitForPairingAsync(transport, "token", "654321", cts.Token);
+        var transport = new ScriptedTransport();
+        var pairingTask = activeService.WaitForPairingAsync(transport, "token", "654321", cts.Token);
 
         Assert.True(activeService.ValidatePin("654321"));
         Assert.True(activeService.ValidatePin(" 654321 "));
@@ -556,10 +560,148 @@ public sealed class MetroSyncPairingServiceTests
         Assert.False(activeService.ValidatePin(""));
         Assert.False(activeService.ValidatePin(null));
 
-        // Sleep to let it expire
-        Thread.Sleep(30);
+        time.Advance(TimeSpan.FromMinutes(10));
         Assert.True(activeService.IsExpired);
         Assert.False(activeService.ValidatePin("654321")); // Expired PIN returns false!
+
+        cts.Cancel();
+        var result = await pairingTask;
+        Assert.Equal(PairingStatus.Cancelled, result.Status);
+        Assert.Null(activeService.ActivePin);
+    }
+
+    [Fact]
+    public async Task WaitForPairingAsync_PreExistingStaleUpdates_AreIgnoredWithoutLockout()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, http);
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.FromMilliseconds(10),
+            MaxFailedAttempts = 1
+        };
+        var service = new MetroSyncPairingService(security, TimeProvider.System, options);
+
+        const string pin = "246810";
+        const long userId = 777111;
+        long staleDate = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
+
+        // Stale wrong PIN from before pairing started (would lock out if not ignored)
+        server.Enqueue(id => new
+        {
+            update_id = id,
+            message = new
+            {
+                message_id = id,
+                date = staleDate,
+                from = new { id = 999999L, is_bot = false, first_name = "Old" },
+                chat = new { id = 999999L, type = "private" },
+                text = "/start 000000"
+            }
+        });
+
+        var pairingTask = service.WaitForPairingAsync(transport, FakeTelegramServer.Token, pin, CancellationToken.None);
+        server.Enqueue(UpdateBuilder.Text(fromId: userId, text: $"/start {pin}", chatType: "private"));
+
+        var result = await pairingTask;
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(userId, result.UserId);
+        Assert.Equal(0, service.FailedAttempts);
+        Assert.Null(service.ActivePin);
+    }
+
+    [Fact]
+    public async Task WaitForPairingAsync_MatchingPinWithOlderServerTimestamp_StillSucceeds()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, http);
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.FromMilliseconds(10)
+        };
+        var service = new MetroSyncPairingService(security, TimeProvider.System, options);
+
+        const string pin = "847009";
+        const long userId = 777222;
+        long skewedServerDate = DateTimeOffset.UtcNow.AddDays(-30).ToUnixTimeSeconds();
+
+        server.Enqueue(id => new
+        {
+            update_id = id,
+            message = new
+            {
+                message_id = id,
+                date = skewedServerDate,
+                from = new { id = userId, is_bot = false, first_name = "User" },
+                chat = new { id = userId, type = "private" },
+                text = pin
+            }
+        });
+
+        var result = await service.WaitForPairingAsync(transport, FakeTelegramServer.Token, pin, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(userId, result.UserId);
+    }
+
+    [Fact]
+    public async Task WaitForPairingAsync_BotAndChatMismatch_AreIgnoredWithoutLockout()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, http);
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.FromMilliseconds(10),
+            MaxFailedAttempts = 1
+        };
+        var service = new MetroSyncPairingService(security, TimeProvider.System, options);
+
+        const string pin = "135790";
+        const long realUser = 555222;
+
+        var pairingTask = service.WaitForPairingAsync(transport, FakeTelegramServer.Token, pin, CancellationToken.None);
+
+        // Bot sender with valid PIN must be rejected
+        server.Enqueue(id => new
+        {
+            update_id = id,
+            message = new
+            {
+                message_id = id,
+                date = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                from = new { id = 888111L, is_bot = true, first_name = "EvilBot" },
+                chat = new { id = 888111L, type = "private" },
+                text = $"/start {pin}"
+            }
+        });
+
+        // Mismatched chat.id vs from.id with wrong PIN must be ignored
+        server.Enqueue(UpdateBuilder.Text(fromId: 111L, text: "/start 000000", chatType: "private", chatId: 222L));
+
+        // Legitimate private message
+        server.Enqueue(UpdateBuilder.Text(fromId: realUser, text: $"/start {pin}", chatType: "private"));
+
+        var result = await pairingTask;
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(realUser, result.UserId);
+        Assert.Equal(0, service.FailedAttempts);
     }
 
     [Fact]

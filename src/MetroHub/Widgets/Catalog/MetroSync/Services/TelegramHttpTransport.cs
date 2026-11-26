@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using MetroHub.Core.Services;
 
 namespace MetroHub.Widgets.Catalog.MetroSync.Services;
@@ -12,9 +13,13 @@ namespace MetroHub.Widgets.Catalog.MetroSync.Services;
 /// never logs a URL and never puts one into an exception message.
 /// The HttpClient must have an infinite Timeout; per-call deadlines come from CancellationTokens.
 /// </summary>
-public sealed class TelegramHttpTransport : ITelegramTransport
+public sealed partial class TelegramHttpTransport : ITelegramTransport
 {
+    [GeneratedRegex(@"/bot[0-9]+:[A-Za-z0-9_-]+", RegexOptions.IgnoreCase)]
+    private static partial Regex BotUrlTokenRegex();
+
     private readonly HttpClient _http;
+    private readonly string _token;
     private readonly string _apiRoot;
     private readonly string _fileRoot;
 
@@ -29,10 +34,55 @@ public sealed class TelegramHttpTransport : ITelegramTransport
             throw new ArgumentException("Telegram traffic must use HTTPS.", nameof(apiBase));
 
         _http = http;
-        var cleanToken = token.Trim();
+        _token = token.Trim();
         var root = apiBase.GetLeftPart(UriPartial.Authority);
-        _apiRoot = $"{root}/bot{cleanToken}/";
-        _fileRoot = $"{root}/file/bot{cleanToken}/";
+        _apiRoot = $"{root}/bot{_token}/";
+        _fileRoot = $"{root}/file/bot{_token}/";
+    }
+
+    internal static string RedactBotToken(string text, string? botToken = null)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        if (!string.IsNullOrWhiteSpace(botToken))
+        {
+            text = text.Replace(botToken.Trim(), "[REDACTED]", StringComparison.OrdinalIgnoreCase);
+        }
+        return BotUrlTokenRegex().Replace(text, "/bot[REDACTED]");
+    }
+
+    internal static bool ContainsPotentialToken(string? text, string? botToken = null)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        if (!string.IsNullOrWhiteSpace(botToken) &&
+            text.Contains(botToken.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return BotUrlTokenRegex().IsMatch(text);
+    }
+
+    internal static Exception SanitizeException(Exception ex, string? botToken = null)
+    {
+        if (!ContainsPotentialToken(ex.ToString(), botToken))
+        {
+            return ex;
+        }
+
+        return new InvalidOperationException($"[{ex.GetType().Name}] {RedactBotToken(ex.Message, botToken)}");
+    }
+
+    internal static void LogRedacted(Exception ex, string context, string? botToken = null) =>
+        Safe.Log(SanitizeException(ex, botToken), context);
+
+    internal static void LogThrottledRedacted(Exception ex, string throttleKey, string? botToken = null) =>
+        Safe.LogThrottled(SanitizeException(ex, botToken), throttleKey);
+
+    private static Exception? SanitizeInnerException(Exception? inner, string? botToken)
+    {
+        if (inner == null) return null;
+        return ContainsPotentialToken(inner.ToString(), botToken)
+            ? new InvalidOperationException($"[{inner.GetType().Name}] {RedactBotToken(inner.Message, botToken)}")
+            : inner;
     }
 
     /// <summary>The only sanctioned place to construct an HttpClient for Telegram traffic.</summary>
@@ -146,7 +196,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
         catch (HttpRequestException ex)
         {
             // Redact URI to guarantee token never leaks in logs or messages
-            throw new HttpRequestException("HTTP download request failed.", ex.InnerException, ex.StatusCode);
+            throw new HttpRequestException("HTTP download request failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
         }
 
         using (response)
@@ -346,7 +396,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "TelegramHttpTransport.GetUserProfilePhotoBytes");
+            LogRedacted(ex, "TelegramHttpTransport.GetUserProfilePhotoBytes", _token);
             return null;
         }
     }
@@ -427,7 +477,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "TelegramHttpTransport.GetBotPhotoBytes");
+            LogRedacted(ex, "TelegramHttpTransport.GetBotPhotoBytes", _token);
             return null;
         }
     }
@@ -444,7 +494,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
         catch (HttpRequestException ex)
         {
             // Redact URI to guarantee token never leaks in logs or messages
-            throw new HttpRequestException("HTTP request to Telegram API failed.", ex.InnerException, ex.StatusCode);
+            throw new HttpRequestException("HTTP request to Telegram API failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
         }
 
         using (response)
@@ -480,7 +530,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
             }
 
             doc.Dispose();
-            throw new TelegramApiException(code, description, retryAfter);
+            throw new TelegramApiException(code, RedactBotToken(description, _token), retryAfter);
         }
     }
 
@@ -496,7 +546,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
         catch (HttpRequestException ex)
         {
             // Redact URI to guarantee token never leaks in logs or messages
-            throw new HttpRequestException("HTTP request to Telegram API failed.", ex.InnerException, ex.StatusCode);
+            throw new HttpRequestException("HTTP request to Telegram API failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
         }
 
         using (response)
@@ -532,7 +582,7 @@ public sealed class TelegramHttpTransport : ITelegramTransport
             }
 
             doc.Dispose();
-            throw new TelegramApiException(code, description, retryAfter);
+            throw new TelegramApiException(code, RedactBotToken(description, _token), retryAfter);
         }
     }
 

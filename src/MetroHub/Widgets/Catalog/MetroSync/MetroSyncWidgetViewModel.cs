@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -35,9 +36,6 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     public const int InitialHistoryCount = 50;
     public const int MaxTextLength = MetroSyncOutboundService.MaxTextLength;
 
-    [GeneratedRegex(@"/bot[0-9]+:[A-Za-z0-9_-]+", RegexOptions.IgnoreCase)]
-    private static partial Regex BotUrlTokenRegex();
-
     private readonly MetroSyncSecurity _security;
     private readonly MetroSyncHistoryStore _historyStore;
     private readonly bool _ownsHistoryStore;
@@ -58,8 +56,10 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     private readonly Action<BitmapSource> _copyImageAction;
 
     private readonly CancellationTokenSource _lifecycleCts = new();
+    private readonly CancellationToken _lifecycleToken;
     private readonly SemaphoreSlim _engineLock = new(1, 1);
 
+    private CancellationTokenSource? _runCts;
     private HttpClient? _ownedClient;
     private ITelegramTransport? _transport;
     private MetroSyncDownloader? _downloader;
@@ -68,14 +68,21 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     private ConduitEngine? _engine;
     private Task? _consumerTask;
     private MetroSyncCredentials? _credentials;
-    private bool _isDisposed;
+    private long _highestAckedUpdateId;
+    private volatile bool _isPaused;
+    private int _disposeFlag;
+
+    private bool IsDisposed => Volatile.Read(ref _disposeFlag) != 0;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     private string _inputText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
     private string? _errorMessage;
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
@@ -185,8 +192,12 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         _copyImageAction = copyImageAction ?? DefaultCopyImage;
 
         RequestSetupDialog = requestSetupDialog;
+        _lifecycleToken = _lifecycleCts.Token;
         InitializationTask = InitializeInternalAsync();
     }
+
+    private void LogRedacted(Exception ex, string context) =>
+        TelegramHttpTransport.LogRedacted(ex, context, _credentials?.BotToken);
 
     private async Task InitializeInternalAsync()
     {
@@ -211,9 +222,13 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             // Initialization cancelled
             Safe.Ignore(ex, "MetroSyncWidgetViewModel.InitializeAsyncCanceled");
         }
+        catch (ObjectDisposedException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.InitializeAsyncDisposed");
+        }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncViewModel initialization failed");
+            LogRedacted(ex, "MetroSyncViewModel initialization failed");
             RunOnUIThread(() =>
             {
                 ErrorMessage = RedactBotToken(ex.Message);
@@ -224,30 +239,84 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     public async Task ConnectAsync(MetroSyncCredentials credentials)
     {
         ArgumentNullException.ThrowIfNull(credentials);
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         _security.SaveCredentials(credentials.BotToken, credentials.AllowedUserId);
         _credentials = credentials;
+        _isPaused = false;
         await StartEngineAsync().ConfigureAwait(false);
+    }
+
+    public override void Pause()
+    {
+        if (IsDisposed || _isPaused) return;
+        _isPaused = true;
+        Safe.Try(() => _runCts?.Cancel(), "MetroSyncWidgetViewModel.PauseCancelRun");
+        StopForPauseAsync().FireAndForget("MetroSyncWidgetViewModel.Pause");
+    }
+
+    public override void Resume()
+    {
+        if (IsDisposed || !_isPaused) return;
+        _isPaused = false;
+        if (_credentials != null)
+        {
+            StartEngineAsync().FireAndForget("MetroSyncWidgetViewModel.Resume");
+        }
+    }
+
+    private async Task StopForPauseAsync()
+    {
+        try
+        {
+            await _engineLock.WaitAsync(_lifecycleToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.StopForPauseWait");
+            return;
+        }
+
+        try
+        {
+            if (IsDisposed || !_isPaused) return;
+            await StopEngineCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            try { _engineLock.Release(); } catch (ObjectDisposedException ex) { Safe.Ignore(ex, "MetroSyncWidgetViewModel.StopForPauseRelease"); }
+        }
     }
 
     private async Task StartEngineAsync()
     {
-        await _engineLock.WaitAsync(_lifecycleCts.Token).ConfigureAwait(false);
         try
         {
-            if (_lifecycleCts.IsCancellationRequested || _isDisposed) return;
+            await _engineLock.WaitAsync(_lifecycleToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.StartEngineWait");
+            return;
+        }
+
+        try
+        {
+            if (_lifecycleToken.IsCancellationRequested || IsDisposed || _isPaused) return;
             await StopEngineCoreAsync().ConfigureAwait(false);
-            if (_lifecycleCts.IsCancellationRequested || _isDisposed) return;
+            if (_lifecycleToken.IsCancellationRequested || IsDisposed || _isPaused) return;
 
             if (_credentials == null) return;
 
             // Load latest 50 history items if feed is empty
             if (Items.Count == 0)
             {
-                var history = await _historyStore.LoadLatestAsync(InitialHistoryCount, _lifecycleCts.Token).ConfigureAwait(false);
+                var history = await _historyStore.LoadLatestAsync(InitialHistoryCount, _lifecycleToken).ConfigureAwait(false);
+                if (_lifecycleToken.IsCancellationRequested || IsDisposed || _isPaused) return;
+
                 await RunOnUIThreadAsync(() =>
                 {
+                    if (IsDisposed) return;
                     Items.Clear();
                     foreach (var item in history)
                     {
@@ -259,8 +328,10 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                     {
                         Items.RemoveAt(0);
                     }
-                }).ConfigureAwait(false);
+                }, _lifecycleToken).ConfigureAwait(false);
             }
+
+            if (_lifecycleToken.IsCancellationRequested || IsDisposed || _isPaused) return;
 
             // Create transport if not injected
             if (_transport == null)
@@ -274,7 +345,11 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             _downloader = new MetroSyncDownloader(_transport, _baseDirectory);
             _outboundService = new MetroSyncOutboundService(_transport, _normalizer, _historyStore, _thumbnails);
 
-            long lastAck = await _historyStore.LoadLastAcknowledgedUpdateIdAsync(_lifecycleCts.Token).ConfigureAwait(false);
+            long lastAck = await _historyStore.LoadLastAcknowledgedUpdateIdAsync(_lifecycleToken).ConfigureAwait(false);
+            if (lastAck > Volatile.Read(ref _highestAckedUpdateId))
+            {
+                Volatile.Write(ref _highestAckedUpdateId, lastAck);
+            }
             long initialOffset = lastAck > 0 ? lastAck + 1 : 0;
 
             var gate = new SenderGate(_credentials.AllowedUserId);
@@ -283,19 +358,25 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 InitialOffset = initialOffset
             };
 
+            if (_lifecycleToken.IsCancellationRequested || IsDisposed || _isPaused) return;
+
+            var runCts = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleToken);
+            _runCts = runCts;
+            var runToken = runCts.Token;
+
             _engine = new ConduitEngine(_transport, gate, _normalizer, _historyStore, options, _timeProvider);
             _engine.StateChanged += HandleEngineStateChanged;
             _engine.OffsetChanged += HandleEngineOffsetChanged;
 
             var itemsReader = _engine.Items;
-            var lifecycleToken = _lifecycleCts.Token;
-            _consumerTask = Task.Run(() => ConsumeEngineItemsAsync(itemsReader, lifecycleToken), lifecycleToken);
+            _consumerTask = Task.Run(() => ConsumeEngineItemsAsync(itemsReader, runToken), runToken);
             _engine.Start();
 
             RunOnUIThread(() =>
             {
+                if (IsDisposed) return;
                 IsPaired = true;
-                EngineState = _engine.State;
+                EngineState = _engine?.State ?? EngineState.Stopped;
             });
         }
         finally
@@ -306,6 +387,11 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     private async Task StopEngineCoreAsync()
     {
+        var runCts = _runCts;
+        _runCts = null;
+        try { runCts?.Cancel(); }
+        catch (ObjectDisposedException ex) { Safe.Ignore(ex, "MetroSyncWidgetViewModel.StopCancelRun"); }
+
         if (_engine != null)
         {
             _engine.StateChanged -= HandleEngineStateChanged;
@@ -336,6 +422,9 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             _consumerTask = null;
         }
 
+        try { runCts?.Dispose(); }
+        catch (ObjectDisposedException ex) { Safe.Ignore(ex, "MetroSyncWidgetViewModel.DisposeRunCts"); }
+
         if (_ownedClient != null)
         {
             _ownedClient.Dispose();
@@ -348,6 +437,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         RunOnUIThread(() =>
         {
+            if (IsDisposed) return;
             EngineState = EngineState.Stopped;
         });
     }
@@ -390,12 +480,13 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                                 }
                                 catch (Exception ex)
                                 {
-                                    Safe.Log(ex, "Failed to hydrate incoming photo thumbnail");
+                                    LogRedacted(ex, "Failed to hydrate incoming photo thumbnail");
                                 }
                             }
                         }
                     }
 
+                    if (ct.IsCancellationRequested || IsDisposed || _isPaused) return;
                     HydrateThumbnail(item);
                     AddToFeed(item);
                 }
@@ -408,12 +499,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "Error in MetroSync engine item consumer");
+            LogRedacted(ex, "Error in MetroSync engine item consumer");
         }
     }
 
     private void HydrateThumbnail(MetroSyncMessageItem item)
     {
+        if (IsDisposed || _isPaused) return;
+
         if (item is ImagePayloadItem imageItem && imageItem.ThumbnailImage == null)
         {
             if (string.IsNullOrEmpty(imageItem.ThumbnailFilePath))
@@ -430,27 +523,69 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 var bmp = MetroSyncThumbnails.LoadThumbnail(imageItem.ThumbnailFilePath);
                 if (bmp != null)
                 {
-                    RunOnUIThread(() => imageItem.ThumbnailImage = bmp);
+                    RunOnUIThread(() =>
+                    {
+                        if (!IsDisposed) imageItem.ThumbnailImage = bmp;
+                    });
                 }
             }
         }
     }
 
+    internal static bool IsBlockedFaviconHost(string? url)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            uri.IsLoopback)
+        {
+            return true;
+        }
+
+        var host = uri.DnsSafeHost.TrimEnd('.');
+        if (string.IsNullOrEmpty(host) ||
+            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!IPAddress.TryParse(host, out var ip)) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast))
+            return true;
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            Span<byte> b = stackalloc byte[4];
+            return ip.TryWriteBytes(b, out _) &&
+                (b[0] is 0 or 10 or 127 || b[0] >= 224 ||
+                 (b[0] == 169 && b[1] == 254) ||
+                 (b[0] == 172 && b[1] is >= 16 and <= 31) ||
+                 (b[0] == 192 && b[1] == 168) ||
+                 (b[0] == 100 && b[1] is >= 64 and <= 127));
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            Span<byte> b = stackalloc byte[16];
+            return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast ||
+                (ip.TryWriteBytes(b, out _) && (b[0] & 0xFE) == 0xFC);
+        }
+
+        return false;
+    }
+
     private void HydrateFavicon(MetroSyncMessageItem item)
     {
-        if (item is not TextPayloadItem textItem || !textItem.HasUrl || string.IsNullOrEmpty(textItem.FirstUrl))
-        {
-            return;
-        }
-
-        if (textItem.FaviconImage != null)
-        {
-            return;
-        }
+        if (IsDisposed || _isPaused) return;
+        if (item is not TextPayloadItem textItem || !textItem.HasUrl || string.IsNullOrEmpty(textItem.FirstUrl)) return;
+        if (textItem.FaviconImage != null) return;
 
         string url = textItem.FirstUrl;
+        if (IsBlockedFaviconHost(url)) return;
 
-        // 1. Instant cache check (0ms local hit)
         string cachedPath = WebFaviconService.GetCachedIconPath(url);
         if (!string.IsNullOrEmpty(cachedPath) && File.Exists(cachedPath))
         {
@@ -462,39 +597,46 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             }
         }
 
-        // 2. Non-blocking background fetch via WebFaviconService
+        var ct = _runCts?.Token ?? _lifecycleToken;
         Task.Run(async () =>
         {
             try
             {
-                var result = await WebFaviconService.GetFaviconPathAsync(url, _lifecycleCts.Token).ConfigureAwait(false);
-                string? iconPath = result.IconPath;
-                if (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath))
+                if (IsDisposed || _isPaused || ct.IsCancellationRequested) return;
+                var result = await WebFaviconService.GetFaviconPathAsync(url, ct).ConfigureAwait(false);
+                if (IsDisposed || _isPaused || ct.IsCancellationRequested) return;
+
+                if (!string.IsNullOrEmpty(result.IconPath) && File.Exists(result.IconPath))
                 {
-                    var bmp = MetroSyncThumbnails.LoadThumbnail(iconPath, 32);
-                    if (bmp != null)
+                    var bmp = MetroSyncThumbnails.LoadThumbnail(result.IconPath, 32);
+                    if (bmp != null && !IsDisposed && !_isPaused)
                     {
-                        RunOnUIThread(() => textItem.FaviconImage = bmp);
+                        RunOnUIThread(() =>
+                        {
+                            if (!IsDisposed) textItem.FaviconImage = bmp;
+                        });
                     }
                 }
             }
-            catch (OperationCanceledException ex)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
-                Safe.Ignore(ex, "MetroSyncWidgetViewModel.FaviconFetchCanceled");
+                Safe.Ignore(ex, "MetroSyncWidgetViewModel.FaviconFetchStopped");
             }
             catch (Exception ex)
             {
-                Safe.Log(ex, "MetroSyncWidgetViewModel.FaviconFetch");
+                LogRedacted(ex, "MetroSyncWidgetViewModel.FaviconFetch");
             }
-        }).FireAndForget("MetroSyncWidgetViewModel.FetchFavicon");
+        }, ct).FireAndForget("MetroSyncWidgetViewModel.FetchFavicon");
     }
 
     internal void AddToFeed(MetroSyncMessageItem item)
     {
+        if (IsDisposed) return;
         HydrateThumbnail(item);
         HydrateFavicon(item);
         RunOnUIThread(() =>
         {
+            if (IsDisposed) return;
             Items.Add(item);
             while (Items.Count > MaxFeedItemCount)
             {
@@ -505,33 +647,56 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     private void HandleEngineStateChanged(EngineState state)
     {
+        if (IsDisposed || _isPaused) return;
         RunOnUIThread(() =>
         {
+            if (IsDisposed || _isPaused) return;
+            if (EngineState is EngineState.Unauthorized or EngineState.Conflict or EngineState.Faulted &&
+                state is EngineState.Online or EngineState.Backoff)
+            {
+                ErrorMessage = null;
+            }
+
             EngineState = state;
+            ErrorMessage = state switch
+            {
+                EngineState.Unauthorized => "Bot token unauthorized. Disconnect and reconnect.",
+                EngineState.Conflict => "Another app or webhook is already using this bot.",
+                EngineState.Faulted => "Sync stopped unexpectedly. Disconnect and reconnect.",
+                _ => ErrorMessage
+            };
         });
     }
 
     private void HandleEngineOffsetChanged(long newOffset)
     {
         long lastAck = newOffset - 1;
-        if (lastAck > 0)
+        if (lastAck <= 0 || IsDisposed) return;
+
+        while (true)
         {
-            Task.Run(async () =>
-            {
-                try
-                {
-                    await _historyStore.SaveLastAcknowledgedUpdateIdAsync(lastAck, _lifecycleCts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException ex)
-                {
-                    Safe.Ignore(ex, "MetroSyncWidgetViewModel.PersistOffsetCanceled");
-                }
-                catch (Exception ex)
-                {
-                    Safe.Log(ex, "MetroSyncWidgetViewModel.PersistOffset");
-                }
-            }).FireAndForget("MetroSyncWidgetViewModel.PersistOffset");
+            long current = Volatile.Read(ref _highestAckedUpdateId);
+            if (lastAck <= current) break;
+            if (Interlocked.CompareExchange(ref _highestAckedUpdateId, lastAck, current) == current) break;
         }
+
+        var ct = _lifecycleToken;
+        Task.Run(async () =>
+        {
+            try
+            {
+                if (IsDisposed || ct.IsCancellationRequested) return;
+                await _historyStore.SaveLastAcknowledgedUpdateIdAsync(Volatile.Read(ref _highestAckedUpdateId), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                Safe.Ignore(ex, "MetroSyncWidgetViewModel.PersistOffsetStopped");
+            }
+            catch (Exception ex)
+            {
+                LogRedacted(ex, "MetroSyncWidgetViewModel.PersistOffset");
+            }
+        }).FireAndForget("MetroSyncWidgetViewModel.PersistOffset");
     }
 
     [RelayCommand(CanExecute = nameof(CanSend))]
@@ -580,7 +745,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             var sentItem = await _outboundService.SendTextAsync(
                 _credentials.AllowedUserId,
                 text,
-                _lifecycleCts.Token).ConfigureAwait(false);
+                _lifecycleToken).ConfigureAwait(false);
 
             RunOnUIThread(() =>
             {
@@ -594,7 +759,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncWidgetViewModel.SendText");
+            LogRedacted(ex, "MetroSyncWidgetViewModel.SendText");
             RunOnUIThread(() =>
             {
                 ErrorMessage = RedactBotToken(ex.Message);
@@ -654,7 +819,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 _credentials.AllowedUserId,
                 bitmap,
                 caption: null,
-                _lifecycleCts.Token).ConfigureAwait(false);
+                _lifecycleToken).ConfigureAwait(false);
 
             HydrateThumbnail(sentItem);
             AddToFeed(sentItem);
@@ -665,7 +830,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncWidgetViewModel.SendClipboardImage");
+            LogRedacted(ex, "MetroSyncWidgetViewModel.SendClipboardImage");
             RunOnUIThread(() =>
             {
                 ErrorMessage = RedactBotToken(ex.Message);
@@ -722,7 +887,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                         _credentials.AllowedUserId,
                         file,
                         caption: null,
-                        _lifecycleCts.Token).ConfigureAwait(false);
+                        _lifecycleToken).ConfigureAwait(false);
 
                     AddToFeed(sentItem);
                 }
@@ -733,7 +898,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 }
                 catch (Exception ex)
                 {
-                    Safe.Log(ex, "MetroSyncWidgetViewModel.AttachFile");
+                    LogRedacted(ex, "MetroSyncWidgetViewModel.AttachFile");
                     RunOnUIThread(() =>
                     {
                         ErrorMessage = RedactBotToken(ex.Message);
@@ -856,11 +1021,11 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         try
         {
-            await downloader.DownloadFileAsync(item, ct: _lifecycleCts.Token).ConfigureAwait(false);
+            await downloader.DownloadFileAsync(item, ct: _lifecycleToken).ConfigureAwait(false);
         }
         catch (FileTooLargeException ex)
         {
-            Safe.Log(ex, "MetroSyncWidgetViewModel.DownloadFileTooLarge");
+            LogRedacted(ex, "MetroSyncWidgetViewModel.DownloadFileTooLarge");
             RunOnUIThread(() =>
             {
                 item.ErrorMessage = "Too large for bot download (20 MB limit)";
@@ -882,7 +1047,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 item.ErrorMessage = "Download failed.";
                 item.IsDownloading = false;
             });
-            Safe.Log(ex, "MetroSync file download failed");
+            LogRedacted(ex, "MetroSync file download failed");
         }
     }
 
@@ -907,26 +1072,15 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         try
         {
-            string rawFileName;
-            if (!string.IsNullOrWhiteSpace(item.FileName))
-            {
-                rawFileName = item.FileName;
-            }
-            else if (item.IsAnimation)
-            {
-                rawFileName = $"animation_{item.MessageId}.mp4";
-            }
-            else if (item.IsSticker)
-            {
-                rawFileName = $"sticker_{item.MessageId}.webp";
-            }
-            else
-            {
-                rawFileName = $"photo_{item.MessageId}.jpg";
-            }
+            string fallbackExt = item.IsAnimation ? ".mp4" : (item.IsSticker ? ".webp" : ".jpg");
+            string fallbackName = item.IsAnimation
+                ? $"animation_{item.MessageId}.mp4"
+                : item.IsSticker
+                    ? $"sticker_{item.MessageId}.webp"
+                    : $"photo_{item.MessageId}.jpg";
 
-            string fileName = MetroSyncDownloader.SanitizeFileName(rawFileName);
-            var path = await downloader.DownloadFileAsync(item.FileId, fileName, declaredFileSize: null, progress: progress, ct: _lifecycleCts.Token).ConfigureAwait(false);
+            string fileName = MetroSyncUpdateNormalizer.EnsureSafeMediaFileName(item.FileName, fallbackName, fallbackExt);
+            var path = await downloader.DownloadFileAsync(item.FileId, fileName, declaredFileSize: null, progress: progress, ct: _lifecycleToken).ConfigureAwait(false);
 
             RunOnUIThread(() =>
             {
@@ -948,7 +1102,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 item.IsDownloading = false;
                 item.ErrorMessage = "Download failed.";
             });
-            Safe.Log(ex, "Failed to download full-resolution image");
+            LogRedacted(ex, "Failed to download full-resolution image");
 
             if (openWhenDone)
             {
@@ -971,12 +1125,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     public void OpenFile(object? parameter)
     {
         string? localPath = null;
+        ImagePayloadItem? sourceImageItem = null;
         if (parameter is FilePayloadItem fileItem)
         {
             localPath = fileItem.LocalPath;
         }
         else if (parameter is ImagePayloadItem imageItem)
         {
+            sourceImageItem = imageItem;
             if (imageItem.IsDownloaded && !string.IsNullOrWhiteSpace(imageItem.LocalPath))
             {
                 localPath = imageItem.LocalPath;
@@ -1018,6 +1174,12 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         if (!normalizedTarget.StartsWith(normalizedDownloadsDir, StringComparison.OrdinalIgnoreCase) &&
             !normalizedTarget.StartsWith(normalizedThumbnailsDir, StringComparison.OrdinalIgnoreCase))
         {
+            return;
+        }
+
+        if (sourceImageItem != null && !MetroSyncUpdateNormalizer.IsSafeMediaExtension(normalizedTarget))
+        {
+            RunOnUIThread(() => sourceImageItem.ErrorMessage = "Blocked unsafe media file.");
             return;
         }
 
@@ -1129,7 +1291,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
             try
             {
-                var downloadedPath = await downloader.DownloadFileAsync(fileItem, ct: _lifecycleCts.Token).ConfigureAwait(false);
+                var downloadedPath = await downloader.DownloadFileAsync(fileItem, ct: _lifecycleToken).ConfigureAwait(false);
                 if (File.Exists(downloadedPath))
                 {
                     SafeCopyFile(downloadedPath, destination);
@@ -1137,7 +1299,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             }
             catch (FileTooLargeException ex)
             {
-                Safe.Log(ex, "MetroSyncWidgetViewModel.SaveFileAsTooLarge");
+                LogRedacted(ex, "MetroSyncWidgetViewModel.SaveFileAsTooLarge");
                 RunOnUIThread(() =>
                 {
                     fileItem.ErrorMessage = "Too large for bot download (20 MB limit)";
@@ -1156,30 +1318,19 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                     fileItem.ErrorMessage = "Download failed.";
                     fileItem.IsDownloading = false;
                 });
-                Safe.Log(ex, "SaveFileAs download failed");
+                LogRedacted(ex, "SaveFileAs download failed");
             }
         }
         else if (parameter is ImagePayloadItem imageItem)
         {
-            string rawName;
-            if (!string.IsNullOrWhiteSpace(imageItem.FileName))
-            {
-                rawName = imageItem.FileName;
-            }
-            else if (imageItem.IsAnimation)
-            {
-                rawName = $"animation_{imageItem.MessageId}.mp4";
-            }
-            else if (imageItem.IsSticker)
-            {
-                rawName = $"sticker_{imageItem.MessageId}.webp";
-            }
-            else
-            {
-                rawName = $"image_{imageItem.MessageId}.jpg";
-            }
+            string fallbackExt = imageItem.IsAnimation ? ".mp4" : (imageItem.IsSticker ? ".webp" : ".jpg");
+            string fallbackName = imageItem.IsAnimation
+                ? $"animation_{imageItem.MessageId}.mp4"
+                : imageItem.IsSticker
+                    ? $"sticker_{imageItem.MessageId}.webp"
+                    : $"image_{imageItem.MessageId}.jpg";
 
-            string defaultName = MetroSyncDownloader.SanitizeFileName(rawName);
+            string defaultName = MetroSyncUpdateNormalizer.EnsureSafeMediaFileName(imageItem.FileName, fallbackName, fallbackExt);
             string filter = imageItem.IsAnimation
                 ? "Animation / Video (*.mp4;*.gif)|*.mp4;*.gif|All files (*.*)|*.*"
                 : imageItem.IsSticker
@@ -1395,11 +1546,12 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 Safe.Ignore(ex, "MetroSyncWidgetViewModel.DeleteProfilePhoto");
             }
 
-            await _engineLock.WaitAsync(_lifecycleCts.Token).ConfigureAwait(false);
+            await _engineLock.WaitAsync(_lifecycleToken).ConfigureAwait(false);
             try
             {
                 await StopEngineCoreAsync().ConfigureAwait(false);
                 _credentials = null;
+                Volatile.Write(ref _highestAckedUpdateId, 0);
 
                 RunOnUIThread(() =>
                 {
@@ -1419,9 +1571,13 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             // Normal teardown cancellation
             Safe.Ignore(ex, "MetroSyncWidgetViewModel.DisconnectCanceled");
         }
+        catch (ObjectDisposedException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.DisconnectDisposed");
+        }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSync Disconnect failed");
+            LogRedacted(ex, "MetroSync Disconnect failed");
             RunOnUIThread(() =>
             {
                 ErrorMessage = RedactBotToken(ex.Message);
@@ -1450,16 +1606,8 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     public static string? ExtractFirstUrl(string? text) => TextPayloadItem.ExtractFirstUrl(text);
 
-    public static string RedactBotToken(string text, string? botToken = null)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        if (!string.IsNullOrWhiteSpace(botToken))
-        {
-            text = text.Replace(botToken, "[REDACTED]", StringComparison.OrdinalIgnoreCase);
-        }
-        text = BotUrlTokenRegex().Replace(text, "/bot[REDACTED]");
-        return text;
-    }
+    public static string RedactBotToken(string text, string? botToken = null) =>
+        TelegramHttpTransport.RedactBotToken(text, botToken);
 
     public string RedactBotToken(string text) => RedactBotToken(text, _credentials?.BotToken);
 
@@ -1484,8 +1632,10 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
     }
 
-    private static async Task RunOnUIThreadAsync(Action action)
+    private static async Task RunOnUIThreadAsync(Action action, CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return;
+
         var app = Application.Current;
         var dispatcher = app?.Dispatcher;
         if (dispatcher != null && !dispatcher.HasShutdownStarted && dispatcher.Thread.IsAlive)
@@ -1496,7 +1646,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             }
             else
             {
-                await dispatcher.InvokeAsync(action, DispatcherPriority.Background);
+                await dispatcher.InvokeAsync(action, DispatcherPriority.Background, ct);
             }
         }
         else
@@ -1548,13 +1698,18 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     private static string[]? DefaultPickFiles()
     {
+        using var _ = MainWindow.EnterDialogScope();
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Multiselect = true,
             Filter = "All files (*.*)|*.*",
             CheckFileExists = true
         };
-        return dialog.ShowDialog() == true ? dialog.FileNames : null;
+        var owner = Application.Current?.MainWindow;
+        bool? result = owner != null && owner.Dispatcher.CheckAccess()
+            ? dialog.ShowDialog(owner)
+            : dialog.ShowDialog();
+        return result == true ? dialog.FileNames : null;
     }
 
     private static void DefaultOpenUrl(string url)
@@ -1602,22 +1757,25 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     private static string? DefaultPickSaveFile(string defaultFileName, string? filter = null)
     {
+        using var _ = MainWindow.EnterDialogScope();
+
         if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
         {
-            return ShowDialogCore(defaultFileName, filter);
+            var owner = Application.Current?.MainWindow;
+            return ShowDialogCore(defaultFileName, filter, owner != null && owner.Dispatcher.CheckAccess() ? owner : null);
         }
 
         string? result = null;
         var thread = new Thread(() =>
         {
-            result = ShowDialogCore(defaultFileName, filter);
+            result = ShowDialogCore(defaultFileName, filter, null);
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
         return result;
 
-        static string? ShowDialogCore(string fileName, string? fileFilter)
+        static string? ShowDialogCore(string fileName, string? fileFilter, Window? owner)
         {
             var ext = Path.GetExtension(fileName);
             var defaultExt = !string.IsNullOrEmpty(ext) ? ext.TrimStart('.') : "bin";
@@ -1628,7 +1786,8 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 Filter = fileFilter ?? "All files (*.*)|*.*",
                 OverwritePrompt = true
             };
-            return dialog.ShowDialog() == true ? dialog.FileName : null;
+            bool? shown = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+            return shown == true ? dialog.FileName : null;
         }
     }
 
@@ -1672,46 +1831,65 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
     protected override void Dispose(bool disposing)
     {
-        if (_isDisposed) return;
-        _isDisposed = true;
+        if (Interlocked.Exchange(ref _disposeFlag, 1) != 0) return;
 
         if (disposing)
         {
-            try
+            var runCts = Interlocked.Exchange(ref _runCts, null);
+            Safe.Try(() => runCts?.Cancel(), "MetroSyncWidgetViewModel.DisposeCancelRun");
+            Safe.Try(_lifecycleCts.Cancel, "MetroSyncWidgetViewModel.DisposeCancelLifecycle");
+
+            var engine = Interlocked.Exchange(ref _engine, null);
+            if (engine != null)
             {
-                _lifecycleCts.Cancel();
-            }
-            catch (ObjectDisposedException ex)
-            {
-                Safe.Ignore(ex, "MetroSyncWidgetViewModel.DisposeCancelLifecycle");
+                engine.StateChanged -= HandleEngineStateChanged;
+                engine.OffsetChanged -= HandleEngineOffsetChanged;
+                engine.Dispose();
             }
 
-            if (_engine != null)
+            if (_consumerTask is { IsFaulted: true } faulted)
             {
-                _engine.StateChanged -= HandleEngineStateChanged;
-                _engine.OffsetChanged -= HandleEngineOffsetChanged;
-                _engine.Dispose();
-                _engine = null;
+                _ = faulted.Exception;
             }
 
-            if (_consumerTask is { IsFaulted: true } task)
-            {
-                _ = task.Exception;
-            }
+            var pending = new List<Task>(3);
+            if (InitializationTask is { IsCompleted: false } initTask) pending.Add(initTask);
+            if (_consumerTask is { IsCompleted: false } consumer) pending.Add(consumer);
+            if (engine?.Completion is { IsCompleted: false } engineComp) pending.Add(engineComp);
+            _consumerTask = null;
 
-            _ownedClient?.Dispose();
-            _ownedClient = null;
+            var ownedClient = Interlocked.Exchange(ref _ownedClient, null);
             _transport = null;
             _downloader = null;
             _outboundService = null;
+            var historyStore = _ownsHistoryStore ? _historyStore : null;
 
-            if (_ownsHistoryStore)
+            void CleanupDisposables()
             {
-                _historyStore.Dispose();
+                ownedClient?.Dispose();
+                historyStore?.Dispose();
+                runCts?.Dispose();
+                _lifecycleCts.Dispose();
+                _engineLock.Dispose();
             }
 
-            _lifecycleCts.Dispose();
-            _engineLock.Dispose();
+            if (pending.Count == 0)
+            {
+                CleanupDisposables();
+            }
+            else
+            {
+                _ = Task.WhenAll(pending).ContinueWith(
+                    static (t, state) =>
+                    {
+                        if (t.IsFaulted) _ = t.Exception;
+                        ((Action)state!)();
+                    },
+                    (Action)CleanupDisposables,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
 
         base.Dispose(disposing);

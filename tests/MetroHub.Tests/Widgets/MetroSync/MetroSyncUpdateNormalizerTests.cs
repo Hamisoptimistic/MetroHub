@@ -413,4 +413,57 @@ public sealed class MetroSyncUpdateNormalizerTests
         Assert.Equal(_now, textItem.Timestamp);
         Assert.Equal("future message", textItem.Text);
     }
+
+    [Fact]
+    public void Normalize_DocumentWithGifMimeAndUnsafeExtension_StaysFilePayloadItem()
+    {
+        var raw = UpdateBuilder.ToRaw(28, id => new
+        {
+            update_id = id,
+            message = new
+            {
+                message_id = id,
+                date = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                from = new { id = 42, is_bot = false, first_name = "T" },
+                chat = new { id = 42, type = "private" },
+                document = new
+                {
+                    file_id = "evil_doc_1",
+                    file_name = "evil.exe",
+                    mime_type = "image/gif",
+                    file_size = 1024
+                }
+            }
+        });
+
+        var item = _normalizer.Normalize(raw, _now);
+        var fileItem = Assert.IsType<FilePayloadItem>(item);
+        Assert.Equal("evil.exe", fileItem.FileName);
+    }
+
+    [Fact]
+    public void Normalize_AnimationWithUnsafeFilename_ReplacesExtensionWithMp4()
+    {
+        var raw = UpdateBuilder.ToRaw(29, id => new
+        {
+            update_id = id,
+            message = new
+            {
+                message_id = id,
+                date = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                from = new { id = 42, is_bot = false, first_name = "T" },
+                chat = new { id = 42, type = "private" },
+                animation = new
+                {
+                    file_id = "anim_evil",
+                    file_name = "payload.exe",
+                    mime_type = "video/mp4"
+                }
+            }
+        });
+
+        var item = _normalizer.Normalize(raw, _now);
+        var imageItem = Assert.IsType<ImagePayloadItem>(item);
+        Assert.Equal("payload.mp4", imageItem.FileName);
+    }
 }

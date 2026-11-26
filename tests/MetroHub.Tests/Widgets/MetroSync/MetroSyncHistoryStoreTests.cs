@@ -349,4 +349,33 @@ public sealed class MetroSyncHistoryStoreTests
         Assert.False(File.Exists(store.StatePath));
         Assert.False(File.Exists(dummyTmp));
     }
+
+    [Fact]
+    public async Task SaveLastAcknowledgedUpdateIdAsync_DoesNotRegressOnOutOfOrderWrite()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        using var store = new MetroSyncHistoryStore(sandbox.Root);
+
+        await store.SaveLastAcknowledgedUpdateIdAsync(200);
+        await store.SaveLastAcknowledgedUpdateIdAsync(150);
+
+        Assert.Equal(200, await store.LoadLastAcknowledgedUpdateIdAsync());
+    }
+
+    [Fact]
+    public async Task IsRecorded_ConcurrentWithAppendAsync_DoesNotThrowOrMissItems()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        using var store = new MetroSyncHistoryStore(sandbox.Root);
+
+        await store.AppendAsync(new TextPayloadItem { UpdateId = 1, MessageId = 10, Text = "Seed" });
+
+        using var coldStore = new MetroSyncHistoryStore(sandbox.Root);
+        var checkTask = Task.Run(() => coldStore.IsRecorded(1, 10));
+        var appendTask = coldStore.AppendAsync(new TextPayloadItem { UpdateId = 2, MessageId = 20, Text = "New" });
+
+        Assert.True(await checkTask);
+        Assert.True(await appendTask);
+        Assert.True(coldStore.IsRecorded(2, 20));
+    }
 }

@@ -7,6 +7,7 @@
              xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
              xmlns:widgets="clr-namespace:MetroHub.Widgets"
              xmlns:metrosync="clr-namespace:MetroHub.Widgets.Catalog.MetroSync"
+             xmlns:services="clr-namespace:MetroHub.Widgets.Catalog.MetroSync.Services"
              mc:Ignorable="d" 
              d:DataContext="{d:DesignInstance Type=metrosync:MetroSyncWidgetViewModel}"
              Focusable="False"
@@ -29,7 +30,9 @@
                 <RowDefinition Height="Auto" />
                 <!-- Row 2: Chat Feed -->
                 <RowDefinition Height="*" />
-                <!-- Row 3: Bottom Docked Container -->
+                <!-- Row 3: Status / Error Banner -->
+                <RowDefinition Height="Auto" />
+                <!-- Row 4: Bottom Docked Container -->
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
@@ -298,8 +301,84 @@
             </Grid>
 
 
-            <!-- Row 3: Docked Bottom Container (Active When Paired) -->
+            <!-- Row 3: Status / Error Banner -->
             <Border Grid.Row="3"
+                    Background="{DynamicResource SurfaceInputWellBrush}"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="14,6,14,6">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasError}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Unauthorized}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Faulted}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock FontSize="{DynamicResource TypeCaptionFontSize}"
+                           TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="{Binding ErrorMessage}" />
+                            <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}">
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                </DataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasError}" Value="False" />
+                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Text" Value="Connection lost. Reconnecting..." />
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasError}" Value="False" />
+                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Text" Value="Another app or webhook is already using this bot." />
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasError}" Value="False" />
+                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Unauthorized}" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Text" Value="Bot token unauthorized. Disconnect and reconnect." />
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasError}" Value="False" />
+                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Faulted}" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Text" Value="Sync stopped unexpectedly. Disconnect and reconnect." />
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Border>
+
+            <!-- Row 4: Docked Bottom Container (Active When Paired) -->
+            <Border Grid.Row="4"
                     Tag="InteractiveControl"
                     Background="{DynamicResource SurfaceInputWellBrush}"
                     BorderThickness="0"

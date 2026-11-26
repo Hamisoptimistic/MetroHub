@@ -53,6 +53,7 @@ internal static class WpfTestHost
                         appResources.MergedDictionaries.Add(new ThemesDictionary { Theme = Wpf.Ui.Appearance.ApplicationTheme.Dark });
                         appResources.MergedDictionaries.Add(new ControlsDictionary());
                         appResources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MetroHub;component/Presentation/Themes/Tokens.xaml", UriKind.Absolute) });
+                        appResources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MetroHub;component/Presentation/Themes/VectorIcons.xaml", UriKind.Absolute) });
                         appResources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MetroHub;component/Presentation/Themes/ControlStyles.xaml", UriKind.Absolute) });
                         appResources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MetroHub;component/Presentation/Themes/ContextMenuStyles.xaml", UriKind.Absolute) });
                         appResources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MetroHub;component/Presentation/Dialogs/MetroDialog.xaml", UriKind.Absolute) });

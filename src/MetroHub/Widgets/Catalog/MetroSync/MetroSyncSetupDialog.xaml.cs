@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
@@ -16,8 +15,8 @@ using MetroHub.Widgets.Catalog.MetroSync.Services;
 namespace MetroHub.Widgets.Catalog.MetroSync;
 
 /// <summary>
-/// Setup wizard for MetroSync inheriting MetroDialog with the 4 visual states:
-/// Token entry, Polling wait, Confirmation, and Manual User ID entry.
+/// Setup wizard for MetroSync inheriting MetroDialog with Token entry,
+/// 6-digit PIN pairing wait, and Manual User ID entry states.
 /// </summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Window lifecycle manages disposable fields via OnClosed.")]
 public sealed partial class MetroSyncSetupDialog : MetroDialog
@@ -27,24 +26,24 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         Intro,
         TokenEntry,
         PollingWait,
-        Confirmation,
         ManualEntry
     }
 
     private readonly MetroSyncWidgetViewModel? _viewModel;
     private readonly MetroSyncSecurity _security;
     private readonly MetroSyncPairingService _pairingService;
-    private readonly HashSet<long> _ignoredUserIds = new();
+    private readonly CancellationTokenSource _dialogCts = new();
 
     private HttpClient? _ownedClient;
     private TelegramHttpTransport? _transport;
     private CancellationTokenSource? _pollingCts;
     private TelegramBotUser? _botUser;
-    private CandidateSender? _candidate;
-    private byte[]? _candidateAvatarBytes;
     private byte[]? _botAvatarBytes;
     private string? _currentBotToken;
+    private string? _activePin;
     private SetupVisualState _currentState = SetupVisualState.Intro;
+    private bool _isClosed;
+    private bool _isSubmittingManual;
 
     /// <summary>
     /// Preserves dialog state when MetroHub deactivates or minimizes (e.g. when opening Telegram deep links).
@@ -91,11 +90,21 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        _isClosed = true;
+        try
+        {
+            _dialogCts.Cancel();
+            _dialogCts.Dispose();
+        }
+        catch (ObjectDisposedException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncSetupDialog.DisposeDialogCts");
+        }
         CancelPolling();
         _ownedClient?.Dispose();
         _ownedClient = null;
-        _candidateAvatarBytes = null;
         _botAvatarBytes = null;
+        _activePin = null;
     }
 
     private void SetVisualState(SetupVisualState state)
@@ -118,12 +127,10 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
 
         State1Panel.Visibility = state == SetupVisualState.TokenEntry ? Visibility.Visible : Visibility.Collapsed;
         State2Panel.Visibility = state == SetupVisualState.PollingWait ? Visibility.Visible : Visibility.Collapsed;
-        State3Panel.Visibility = state == SetupVisualState.Confirmation ? Visibility.Visible : Visibility.Collapsed;
         State4Panel.Visibility = state == SetupVisualState.ManualEntry ? Visibility.Visible : Visibility.Collapsed;
 
         if (State1Actions != null) State1Actions.Visibility = state == SetupVisualState.TokenEntry ? Visibility.Visible : Visibility.Collapsed;
         if (State2Actions != null) State2Actions.Visibility = state == SetupVisualState.PollingWait ? Visibility.Visible : Visibility.Collapsed;
-        if (State3Actions != null) State3Actions.Visibility = state == SetupVisualState.Confirmation ? Visibility.Visible : Visibility.Collapsed;
         if (State4Actions != null) State4Actions.Visibility = state == SetupVisualState.ManualEntry ? Visibility.Visible : Visibility.Collapsed;
 
         if (PollingProgressRing != null)
@@ -143,7 +150,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
 
         BotTokenInput.IsEnabled = state is SetupVisualState.TokenEntry or SetupVisualState.ManualEntry;
-        ManualIdToggleButton.Visibility = state is not (SetupVisualState.ManualEntry or SetupVisualState.Intro or SetupVisualState.Confirmation) ? Visibility.Visible : Visibility.Collapsed;
+        ManualIdToggleButton.Visibility = state is not (SetupVisualState.ManualEntry or SetupVisualState.Intro) ? Visibility.Visible : Visibility.Collapsed;
 
         if (state == SetupVisualState.TokenEntry)
         {
@@ -206,7 +213,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.OnContinueClick");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.OnContinueClick", _currentBotToken);
         }
     }
 
@@ -222,24 +229,25 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.OnBotTokenInputKeyDown");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.OnBotTokenInputKeyDown", _currentBotToken);
         }
     }
 
-    private void OnBotTokenInputTextChanged(object sender, TextChangedEventArgs e)
+    private void OnBotTokenPasswordChanged(object sender, RoutedEventArgs e)
     {
         _botUser = null;
         _currentBotToken = null;
-        _candidate = null;
-        _candidateAvatarBytes = null;
         _botAvatarBytes = null;
+        _activePin = null;
         ShowError(null);
     }
 
     private async Task ProcessTokenContinueAsync()
     {
+        if (_isClosed || !ContinueButton.IsEnabled) return;
+
         ShowError(null);
-        var token = BotTokenInput.Text?.Trim();
+        var token = BotTokenInput.Password?.Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
             ShowError("Token not valid.");
@@ -247,6 +255,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
 
         ContinueButton.IsEnabled = false;
+        var ct = _dialogCts.Token;
 
         try
         {
@@ -255,16 +264,24 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
             _ownedClient = TelegramHttpTransport.CreateDedicatedClient();
             _transport = new TelegramHttpTransport(_ownedClient, new Uri("https://api.telegram.org"), token);
 
-            _botUser = await _transport.GetMeAsync(CancellationToken.None).ConfigureAwait(true);
+            _botUser = await _transport.GetMeAsync(ct).ConfigureAwait(true);
+            if (_isClosed || ct.IsCancellationRequested) return;
+
             try
             {
-                _botAvatarBytes = await _transport.GetBotPhotoBytesAsync(_botUser.Username, _botUser.Id, CancellationToken.None).ConfigureAwait(true);
+                _botAvatarBytes = await _transport.GetBotPhotoBytesAsync(_botUser.Username, _botUser.Id, ct).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed)
+            {
+                return;
             }
             catch (Exception ex)
             {
                 Safe.Ignore(ex, "MetroSyncSetupDialog.GetBotPhoto");
                 _botAvatarBytes = null;
             }
+
+            if (_isClosed || ct.IsCancellationRequested) return;
 
             var botHandle = !string.IsNullOrWhiteSpace(_botUser.Username)
                 ? $"@{_botUser.Username}"
@@ -282,31 +299,42 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                     : Visibility.Collapsed;
             }
 
+            _activePin = MetroSyncPairingService.GeneratePin();
+            PinDigitsList.ItemsSource = _activePin.ToCharArray();
+            ResetCopyIcon();
+
             SetVisualState(SetupVisualState.PollingWait);
-            StartPolling();
+            StartPolling(token, _activePin);
+        }
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested || _isClosed)
+        {
+            Safe.Ignore(ex, "MetroSyncSetupDialog.ProcessTokenCanceled");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 401)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ProcessToken.Unauthorized");
-            ShowError("Token not valid.");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ProcessToken.Unauthorized", token);
+            if (!_isClosed) ShowError("Token not valid.");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 409)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ProcessToken.Conflict");
-            ShowError("Another app or webhook is already using this bot.");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ProcessToken.Conflict", token);
+            if (!_isClosed) ShowError("Another app or webhook is already using this bot.");
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ProcessToken");
-            ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ProcessToken", token);
+            if (!_isClosed) ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
         }
         finally
         {
-            ContinueButton.IsEnabled = true;
+            if (!_isClosed)
+            {
+                ContinueButton.IsEnabled = true;
+            }
         }
     }
 
-    private void StartPolling()
+    private void StartPolling(string token, string pin)
     {
         CancelPolling();
         if (_transport == null) return;
@@ -318,61 +346,39 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         {
             try
             {
-                var candidate = await _pairingService.WaitForCandidateSenderAsync(_transport, _ignoredUserIds, ct).ConfigureAwait(false);
-                if (candidate != null && !ct.IsCancellationRequested)
+                var result = await _pairingService.WaitForPairingAsync(_transport, token, pin, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || result.Status == PairingStatus.Cancelled)
                 {
-                    byte[]? avatarBytes = _botAvatarBytes;
-                    if (avatarBytes == null && _transport != null && _botUser != null)
-                    {
-                        try
-                        {
-                            avatarBytes = await _transport.GetBotPhotoBytesAsync(_botUser.Username, _botUser.Id, ct).ConfigureAwait(false);
-                            _botAvatarBytes = avatarBytes;
-                        }
-                        catch (Exception ex)
-                        {
-                            // Best effort bot avatar retrieval
-                            Safe.Ignore(ex, "MetroSyncSetupDialog.PollingAvatarRetrieval");
-                        }
-                    }
+                    return;
+                }
 
+                await Dispatcher.InvokeAsync(() =>
+                {
                     if (ct.IsCancellationRequested) return;
 
-                    await Dispatcher.InvokeAsync(() =>
+                    if (result.IsSuccess && result.UserId is long userId)
                     {
-                        if (ct.IsCancellationRequested) return;
-                        SetCandidatePreview(candidate, avatarBytes);
-                    });
-                }
-            }
-            catch (TelegramApiException ex) when (ex.ErrorCode == 401)
-            {
-                Safe.Log(ex, "MetroSyncSetupDialog.Polling.Unauthorized");
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    ShowError("Token not valid.");
-                    SetVisualState(SetupVisualState.TokenEntry);
-                });
-            }
-            catch (TelegramApiException ex) when (ex.ErrorCode == 409)
-            {
-                Safe.Log(ex, "MetroSyncSetupDialog.Polling.Conflict");
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    ShowError("Another app or webhook is already using this bot.");
-                    SetVisualState(SetupVisualState.TokenEntry);
+                        SaveAndConnect(token, userId);
+                    }
+                    else
+                    {
+                        ShowError(MetroSyncWidgetViewModel.RedactBotToken(
+                            result.ErrorMessage ?? "Pairing failed.",
+                            token));
+                        SetVisualState(SetupVisualState.TokenEntry);
+                    }
                 });
             }
             catch (OperationCanceledException ex)
             {
-                // Normal cancellation
                 Safe.Ignore(ex, "MetroSyncSetupDialog.PollingCanceled");
             }
             catch (Exception ex)
             {
-                Safe.Log(ex, "MetroSyncSetupDialog.Polling");
+                TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.Polling", token);
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    if (_isClosed) return;
                     ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, _currentBotToken));
                     SetVisualState(SetupVisualState.TokenEntry);
                 });
@@ -380,52 +386,39 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }, ct).FireAndForget("MetroSyncSetupDialog.PollingTask");
     }
 
-    internal void SetCandidatePreview(CandidateSender candidate, byte[]? avatarBytes)
-    {
-        _candidate = candidate;
-        _candidateAvatarBytes = avatarBytes;
-
-        ConfirmationAccountNameText.Text = !string.IsNullOrWhiteSpace(candidate.FirstName)
-            ? candidate.FirstName
-            : candidate.DisplayName;
-
-        ConfirmationAccountHandleText.Text = !string.IsNullOrWhiteSpace(candidate.Username)
-            ? $"@{candidate.Username.TrimStart('@')}"
-            : candidate.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-        if (_candidateAvatarBytes != null)
-        {
-            try
-            {
-                using var ms = new MemoryStream(_candidateAvatarBytes);
-                var bmp = MetroSyncThumbnails.CreateFrozenThumbnail(ms, maxDimension: 84);
-                ConfirmationAvatarImage.Source = bmp;
-                ConfirmationAvatarImage.Visibility = Visibility.Visible;
-                ConfirmationAvatarFallback.Visibility = Visibility.Collapsed;
-            }
-            catch (Exception ex)
-            {
-                Safe.Ignore(ex, "MetroSyncSetupDialog.ThumbnailCreation");
-                ConfirmationAvatarImage.Source = null;
-                ConfirmationAvatarImage.Visibility = Visibility.Collapsed;
-                ConfirmationAvatarFallback.Visibility = Visibility.Visible;
-            }
-        }
-        else
-        {
-            ConfirmationAvatarImage.Source = null;
-            ConfirmationAvatarImage.Visibility = Visibility.Collapsed;
-            ConfirmationAvatarFallback.Visibility = Visibility.Visible;
-        }
-
-        SetVisualState(SetupVisualState.Confirmation);
-    }
-
     private void OnPollingCancelClick(object sender, RoutedEventArgs e)
     {
         CancelPolling();
+        _activePin = null;
         ShowError(null);
         SetVisualState(SetupVisualState.TokenEntry);
+    }
+
+    private async void OnCopyCodeClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activePin)) return;
+
+        Safe.Try(() => Clipboard.SetText(_activePin), "MetroSyncSetupDialog.CopyCode");
+        CopyCodeIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Checkmark24;
+        CopyCodeIcon.SetResourceReference(Control.ForegroundProperty, "StatusSuccessBrush");
+
+        var ct = _pollingCts?.Token ?? CancellationToken.None;
+        try
+        {
+            await Task.Delay(1500, ct).ConfigureAwait(true);
+            ResetCopyIcon();
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncSetupDialog.CopyFeedbackCanceled");
+        }
+    }
+
+    private void ResetCopyIcon()
+    {
+        if (CopyCodeIcon == null) return;
+        CopyCodeIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Copy24;
+        CopyCodeIcon.SetResourceReference(Control.ForegroundProperty, "TextSecondaryBrush");
     }
 
     private void OnOpenTelegramClick(object sender, RoutedEventArgs e)
@@ -435,7 +428,9 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
 
         try
         {
-            var uri = new Uri($"https://t.me/{username}");
+            var uri = string.IsNullOrEmpty(_activePin)
+                ? new Uri($"https://t.me/{username}")
+                : new Uri($"https://t.me/{username}?start={_activePin}");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
             {
                 UseShellExecute = true
@@ -448,46 +443,10 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
     }
 
-    private void OnNotMeClick(object sender, RoutedEventArgs e)
-    {
-        _candidateAvatarBytes = null;
-        if (ConfirmationAvatarImage != null)
-        {
-            ConfirmationAvatarImage.Source = null;
-            ConfirmationAvatarImage.Visibility = Visibility.Collapsed;
-        }
-        if (ConfirmationAvatarFallback != null)
-        {
-            ConfirmationAvatarFallback.Visibility = Visibility.Visible;
-        }
-
-        if (_candidate != null)
-        {
-            _ignoredUserIds.Add(_candidate.UserId);
-        }
-
-        ShowError(null);
-        SetVisualState(SetupVisualState.PollingWait);
-        StartPolling();
-    }
-
-    private void OnConfirmConnectClick(object sender, RoutedEventArgs e)
-    {
-        if (_candidate == null) return;
-
-        var token = BotTokenInput.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            ShowError("Token not valid.");
-            return;
-        }
-
-        SaveAndConnect(token, _candidate.UserId);
-    }
-
     private void OnManualIdToggleClick(object sender, RoutedEventArgs e)
     {
         CancelPolling();
+        _activePin = null;
         ShowError(null);
         SetVisualState(SetupVisualState.ManualEntry);
         ManualUserIdInput.Focus();
@@ -507,7 +466,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.OnManualConnectClick");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.OnManualConnectClick", _currentBotToken);
         }
     }
 
@@ -523,14 +482,16 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.OnManualUserIdInputKeyDown");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.OnManualUserIdInputKeyDown", _currentBotToken);
         }
     }
 
     private async Task ProcessManualConnectAsync()
     {
+        if (_isClosed || _isSubmittingManual) return;
+
         ShowError(null);
-        var token = BotTokenInput.Text?.Trim();
+        var token = BotTokenInput.Password?.Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
             ShowError("Token not valid.");
@@ -544,6 +505,14 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
             return;
         }
 
+        _isSubmittingManual = true;
+        if (ManualConnectButton != null)
+        {
+            ManualConnectButton.IsEnabled = false;
+        }
+
+        var ct = _dialogCts.Token;
+
         try
         {
             if (_botUser == null || !string.Equals(_currentBotToken, token, StringComparison.Ordinal))
@@ -552,10 +521,16 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                 _ownedClient?.Dispose();
                 _ownedClient = TelegramHttpTransport.CreateDedicatedClient();
                 _transport = new TelegramHttpTransport(_ownedClient, new Uri("https://api.telegram.org"), token);
-                _botUser = await _transport.GetMeAsync(CancellationToken.None).ConfigureAwait(true);
+                _botUser = await _transport.GetMeAsync(ct).ConfigureAwait(true);
+                if (_isClosed || ct.IsCancellationRequested) return;
+
                 try
                 {
-                    _botAvatarBytes = await _transport.GetBotPhotoBytesAsync(_botUser.Username, _botUser.Id, CancellationToken.None).ConfigureAwait(true);
+                    _botAvatarBytes = await _transport.GetBotPhotoBytesAsync(_botUser.Username, _botUser.Id, ct).ConfigureAwait(true);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed)
+                {
+                    return;
                 }
                 catch (Exception ex)
                 {
@@ -564,22 +539,35 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                 }
             }
 
+            if (_isClosed || ct.IsCancellationRequested) return;
             SaveAndConnect(token, userId);
+        }
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested || _isClosed)
+        {
+            Safe.Ignore(ex, "MetroSyncSetupDialog.ManualConnectCanceled");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 401)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ManualConnect.Unauthorized");
-            ShowError("Token not valid.");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ManualConnect.Unauthorized", token);
+            if (!_isClosed) ShowError("Token not valid.");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 409)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ManualConnect.Conflict");
-            ShowError("Another app or webhook is already using this bot.");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ManualConnect.Conflict", token);
+            if (!_isClosed) ShowError("Another app or webhook is already using this bot.");
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncSetupDialog.ManualConnect");
-            ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ManualConnect", token);
+            if (!_isClosed) ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+        }
+        finally
+        {
+            _isSubmittingManual = false;
+            if (!_isClosed && ManualConnectButton != null)
+            {
+                ManualConnectButton.IsEnabled = true;
+            }
         }
     }
 
@@ -591,7 +579,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                 ? _viewModel.ProfilePhotoPath
                 : Path.Combine(_security.DirectoryPath, "profile.jpg");
 
-            var avatarBytes = _botAvatarBytes ?? _candidateAvatarBytes;
+            var avatarBytes = _botAvatarBytes;
             if (avatarBytes != null)
             {
                 var dir = Path.GetDirectoryName(profilePath);

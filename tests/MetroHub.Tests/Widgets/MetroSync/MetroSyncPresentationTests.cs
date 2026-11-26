@@ -160,6 +160,11 @@ public sealed class MetroSyncPresentationTests
             Assert.NotNull(ring);
             Assert.False(ring.IsIndeterminate);
 
+            // Verify masked token input and 6-digit PIN UI controls exist
+            Assert.IsType<Wpf.Ui.Controls.PasswordBox>(dialog.FindName("BotTokenInput"));
+            Assert.IsType<ItemsControl>(dialog.FindName("PinDigitsList"));
+            Assert.IsType<Button>(dialog.FindName("CopyCodeButton"));
+
             // Verify state preservation across app deactivations / deep links
             Assert.False(dialog.DismissOnDeactivate);
         });
@@ -286,39 +291,33 @@ public sealed class MetroSyncPresentationTests
     }
 
     [Fact]
-    public void MetroSyncSetupDialog_State3ElementsExist_AndManualToggleHidesInState3()
+    public void MetroSyncSetupDialog_NavigationButtons_TransitionBetweenIntroTokenAndManualStates()
     {
         WpfTestHost.RunSta(() =>
         {
             var dialog = new MetroSyncSetupDialog();
-            Assert.NotNull(dialog.FindName("State3Panel"));
-            Assert.NotNull(dialog.FindName("ConfirmationAvatarFallback"));
-            Assert.NotNull(dialog.FindName("ConfirmationAvatarImage"));
-            Assert.NotNull(dialog.FindName("ConfirmationAccountNameText"));
-            Assert.NotNull(dialog.FindName("ConfirmationAccountHandleText"));
+            var introPanel = (FrameworkElement)dialog.FindName("IntroPanel");
+            var wizardPanel = (FrameworkElement)dialog.FindName("WizardPanel");
+            var state4Panel = (FrameworkElement)dialog.FindName("State4Panel");
+            var manualBtn = (Button)dialog.FindName("ManualIdToggleButton");
+            var introNextBtn = (Button)dialog.FindName("IntroNextButton");
 
-            var manualBtn = dialog.FindName("ManualIdToggleButton") as FrameworkElement;
-            Assert.NotNull(manualBtn);
-
-            // In initial Intro state, manual link is collapsed
+            // Initial Intro state
+            Assert.Equal(Visibility.Visible, introPanel.Visibility);
+            Assert.Equal(Visibility.Collapsed, wizardPanel.Visibility);
             Assert.Equal(Visibility.Collapsed, manualBtn.Visibility);
 
-            // Transition to State 3 via private method SetVisualState(Confirmation)
-            var setVisualStateMethod = typeof(MetroSyncSetupDialog).GetMethod(
-                "SetVisualState",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(setVisualStateMethod);
+            // Click Next -> TokenEntry
+            introNextBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(Visibility.Collapsed, introPanel.Visibility);
+            Assert.Equal(Visibility.Visible, wizardPanel.Visibility);
+            Assert.Equal(Visibility.Visible, manualBtn.Visibility);
+            Assert.Equal(Visibility.Collapsed, state4Panel.Visibility);
 
-            // Confirmation is enum value 3
-            var confirmationState = Enum.ToObject(setVisualStateMethod.GetParameters()[0].ParameterType, 3);
-            setVisualStateMethod.Invoke(dialog, [confirmationState]);
-
-            // In State 3 (Confirmation), ManualIdToggleButton MUST be collapsed
+            // Click "Enter user ID manually" -> ManualEntry (link collapses)
+            manualBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(Visibility.Visible, state4Panel.Visibility);
             Assert.Equal(Visibility.Collapsed, manualBtn.Visibility);
-
-            var state3Panel = dialog.FindName("State3Panel") as FrameworkElement;
-            Assert.NotNull(state3Panel);
-            Assert.Equal(Visibility.Visible, state3Panel.Visibility);
         });
     }
 
@@ -377,47 +376,7 @@ public sealed class MetroSyncPresentationTests
     }
 
     [Fact]
-    public void MetroSyncSetupDialog_SetCandidatePreview_RendersAvatarAndFallbackCorrectly()
-    {
-        WpfTestHost.RunSta(() =>
-        {
-            var bmpSource = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bmpSource));
-            using var ms = new MemoryStream();
-            encoder.Save(ms);
-            byte[] avatarBytes = ms.ToArray();
-
-            var dialog = new MetroSyncSetupDialog();
-
-            // 1. Candidate with avatar
-            var candidateWithPhoto = new CandidateSender(12345, 67890, "johndoe", "John");
-            dialog.SetCandidatePreview(candidateWithPhoto, avatarBytes);
-
-            Assert.Equal(Visibility.Visible, dialog.ConfirmationAvatarImage.Visibility);
-            Assert.Equal(Visibility.Collapsed, dialog.ConfirmationAvatarFallback.Visibility);
-            Assert.NotNull(dialog.ConfirmationAvatarImage.Source);
-            Assert.Equal("John", dialog.ConfirmationAccountNameText.Text);
-            Assert.Equal("@johndoe", dialog.ConfirmationAccountHandleText.Text);
-            Assert.Equal(Visibility.Collapsed, dialog.ManualIdToggleButton.Visibility);
-            Assert.Equal(Visibility.Visible, dialog.State3Panel.Visibility);
-
-            // 2. Candidate without avatar
-            var candidateWithoutPhoto = new CandidateSender(54321, 98760, null, null);
-            dialog.SetCandidatePreview(candidateWithoutPhoto, null);
-
-            Assert.Equal(Visibility.Collapsed, dialog.ConfirmationAvatarImage.Visibility);
-            Assert.Equal(Visibility.Visible, dialog.ConfirmationAvatarFallback.Visibility);
-            Assert.Null(dialog.ConfirmationAvatarImage.Source);
-            Assert.Equal("54321", dialog.ConfirmationAccountNameText.Text);
-            Assert.Equal("54321", dialog.ConfirmationAccountHandleText.Text);
-            Assert.Equal(Visibility.Collapsed, dialog.ManualIdToggleButton.Visibility);
-            Assert.Equal(Visibility.Visible, dialog.State3Panel.Visibility);
-        });
-    }
-
-    [Fact]
-    public void MetroSyncSetupDialog_SaveAndConnect_PersistsAvatarBytes_OrDeletesWhenNull()
+    public void MetroSyncSetupDialog_SaveAndConnect_PersistsCredentialsAndDeletesStaleAvatarWhenNull()
     {
         WpfTestHost.RunSta(() =>
         {
@@ -425,63 +384,16 @@ public sealed class MetroSyncPresentationTests
             var security = new MetroSyncSecurity(sandbox.Root);
             var profilePath = Path.Combine(sandbox.Root, "profile.jpg");
 
-            var bmpSource = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bmpSource));
-            using var ms = new MemoryStream();
-            encoder.Save(ms);
-            byte[] avatarBytes = ms.ToArray();
-
-            // 1. Connect with avatar -> writes profile.jpg to disk
-            var dialog1 = new MetroSyncSetupDialog(null, security);
-            dialog1.SetCandidatePreview(new CandidateSender(12345, 67890, "alice", "Alice"), avatarBytes);
-            dialog1.SaveAndConnect("111111:AAABBBCCC", 12345);
-
-            Assert.True(File.Exists(profilePath));
-            Assert.Equal(avatarBytes, File.ReadAllBytes(profilePath));
-
-            // 2. Switching to candidate without avatar -> deletes stale profile.jpg from disk
-            var dialog2 = new MetroSyncSetupDialog(null, security);
-            dialog2.SetCandidatePreview(new CandidateSender(67890, 54321, "bob", "Bob"), null);
-            dialog2.SaveAndConnect("222222:DDDEEEFFF", 67890);
-
-            Assert.False(File.Exists(profilePath));
-        });
-    }
-
-    [Fact]
-    public void MetroSyncSetupDialog_OnNotMe_PreservesDiskProfilePhoto_AndClearsPreview()
-    {
-        WpfTestHost.RunSta(() =>
-        {
-            using var sandbox = new WidgetTestSandbox();
-            var security = new MetroSyncSecurity(sandbox.Root);
-            var profilePath = Path.Combine(sandbox.Root, "profile.jpg");
-
-            byte[] originalBytes = [0x01, 0x02, 0x03, 0x04];
             Directory.CreateDirectory(sandbox.Root);
-            File.WriteAllBytes(profilePath, originalBytes);
+            File.WriteAllBytes(profilePath, [0x01, 0x02, 0x03, 0x04]);
 
             var dialog = new MetroSyncSetupDialog(null, security);
-            var strangerCandidate = new CandidateSender(99999, 11111, "stranger", "Stranger");
-            byte[] strangerBytes = [0xAA, 0xBB, 0xCC];
+            dialog.SaveAndConnect("222222:DDDEEEFFF", 67890);
 
-            dialog.SetCandidatePreview(strangerCandidate, strangerBytes);
-            Assert.Equal(Visibility.Visible, dialog.State3Panel.Visibility);
-
-            // User clicks "Not me"
-            dialog.NotMeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-
-            // Candidate preview cleared & transitioned back to PollingWait
-            Assert.Equal(Visibility.Collapsed, dialog.ConfirmationAvatarImage.Visibility);
-            Assert.Null(dialog.ConfirmationAvatarImage.Source);
-            Assert.Equal(Visibility.Visible, dialog.ConfirmationAvatarFallback.Visibility);
-            Assert.Equal(Visibility.Visible, dialog.State2Panel.Visibility);
-            Assert.Equal(Visibility.Collapsed, dialog.State3Panel.Visibility);
-
-            // Existing profile.jpg on disk remains untouched
-            Assert.True(File.Exists(profilePath));
-            Assert.Equal(originalBytes, File.ReadAllBytes(profilePath));
+            Assert.True(security.TryLoadCredentials(out var credentials));
+            Assert.Equal("222222:DDDEEEFFF", credentials.BotToken);
+            Assert.Equal(67890, credentials.AllowedUserId);
+            Assert.False(File.Exists(profilePath));
         });
     }
 
@@ -791,6 +703,42 @@ public sealed class MetroSyncPresentationTests
             Assert.True(tb.IsSingleLine);
             Assert.True(tb.DesiredSize.Height < 25);
             Assert.True(tb.DesiredSize.Width > 140 && tb.DesiredSize.Width < 200);
+        });
+    }
+
+    [Fact]
+    public void MetroSyncSelectableTextBlock_MultiUrl_ClickOpensSpecificClickedUrl()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            string? openedUrl = null;
+            var cmd = new CommunityToolkit.Mvvm.Input.RelayCommand<object?>(p => openedUrl = p as string);
+
+            var tb = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
+            {
+                Text = "First https://first.example.com and second https://second.example.com/path",
+                LinkCommand = cmd
+            };
+
+            tb.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+            var paragraph = Assert.IsType<System.Windows.Documents.Paragraph>(tb.Document.Blocks.FirstBlock);
+            var hyperlinks = paragraph.Inlines.OfType<System.Windows.Documents.Hyperlink>().ToList();
+            Assert.Equal(2, hyperlinks.Count);
+
+            hyperlinks[1].RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+
+            Assert.Equal("https://second.example.com/path", openedUrl);
+        });
+    }
+
+    [Fact]
+    public void MetroSyncSetupDialog_HasNamedManualConnectButton()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dialog = new MetroSyncSetupDialog();
+            Assert.IsType<Button>(dialog.FindName("ManualConnectButton"));
         });
     }
 }

@@ -311,9 +311,12 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
             var url = hyperlink.ToolTip as string ?? hyperlink.NavigateUri?.AbsoluteUri;
             if (string.IsNullOrWhiteSpace(url)) return;
 
-            if (LinkCommand != null && LinkCommand.CanExecute(LinkCommandParameter ?? url))
+            if (LinkCommand != null)
             {
-                LinkCommand.Execute(LinkCommandParameter ?? url);
+                if (LinkCommand.CanExecute(url))
+                {
+                    LinkCommand.Execute(url);
+                }
                 return;
             }
 

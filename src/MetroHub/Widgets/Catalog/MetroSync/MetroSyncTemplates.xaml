@@ -120,7 +120,6 @@
                         <controls:MetroSyncSelectableTextBlock Grid.Column="1"
                                                                Text="{Binding Text}"
                                                                LinkCommand="{Binding DataContext.OpenLinkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                               LinkCommandParameter="{Binding}"
                                                                FontSize="{DynamicResource TypeBodyFontSize}"
                                                                FontFamily="{DynamicResource AppFontFamily}"
                                                                Foreground="{DynamicResource TextPrimaryBrush}"
@@ -374,7 +373,6 @@
                         <controls:MetroSyncBubblePanel Tag="InteractiveControl">
                             <controls:MetroSyncSelectableTextBlock Text="{Binding Caption}"
                                                                    LinkCommand="{Binding DataContext.OpenLinkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   LinkCommandParameter="{Binding}"
                                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"
@@ -388,6 +386,25 @@
                                        IsHitTestVisible="False" />
                         </controls:MetroSyncBubblePanel>
                     </Border>
+
+                    <!-- Error message if download or open failed -->
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource StatusErrorBrush}"
+                               TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="6,2,6,2">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasError}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
             </Border>
         </Grid>

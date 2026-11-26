@@ -33,8 +33,9 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
     private readonly Lock _indexLock = new();
     private readonly HashSet<long> _seenUpdateIds = new();
     private readonly HashSet<long> _seenMessageIds = new();
+    private long _lastSavedUpdateId;
     private bool _isIndexLoaded;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
 
     public string HistoryPath => _historyPath;
     public string StatePath => _statePath;
@@ -96,8 +97,9 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
                 if (stream.Length > 0)
                 {
                     stream.Seek(-1, SeekOrigin.End);
-                    int lastByte = stream.ReadByte();
-                    if (lastByte != '\n' && lastByte != '\r')
+                    byte[] lastByteBuf = new byte[1];
+                    int read = await stream.ReadAsync(lastByteBuf.AsMemory(0, 1), cancellationToken).ConfigureAwait(false);
+                    if (read == 1 && lastByteBuf[0] != (byte)'\n' && lastByteBuf[0] != (byte)'\r')
                     {
                         byte[] newline = [(byte)'\n'];
                         await stream.WriteAsync(newline, cancellationToken).ConfigureAwait(false);
@@ -217,15 +219,34 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
 
         lock (_indexLock)
         {
-            EnsureIndexLoadedSync();
-            if (updateId > 0 && _seenUpdateIds.Contains(updateId)) return true;
-            if (messageId > 0 && _seenMessageIds.Contains(messageId)) return true;
-            return false;
+            if (_isIndexLoaded)
+            {
+                if (updateId > 0 && _seenUpdateIds.Contains(updateId)) return true;
+                if (messageId > 0 && _seenMessageIds.Contains(messageId)) return true;
+                return false;
+            }
+        }
+
+        _gate.Wait();
+        try
+        {
+            lock (_indexLock)
+            {
+                EnsureIndexLoadedSync();
+                if (updateId > 0 && _seenUpdateIds.Contains(updateId)) return true;
+                if (messageId > 0 && _seenMessageIds.Contains(messageId)) return true;
+                return false;
+            }
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
     /// <summary>
     /// Saves LastAcknowledgedUpdateId atomically to state.json via a temporary file swap.
+    /// Monotonically advances to prevent out-of-order tasks from regressing the offset.
     /// </summary>
     public async Task SaveLastAcknowledgedUpdateIdAsync(long updateId, CancellationToken cancellationToken = default)
     {
@@ -234,6 +255,16 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_lastSavedUpdateId == 0 && File.Exists(_statePath))
+            {
+                _lastSavedUpdateId = await ReadStateUpdateIdCoreAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (updateId <= _lastSavedUpdateId)
+            {
+                return;
+            }
+
             Directory.CreateDirectory(_directoryPath);
 
             var state = new MetroSyncState { LastAcknowledgedUpdateId = updateId };
@@ -249,6 +280,7 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
                 }
 
                 File.Move(tmpPath, _statePath, overwrite: true);
+                _lastSavedUpdateId = updateId;
             }
             finally
             {
@@ -274,27 +306,34 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_statePath))
-            {
-                return 0;
-            }
-
-            try
-            {
-                byte[] bytes = await File.ReadAllBytesAsync(_statePath, cancellationToken).ConfigureAwait(false);
-                if (bytes.Length == 0) return 0;
-                var state = JsonSerializer.Deserialize(bytes, MetroSyncHistoryStoreJsonContext.Default.MetroSyncState);
-                return state?.LastAcknowledgedUpdateId ?? 0;
-            }
-            catch (Exception ex)
-            {
-                Safe.Log(ex, "MetroSyncHistoryStore.LoadLastAcknowledgedUpdateId");
-                return 0;
-            }
+            var loaded = await ReadStateUpdateIdCoreAsync(cancellationToken).ConfigureAwait(false);
+            _lastSavedUpdateId = loaded;
+            return loaded;
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task<long> ReadStateUpdateIdCoreAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_statePath))
+        {
+            return 0;
+        }
+
+        try
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(_statePath, cancellationToken).ConfigureAwait(false);
+            if (bytes.Length == 0) return 0;
+            var state = JsonSerializer.Deserialize(bytes, MetroSyncHistoryStoreJsonContext.Default.MetroSyncState);
+            return state?.LastAcknowledgedUpdateId ?? 0;
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "MetroSyncHistoryStore.LoadLastAcknowledgedUpdateId");
+            return 0;
         }
     }
 
@@ -303,40 +342,69 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
     /// </summary>
     public void DeleteState()
     {
+        bool acquired = false;
         try
         {
-            if (File.Exists(_statePath))
+            if (!_isDisposed)
             {
-                File.Delete(_statePath);
+                _gate.Wait();
+                acquired = true;
             }
         }
-        catch (Exception ex)
+        catch (ObjectDisposedException ex)
         {
-            Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteState");
+            Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteStateGate");
         }
 
         try
         {
-            if (Directory.Exists(_directoryPath))
+            _lastSavedUpdateId = 0;
+
+            try
             {
-                foreach (var file in Directory.EnumerateFiles(_directoryPath, "state.json*.tmp"))
+                if (File.Exists(_statePath))
                 {
-                    try { File.Delete(file); } catch (Exception ex) { Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteTmpStateFile"); }
+                    File.Delete(_statePath);
                 }
             }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteState");
+            }
+
+            try
+            {
+                if (Directory.Exists(_directoryPath))
+                {
+                    foreach (var file in Directory.EnumerateFiles(_directoryPath, "state.json*.tmp"))
+                    {
+                        try { File.Delete(file); } catch (Exception ex) { Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteTmpStateFile"); }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, "MetroSyncHistoryStore.EnumerateTmpFiles");
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            Safe.Ignore(ex, "MetroSyncHistoryStore.EnumerateTmpFiles");
+            if (acquired)
+            {
+                try { _gate.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
     private void EnsureIndexLoadedSync()
     {
         if (_isIndexLoaded) return;
-        _isIndexLoaded = true;
 
-        if (!File.Exists(_historyPath)) return;
+        if (!File.Exists(_historyPath))
+        {
+            _isIndexLoaded = true;
+            return;
+        }
 
         try
         {
@@ -364,6 +432,10 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
         catch (Exception ex)
         {
             Safe.Log(ex, "MetroSyncHistoryStore.EnsureIndexLoadedSync");
+        }
+        finally
+        {
+            _isIndexLoaded = true;
         }
     }
 

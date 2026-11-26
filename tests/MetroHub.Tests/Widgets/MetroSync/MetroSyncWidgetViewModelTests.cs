@@ -1259,4 +1259,161 @@ public sealed class MetroSyncWidgetViewModelTests
 
         Assert.Equal("https://example.com/portal", copiedText);
     }
+
+    [Fact]
+    public async Task OpenFileCommand_ImageWithUnsafeExtension_IsBlockedAndSetsError()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var downloadsDir = Path.Combine(sandbox.Root, "Downloads");
+        Directory.CreateDirectory(downloadsDir);
+        var unsafePath = Path.Combine(downloadsDir, "evil.exe");
+        await File.WriteAllTextAsync(unsafePath, "not-an-image");
+
+        string? openedPath = null;
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            openFileAction: path => openedPath = path,
+            baseDirectory: sandbox.Root);
+
+        var imageItem = new ImagePayloadItem
+        {
+            MessageId = 9001,
+            FileName = "evil.exe",
+            LocalPath = unsafePath
+        };
+
+        vm.OpenFileCommand.Execute(imageItem);
+
+        Assert.Null(openedPath);
+        Assert.Equal("Blocked unsafe media file.", imageItem.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DownloadImageAsync_UnsafeFilename_SavesWithSafeMediaExtension()
+    {
+        await using var server = await FakeTelegramServer.StartAsync();
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        var transport = Http(server, http);
+
+        using var sandbox = new WidgetTestSandbox();
+        server.AddFile("anim_payload", [1, 2, 3, 4]);
+
+        string? openedPath = null;
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            transport: transport,
+            openFileAction: path => openedPath = path,
+            baseDirectory: sandbox.Root);
+
+        var imageItem = new ImagePayloadItem
+        {
+            MessageId = 9002,
+            FileId = "anim_payload",
+            FileName = "evil.exe",
+            IsAnimation = true
+        };
+
+        var savedPath = await vm.DownloadImageAsync(imageItem, openWhenDone: true);
+
+        Assert.NotNull(savedPath);
+        Assert.Equal(".mp4", Path.GetExtension(savedPath));
+        Assert.Equal(savedPath, openedPath);
+    }
+
+    [Fact]
+    public void RedactBotToken_RedactsFileUrlsAndWrappedExceptionsBeforeLogging()
+    {
+        const string token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11";
+        string fileUrl = $"Request failed: https://api.telegram.org/file/bot{token}/photos/file_1.jpg";
+        string redacted = MetroSyncWidgetViewModel.RedactBotToken(fileUrl);
+
+        Assert.DoesNotContain(token, redacted);
+        Assert.Contains("/file/bot[REDACTED]", redacted);
+
+        string? loggedMessage = null;
+        var previousLogger = MetroHub.Core.Services.Safe.Logger;
+        MetroHub.Core.Services.Safe.Logger = (ex, ctx) => loggedMessage = ex.ToString();
+        try
+        {
+            var rawEx = new HttpRequestException($"Failed https://api.telegram.org/file/bot{token}/x");
+            TelegramHttpTransport.LogRedacted(rawEx, "TestRedaction", token);
+        }
+        finally
+        {
+            MetroHub.Core.Services.Safe.Logger = previousLogger;
+        }
+
+        Assert.NotNull(loggedMessage);
+        Assert.DoesNotContain(token, loggedMessage);
+    }
+
+    [Theory]
+    [InlineData("http://localhost/favicon.ico", true)]
+    [InlineData("http://127.0.0.1:8080/a", true)]
+    [InlineData("http://[::1]/a", true)]
+    [InlineData("http://169.254.169.254/latest/meta-data", true)]
+    [InlineData("http://10.0.0.5/admin", true)]
+    [InlineData("http://192.168.1.1/", true)]
+    [InlineData("http://172.16.0.1/", true)]
+    [InlineData("http://[fe80::1]/", true)]
+    [InlineData("http://[fc00::1]/", true)]
+    [InlineData("http://[::ffff:127.0.0.1]/", true)]
+    [InlineData("https://github.com/dotnet", false)]
+    public void IsBlockedFaviconHost_BlocksLocalAndPrivateAddresses_AllowsPublic(string url, bool expectedBlocked)
+    {
+        Assert.Equal(expectedBlocked, MetroSyncWidgetViewModel.IsBlockedFaviconHost(url));
+    }
+
+    [Fact]
+    public async Task PauseAndResume_StopsAndRestartsPollingWhenPaired()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var transport = new ScriptedTransport();
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+        Assert.True(vm.IsPaired);
+
+        vm.Pause();
+        await Eventually.AssertAsync(() => vm.EngineState == EngineState.Stopped, TimeSpan.FromSeconds(5), "paused stops engine");
+        Assert.True(vm.IsPaired);
+
+        vm.Resume();
+        await Eventually.AssertAsync(() => vm.IsConnected, TimeSpan.FromSeconds(5), "resume restarts engine");
+    }
+
+    [Fact]
+    public async Task EngineState_Unauthorized_SetsErrorMessageWithoutLeakingToken()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        security.SaveCredentials(BotToken, AllowedUserId);
+
+        var transport = new ScriptedTransport()
+            .ThenThrow(new TelegramApiException(401, $"Unauthorized for {BotToken}"));
+
+        var tile = CreateTestTile();
+        using var vm = new MetroSyncWidgetViewModel(
+            tile,
+            security: security,
+            transport: transport,
+            baseDirectory: sandbox.Root);
+
+        await vm.InitializationTask;
+        await Eventually.AssertAsync(() => vm.EngineState == EngineState.Unauthorized, TimeSpan.FromSeconds(5), "unauthorized state");
+
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.True(vm.HasError);
+        Assert.DoesNotContain(BotToken, vm.ErrorMessage);
+    }
 }

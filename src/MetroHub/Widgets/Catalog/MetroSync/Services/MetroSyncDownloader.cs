@@ -232,7 +232,7 @@ public sealed class MetroSyncDownloader
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "MetroSyncDownloader.DownloadTelegramFile");
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncDownloader.DownloadTelegramFile");
             if (File.Exists(tmpPath))
             {
                 try { File.Delete(tmpPath); } catch (Exception delEx) { Safe.Ignore(delEx, "MetroSyncDownloader.DeleteTmpFile"); }

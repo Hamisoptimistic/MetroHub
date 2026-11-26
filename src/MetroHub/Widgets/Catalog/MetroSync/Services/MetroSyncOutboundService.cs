@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -100,10 +101,28 @@ public sealed class MetroSyncOutboundService
         else
         {
             using var ms = new MemoryStream();
-            await imageStream.CopyToAsync(ms, ct).ConfigureAwait(false);
-            if (ms.Length > MaxPhotoSizeBytes)
+            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
             {
-                throw new FileTooLargeException(MaxPhotoSizeBytes);
+                long totalRead = 0;
+                while (true)
+                {
+                    int maxToRead = (int)Math.Min(buffer.Length, (MaxPhotoSizeBytes + 1) - totalRead);
+                    int read = await imageStream.ReadAsync(buffer.AsMemory(0, maxToRead), ct).ConfigureAwait(false);
+                    if (read == 0) break;
+
+                    totalRead += read;
+                    if (totalRead > MaxPhotoSizeBytes)
+                    {
+                        throw new FileTooLargeException(MaxPhotoSizeBytes);
+                    }
+
+                    await ms.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
             imageBytes = ms.ToArray();
         }
