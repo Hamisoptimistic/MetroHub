@@ -19,4 +19,20 @@ public abstract partial class MetroSyncMessageItem : ObservableObject
     public string TimeDisplay => Timestamp > DateTimeOffset.MinValue
         ? Timestamp.ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture)
         : string.Empty;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private bool _isSending;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private double _sendProgress;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(HasSendError))]
+    private string? _sendErrorMessage;
+
+    [JsonIgnore]
+    public bool HasSendError => !string.IsNullOrEmpty(SendErrorMessage);
 }

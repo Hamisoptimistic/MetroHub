@@ -13,7 +13,10 @@ public sealed partial class FilePayloadItem : MetroSyncMessageItem
     public string? Caption { get; set; }
 
     [JsonIgnore]
-    public string FileSizeDisplay => FormatUtils.FormatBytes(FileSize ?? 0);
+    public string FileSizeDisplay => FileSize.HasValue ? FormatUtils.FormatBytes(FileSize.Value) : string.Empty;
+
+    [JsonIgnore]
+    public string? PendingFilePath { get; set; }
 
     private string? _localPath;
     public string? LocalPath

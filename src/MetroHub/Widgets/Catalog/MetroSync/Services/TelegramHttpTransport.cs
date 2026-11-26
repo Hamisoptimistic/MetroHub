@@ -18,6 +18,10 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
     [GeneratedRegex(@"/bot[0-9]+:[A-Za-z0-9_-]+", RegexOptions.IgnoreCase)]
     private static partial Regex BotUrlTokenRegex();
 
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan TransferTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ReadStallTimeout = TimeSpan.FromSeconds(30);
+
     private readonly HttpClient _http;
     private readonly string _token;
     private readonly string _apiRoot;
@@ -95,6 +99,9 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             ConnectTimeout = TimeSpan.FromSeconds(15),
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+            KeepAlivePingDelay = TimeSpan.FromSeconds(30),
+            KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
             AutomaticDecompression = DecompressionMethods.All,
         };
 
@@ -141,7 +148,8 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
         var url = $"{_apiRoot}getUpdates?timeout={timeoutSeconds}&limit=100&allowed_updates=%5B%22message%22%5D";
         if (offset != 0) url += $"&offset={offset}";
 
-        using var doc = await GetJsonAsync(url, ct).ConfigureAwait(false);
+        var pollTimeout = TimeSpan.FromSeconds(Math.Max(timeoutSeconds, 0) + 15);
+        using var doc = await GetJsonAsync(url, pollTimeout, ct).ConfigureAwait(false);
         try
         {
             var result = doc.RootElement.GetProperty("result");
@@ -186,12 +194,19 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
         if (string.IsNullOrWhiteSpace(filePath) || filePath.Contains("..", StringComparison.Ordinal) || filePath.Contains('\\'))
             throw new ArgumentException("Invalid file path.", nameof(filePath));
 
+        using var transferCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        transferCts.CancelAfter(TransferTimeout);
+
         HttpResponseMessage response;
         try
         {
             response = await _http
-                .GetAsync(_fileRoot + filePath.TrimStart('/'), HttpCompletionOption.ResponseHeadersRead, ct)
+                .GetAsync(_fileRoot + filePath.TrimStart('/'), HttpCompletionOption.ResponseHeadersRead, transferCts.Token)
                 .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && transferCts.IsCancellationRequested)
+        {
+            throw new TimeoutException("File download timed out.", ex);
         }
         catch (HttpRequestException ex)
         {
@@ -208,18 +223,26 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
             if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
                 throw new FileTooLargeException(maxBytes);
 
-            await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var source = await response.Content.ReadAsStreamAsync(transferCts.Token).ConfigureAwait(false);
             var buffer = ArrayPool<byte>.Shared.Rent(32 * 1024);
+            using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(transferCts.Token);
             try
             {
                 long total = 0;
-                int read;
-                while ((read = await source.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) > 0)
+                while (true)
                 {
+                    stallCts.CancelAfter(ReadStallTimeout);
+                    int read = await source.ReadAsync(buffer.AsMemory(), stallCts.Token).ConfigureAwait(false);
+                    if (read == 0) break;
+
                     total += read;
                     if (total > maxBytes) throw new FileTooLargeException(maxBytes);
-                    await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    await destination.WriteAsync(buffer.AsMemory(0, read), transferCts.Token).ConfigureAwait(false);
                 }
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && (stallCts.IsCancellationRequested || transferCts.IsCancellationRequested))
+            {
+                throw new TimeoutException("File download timed out.", ex);
             }
             finally
             {
@@ -243,29 +266,25 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
         return await PostJsonAsync(url, content, ct).ConfigureAwait(false);
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-        Justification = "Ownership of child HttpContent objects is transferred to MultipartFormDataContent which disposes them.")]
-    public async Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct)
+    public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct) =>
+        SendPhotoAsync(chatId, imageStream, caption, progress: null, ct);
+
+    public Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, IProgress<double>? progress, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfZero(chatId);
         ArgumentNullException.ThrowIfNull(imageStream);
 
         const long maxPhotoSizeBytes = 10 * 1024 * 1024; // 10 MB
-        if (imageStream.CanSeek && imageStream.Length > maxPhotoSizeBytes)
-        {
-            throw new FileTooLargeException(maxPhotoSizeBytes);
-        }
-
-        if (caption is not null && caption.Length > 4096)
-        {
-            throw new ArgumentOutOfRangeException(nameof(caption), "Caption exceeds 4,096 characters.");
-        }
-
         string contentType = "image/jpeg";
         string fileName = "photo.jpg";
 
         if (imageStream.CanSeek)
         {
+            if (imageStream.Length > maxPhotoSizeBytes)
+            {
+                throw new FileTooLargeException(maxPhotoSizeBytes, "Image");
+            }
+
             if (imageStream.Position != 0)
             {
                 imageStream.Position = 0;
@@ -284,50 +303,78 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
             }
         }
 
-        var url = $"{_apiRoot}sendPhoto";
-
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(chatId.ToString(System.Globalization.CultureInfo.InvariantCulture)), "chat_id");
-
-        if (!string.IsNullOrEmpty(caption))
-        {
-            form.Add(new StringContent(caption), "caption");
-        }
-
-        Stream uploadStream = imageStream.CanSeek ? imageStream : new BoundedReadStream(imageStream, maxPhotoSizeBytes);
-        var streamContent = new StreamContent(uploadStream);
-        streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
-        form.Add(streamContent, "photo", fileName);
-
-        return await PostJsonAsync(url, form, ct).ConfigureAwait(false);
+        return SendMultipartMediaAsync(
+            "sendPhoto",
+            "photo",
+            "Image",
+            chatId,
+            imageStream,
+            fileName,
+            contentType,
+            maxPhotoSizeBytes,
+            caption,
+            progress,
+            ct);
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-        Justification = "Ownership of child HttpContent objects is transferred to MultipartFormDataContent which disposes them.")]
-    public async Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct)
+    public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct) =>
+        SendDocumentAsync(chatId, documentStream, fileName, caption, progress: null, ct);
+
+    public Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, IProgress<double>? progress, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfZero(chatId);
         ArgumentNullException.ThrowIfNull(documentStream);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
 
         const long maxDocSizeBytes = 50 * 1024 * 1024; // 50 MB
-        if (documentStream.CanSeek && documentStream.Length > maxDocSizeBytes)
+        if (documentStream.CanSeek)
         {
-            throw new FileTooLargeException(maxDocSizeBytes);
+            if (documentStream.Length > maxDocSizeBytes)
+            {
+                throw new FileTooLargeException(maxDocSizeBytes);
+            }
+
+            if (documentStream.Position != 0)
+            {
+                documentStream.Position = 0;
+            }
         }
 
+        return SendMultipartMediaAsync(
+            "sendDocument",
+            "document",
+            "File",
+            chatId,
+            documentStream,
+            fileName,
+            "application/octet-stream",
+            maxDocSizeBytes,
+            caption,
+            progress,
+            ct);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
+        Justification = "Ownership of child HttpContent objects is transferred to MultipartFormDataContent which disposes them.")]
+    private async Task<JsonDocument> SendMultipartMediaAsync(
+        string method,
+        string fieldName,
+        string mediaKind,
+        long chatId,
+        Stream stream,
+        string fileName,
+        string contentType,
+        long maxBytes,
+        string? caption,
+        IProgress<double>? progress,
+        CancellationToken ct)
+    {
         if (caption is not null && caption.Length > 4096)
         {
             throw new ArgumentOutOfRangeException(nameof(caption), "Caption exceeds 4,096 characters.");
         }
 
-        if (documentStream.CanSeek && documentStream.Position != 0)
-        {
-            documentStream.Position = 0;
-        }
-
-        var url = $"{_apiRoot}sendDocument";
-
+        var url = $"{_apiRoot}{method}";
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(chatId.ToString(System.Globalization.CultureInfo.InvariantCulture)), "chat_id");
 
@@ -336,12 +383,11 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
             form.Add(new StringContent(caption), "caption");
         }
 
-        Stream uploadStream = documentStream.CanSeek ? documentStream : new BoundedReadStream(documentStream, maxDocSizeBytes);
-        var streamContent = new StreamContent(uploadStream);
-        streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
-        form.Add(streamContent, "document", fileName);
+        var mediaContent = new ProgressStreamContent(stream, maxBytes, mediaKind, progress);
+        mediaContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(mediaContent, fieldName, fileName);
 
-        return await PostJsonAsync(url, form, ct).ConfigureAwait(false);
+        return await PostJsonAsync(url, form, TransferTimeout, ct).ConfigureAwait(false);
     }
 
     public async Task<byte[]?> GetUserProfilePhotoBytesAsync(long userId, CancellationToken ct)
@@ -482,14 +528,24 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
         }
     }
 
-    private async Task<JsonDocument> PostJsonAsync(string url, HttpContent content, CancellationToken ct)
+    private Task<JsonDocument> PostJsonAsync(string url, HttpContent content, CancellationToken ct) =>
+        PostJsonAsync(url, content, DefaultRequestTimeout, ct);
+
+    private async Task<JsonDocument> PostJsonAsync(string url, HttpContent content, TimeSpan timeout, CancellationToken ct)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+
         HttpResponseMessage response;
         try
         {
             response = await _http
-                .PostAsync(url, content, ct)
+                .PostAsync(url, content, timeoutCts.Token)
                 .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            throw new TimeoutException("Telegram API request timed out.", ex);
         }
         catch (HttpRequestException ex)
         {
@@ -497,14 +553,50 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
             throw new HttpRequestException("HTTP request to Telegram API failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
         }
 
+        return await ParseApiResponseAsync(response, timeoutCts, ct).ConfigureAwait(false);
+    }
+
+    private Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct) =>
+        GetJsonAsync(url, DefaultRequestTimeout, ct);
+
+    private async Task<JsonDocument> GetJsonAsync(string url, TimeSpan timeout, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http
+                .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            throw new TimeoutException("Telegram API request timed out.", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            // Redact URI to guarantee token never leaks in logs or messages
+            throw new HttpRequestException("HTTP request to Telegram API failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
+        }
+
+        return await ParseApiResponseAsync(response, timeoutCts, ct).ConfigureAwait(false);
+    }
+
+    private async Task<JsonDocument> ParseApiResponseAsync(HttpResponseMessage response, CancellationTokenSource timeoutCts, CancellationToken ct)
+    {
         using (response)
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-
             JsonDocument doc;
             try
             {
-                doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+                doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException("Telegram API response timed out.", ex);
             }
             catch (JsonException) when (!response.IsSuccessStatusCode)
             {
@@ -534,123 +626,72 @@ public sealed partial class TelegramHttpTransport : ITelegramTransport
         }
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct)
+    private sealed class ProgressStreamContent(
+        Stream stream,
+        long maxBytes,
+        string mediaKind,
+        IProgress<double>? progress) : HttpContent
     {
-        HttpResponseMessage response;
-        try
+        private readonly long _totalLength = stream.CanSeek ? stream.Length : -1;
+
+        protected override bool TryComputeLength(out long length)
         {
-            response = await _http
-                .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
-                .ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            // Redact URI to guarantee token never leaks in logs or messages
-            throw new HttpRequestException("HTTP request to Telegram API failed.", SanitizeInnerException(ex.InnerException, _token), ex.StatusCode);
+            if (stream.CanSeek)
+            {
+                length = stream.Length;
+                return true;
+            }
+
+            length = 0;
+            return false;
         }
 
-        using (response)
-        {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        protected override Task SerializeToStreamAsync(Stream target, TransportContext? context) =>
+            SerializeToStreamAsync(target, context, CancellationToken.None);
 
-            JsonDocument doc;
+        protected override async Task SerializeToStreamAsync(Stream target, TransportContext? context, CancellationToken cancellationToken)
+        {
+            if (stream.CanSeek && stream.Position != 0)
+            {
+                stream.Position = 0;
+            }
+
+            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
             try
             {
-                doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+                long totalSent = 0;
+                double lastReported = -1.0;
+                int read;
+                while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    totalSent += read;
+                    if (totalSent > maxBytes)
+                    {
+                        throw new FileTooLargeException(maxBytes, mediaKind);
+                    }
+
+                    await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+
+                    if (progress is not null && _totalLength > 0)
+                    {
+                        double fraction = Math.Clamp((double)totalSent / _totalLength, 0.0, 1.0);
+                        if (fraction >= 1.0 || fraction - lastReported >= 0.01)
+                        {
+                            lastReported = fraction;
+                            progress.Report(fraction);
+                        }
+                    }
+                }
+
+                if (progress is not null && lastReported < 1.0)
+                {
+                    progress.Report(1.0);
+                }
             }
-            catch (JsonException) when (!response.IsSuccessStatusCode)
+            finally
             {
-                // e.g. an HTML 502 from a proxy. Keep the status, drop the body.
-                throw new TelegramApiException((int)response.StatusCode, "Non-JSON error response");
+                ArrayPool<byte>.Shared.Return(buffer);
             }
-
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object &&
-                root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
-                return doc;
-
-            var code = (int)response.StatusCode;
-            var description = "unknown";
-            int? retryAfter = null;
-            if (root.ValueKind == JsonValueKind.Object)
-            {
-                if (root.TryGetProperty("error_code", out var ec) && ec.TryGetInt32(out var c)) code = c;
-                if (root.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String)
-                    description = d.GetString() ?? description;
-                if (root.TryGetProperty("parameters", out var p) && p.ValueKind == JsonValueKind.Object &&
-                    p.TryGetProperty("retry_after", out var ra) && ra.TryGetInt32(out var r)) retryAfter = r;
-            }
-
-            doc.Dispose();
-            throw new TelegramApiException(code, RedactBotToken(description, _token), retryAfter);
-        }
-    }
-
-    private sealed class BoundedReadStream(Stream inner, long maxBytes) : Stream
-    {
-        private long _totalRead;
-
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => inner.Flush();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            int read = inner.Read(buffer, offset, count);
-            _totalRead += read;
-            if (_totalRead > maxBytes)
-            {
-                throw new FileTooLargeException(maxBytes);
-            }
-            return read;
-        }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            int read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            _totalRead += read;
-            if (_totalRead > maxBytes)
-            {
-                throw new FileTooLargeException(maxBytes);
-            }
-            return read;
-        }
-
-        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            int read = await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false);
-            _totalRead += read;
-            if (_totalRead > maxBytes)
-            {
-                throw new FileTooLargeException(maxBytes);
-            }
-            return read;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                inner.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await inner.DisposeAsync().ConfigureAwait(false);
-            await base.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

@@ -125,6 +125,151 @@ public sealed class MetroSyncHistoryStore : IItemIndex, IDisposable
     }
 
     /// <summary>
+    /// Updates the persisted LocalPath (and ThumbnailFilePath for images) of an existing item in history.jsonl atomically.
+    /// Returns true if a matching item was found (and updated if changed), or false if not found.
+    /// </summary>
+    public async Task<bool> UpdateLocalPathAsync(MetroSyncMessageItem item, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+        if (item is not FilePayloadItem && item is not ImagePayloadItem)
+        {
+            return false;
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(_historyPath))
+            {
+                return false;
+            }
+
+            var lines = new List<string>();
+            bool found = false;
+            bool modified = false;
+
+            using (var stream = new FileStream(
+                _historyPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                bufferSize: 4096,
+                useAsync: true))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                string? line;
+                while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+
+                    MetroSyncMessageItem? existing = null;
+                    try
+                    {
+                        existing = JsonSerializer.Deserialize(line, WidgetJsonContext.Default.MetroSyncMessageItem);
+                    }
+                    catch (JsonException ex)
+                    {
+                        Safe.Ignore(ex, "MetroSyncHistoryStore.UpdateLocalPathLine");
+                    }
+
+                    if (!found && existing != null && MatchesPersistedItem(existing, item))
+                    {
+                        found = true;
+                        if (ApplyLocalPathUpdate(existing, item))
+                        {
+                            modified = true;
+                            lines.Add(JsonSerializer.Serialize(existing, WidgetJsonContext.Default.MetroSyncMessageItem));
+                            continue;
+                        }
+                    }
+
+                    lines.Add(line);
+                }
+            }
+
+            if (!found)
+            {
+                return false;
+            }
+
+            if (!modified)
+            {
+                return true;
+            }
+
+            string tmpPath = _historyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+                await using (var writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+                {
+                    foreach (var line in lines)
+                    {
+                        await writer.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    }
+                    await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                File.Move(tmpPath, _historyPath, overwrite: true);
+                return true;
+            }
+            finally
+            {
+                if (File.Exists(tmpPath))
+                {
+                    try { File.Delete(tmpPath); } catch (Exception ex) { Safe.Ignore(ex, "MetroSyncHistoryStore.DeleteTmpHistory"); }
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static bool MatchesPersistedItem(MetroSyncMessageItem existing, MetroSyncMessageItem target)
+    {
+        if (target.MessageId > 0 && existing.MessageId == target.MessageId) return true;
+        if (target.UpdateId > 0 && existing.UpdateId == target.UpdateId) return true;
+        return !string.IsNullOrEmpty(target.Id) && string.Equals(existing.Id, target.Id, StringComparison.Ordinal);
+    }
+
+    private static bool ApplyLocalPathUpdate(MetroSyncMessageItem existing, MetroSyncMessageItem updated)
+    {
+        if (existing is FilePayloadItem existingFile && updated is FilePayloadItem updatedFile)
+        {
+            if (string.Equals(existingFile.LocalPath, updatedFile.LocalPath, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            existingFile.LocalPath = updatedFile.LocalPath;
+            return true;
+        }
+
+        if (existing is ImagePayloadItem existingImage && updated is ImagePayloadItem updatedImage)
+        {
+            bool changed = false;
+            if (!string.Equals(existingImage.LocalPath, updatedImage.LocalPath, StringComparison.Ordinal))
+            {
+                existingImage.LocalPath = updatedImage.LocalPath;
+                changed = true;
+            }
+            if (!string.IsNullOrEmpty(updatedImage.ThumbnailFilePath) &&
+                !string.Equals(existingImage.ThumbnailFilePath, updatedImage.ThumbnailFilePath, StringComparison.Ordinal))
+            {
+                existingImage.ThumbnailFilePath = updatedImage.ThumbnailFilePath;
+                changed = true;
+            }
+            return changed;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Loads the latest N items from history.jsonl in chronological order.
     /// Skips corrupt or truncated lines gracefully. Deduplicates by UpdateId and MessageId.
     /// </summary>

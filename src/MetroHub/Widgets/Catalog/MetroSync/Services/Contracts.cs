@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using MetroHub.Core.Common;
 using MetroHub.Widgets.Catalog.MetroSync.Models;
 
 namespace MetroHub.Widgets.Catalog.MetroSync.Services;
@@ -39,7 +40,13 @@ public interface ITelegramTransport
 
     Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, CancellationToken ct);
 
+    Task<JsonDocument> SendPhotoAsync(long chatId, Stream imageStream, string? caption, IProgress<double>? progress, CancellationToken ct) =>
+        SendPhotoAsync(chatId, imageStream, caption, ct);
+
     Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, CancellationToken ct);
+
+    Task<JsonDocument> SendDocumentAsync(long chatId, Stream documentStream, string fileName, string? caption, IProgress<double>? progress, CancellationToken ct) =>
+        SendDocumentAsync(chatId, documentStream, fileName, caption, ct);
 
     Task<byte[]?> GetUserProfilePhotoBytesAsync(long userId, CancellationToken ct) => Task.FromResult<byte[]?>(null);
 
@@ -70,7 +77,20 @@ public sealed class TelegramApiException(int errorCode, string description, int?
     public int? RetryAfterSeconds { get; } = retryAfterSeconds;
 }
 
-public sealed class FileTooLargeException(long limit) : Exception($"Payload exceeds {limit} bytes.");
+public sealed class FileTooLargeException(long limit, string? kind = null)
+    : Exception(FormatMessage(limit, kind))
+{
+    public long LimitBytes { get; } = limit;
+
+    private static string FormatMessage(long limit, string? kind)
+    {
+        const long oneMb = 1024 * 1024;
+        var sizeText = limit >= oneMb && limit % oneMb == 0
+            ? $"{limit / oneMb} MB"
+            : FormatUtils.FormatBytes(limit);
+        return $"{kind ?? "File"} exceeds {sizeText} limit.";
+    }
+}
 
 // ── Iron Shield ──────────────────────────────────────────────────────────────
 

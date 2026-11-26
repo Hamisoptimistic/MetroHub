@@ -9,6 +9,16 @@ using MetroHub.Core.Services;
 namespace MetroHub.Widgets.Catalog.MetroSync.Services;
 
 /// <summary>
+/// Result of attempting to load DPAPI-protected MetroSync credentials.
+/// </summary>
+public enum CredentialLoadStatus
+{
+    Success,
+    NotFound,
+    Corrupted
+}
+
+/// <summary>
 /// Verified credentials required for MetroSync bot communication.
 /// </summary>
 public sealed record MetroSyncCredentials(string BotToken, long AllowedUserId);
@@ -74,13 +84,22 @@ public sealed class MetroSyncSecurity
     /// Attempts to load and decrypt credentials from credentials.dat.
     /// Returns false if file does not exist, is tampered, or is corrupted.
     /// </summary>
-    public bool TryLoadCredentials([NotNullWhen(true)] out MetroSyncCredentials? credentials)
+    public bool TryLoadCredentials([NotNullWhen(true)] out MetroSyncCredentials? credentials) =>
+        TryLoadCredentials(out credentials, out _);
+
+    /// <summary>
+    /// Attempts to load and decrypt credentials from credentials.dat, distinguishing
+    /// a missing file (<see cref="CredentialLoadStatus.NotFound"/>) from decryption/JSON corruption
+    /// (<see cref="CredentialLoadStatus.Corrupted"/>).
+    /// </summary>
+    public bool TryLoadCredentials([NotNullWhen(true)] out MetroSyncCredentials? credentials, out CredentialLoadStatus status)
     {
         lock (_lock)
         {
             credentials = null;
             if (!File.Exists(_credentialsPath))
             {
+                status = CredentialLoadStatus.NotFound;
                 return false;
             }
 
@@ -89,6 +108,7 @@ public sealed class MetroSyncSecurity
                 byte[] encryptedBytes = File.ReadAllBytes(_credentialsPath);
                 if (encryptedBytes.Length == 0)
                 {
+                    status = CredentialLoadStatus.Corrupted;
                     return false;
                 }
 
@@ -98,29 +118,35 @@ public sealed class MetroSyncSecurity
                 if (result != null && !string.IsNullOrWhiteSpace(result.BotToken) && result.AllowedUserId > 0)
                 {
                     credentials = result;
+                    status = CredentialLoadStatus.Success;
                     return true;
                 }
 
+                status = CredentialLoadStatus.Corrupted;
                 return false;
             }
             catch (CryptographicException ex)
             {
                 Safe.Log(ex, "MetroSyncSecurity.DecryptCredentials");
+                status = CredentialLoadStatus.Corrupted;
                 return false;
             }
             catch (JsonException ex)
             {
                 Safe.Log(ex, "MetroSyncSecurity.DeserializeCredentials");
+                status = CredentialLoadStatus.Corrupted;
                 return false;
             }
             catch (IOException ex)
             {
                 Safe.Log(ex, "MetroSyncSecurity.ReadCredentialsFile");
+                status = CredentialLoadStatus.Corrupted;
                 return false;
             }
             catch (Exception ex)
             {
                 Safe.Log(ex, "MetroSyncSecurity.LoadCredentialsUnexpected");
+                status = CredentialLoadStatus.Corrupted;
                 return false;
             }
         }
@@ -165,6 +191,7 @@ public sealed class MetroSyncSecurity
 
     public static void Save(string botToken, long allowedUserId) => Default.SaveCredentials(botToken, allowedUserId);
     public static bool TryLoad([NotNullWhen(true)] out MetroSyncCredentials? credentials) => Default.TryLoadCredentials(out credentials);
+    public static bool TryLoad([NotNullWhen(true)] out MetroSyncCredentials? credentials, out CredentialLoadStatus status) => Default.TryLoadCredentials(out credentials, out status);
     public static void DeleteCredentials() => Default.Delete();
 }
 

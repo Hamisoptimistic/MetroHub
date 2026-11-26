@@ -380,7 +380,12 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                 bool isAnimated = stickerElem.TryGetProperty("is_animated", out var ia) && ia.ValueKind == JsonValueKind.True;
                 bool isVideo = stickerElem.TryGetProperty("is_video", out var iv) && iv.ValueKind == JsonValueKind.True;
 
-                if (thumbFileId == null && !isAnimated && !isVideo)
+                if (isAnimated || isVideo)
+                {
+                    // Avoid treating binary .tgs/.webm stickers as downloadable .webp images.
+                    fileId = thumbFileId;
+                }
+                else if (thumbFileId == null)
                 {
                     thumbFileId = fileId;
                 }

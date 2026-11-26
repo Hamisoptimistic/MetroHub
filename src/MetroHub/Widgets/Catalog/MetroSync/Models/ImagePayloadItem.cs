@@ -56,4 +56,10 @@ public sealed partial class ImagePayloadItem : MetroSyncMessageItem
 
     [JsonIgnore]
     public bool IsDownloaded => !string.IsNullOrEmpty(LocalPath) && System.IO.File.Exists(LocalPath);
+
+    [JsonIgnore]
+    public string? PendingFilePath { get; set; }
+
+    [JsonIgnore]
+    public System.Windows.Media.Imaging.BitmapSource? PendingBitmap { get; set; }
 }

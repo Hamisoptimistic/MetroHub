@@ -73,10 +73,18 @@ public sealed class MetroSyncOutboundService
     /// Sends an image stream to Telegram, normalizes response into ImagePayloadItem (IsOutgoing = true),
     /// generates a local 200px thumbnail, and appends it to history.jsonl.
     /// </summary>
-    public async Task<ImagePayloadItem> SendPhotoAsync(
+    public Task<ImagePayloadItem> SendPhotoAsync(
         long chatId,
         Stream imageStream,
         string? caption = null,
+        CancellationToken ct = default) =>
+        SendPhotoAsync(chatId, imageStream, caption, progress: null, ct);
+
+    public async Task<ImagePayloadItem> SendPhotoAsync(
+        long chatId,
+        Stream imageStream,
+        string? caption,
+        IProgress<double>? progress,
         CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chatId);
@@ -92,7 +100,7 @@ public sealed class MetroSyncOutboundService
         {
             if (imageStream.Length > MaxPhotoSizeBytes)
             {
-                throw new FileTooLargeException(MaxPhotoSizeBytes);
+                throw new FileTooLargeException(MaxPhotoSizeBytes, "Image");
             }
             using var ms = new MemoryStream((int)imageStream.Length);
             await imageStream.CopyToAsync(ms, ct).ConfigureAwait(false);
@@ -114,7 +122,7 @@ public sealed class MetroSyncOutboundService
                     totalRead += read;
                     if (totalRead > MaxPhotoSizeBytes)
                     {
-                        throw new FileTooLargeException(MaxPhotoSizeBytes);
+                        throw new FileTooLargeException(MaxPhotoSizeBytes, "Image");
                     }
 
                     await ms.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
@@ -129,12 +137,14 @@ public sealed class MetroSyncOutboundService
 
         if (imageBytes.Length > MaxPhotoSizeBytes)
         {
-            throw new FileTooLargeException(MaxPhotoSizeBytes);
+            throw new FileTooLargeException(MaxPhotoSizeBytes, "Image");
         }
 
         using (var uploadStream = new MemoryStream(imageBytes, writable: false))
         {
-            using var doc = await _transport.SendPhotoAsync(chatId, uploadStream, caption, ct).ConfigureAwait(false);
+            using var doc = progress is null
+                ? await _transport.SendPhotoAsync(chatId, uploadStream, caption, ct).ConfigureAwait(false)
+                : await _transport.SendPhotoAsync(chatId, uploadStream, caption, progress, ct).ConfigureAwait(false);
             var item = _normalizer.NormalizeOutbound(doc.RootElement, DateTimeOffset.UtcNow);
 
             if (item is not ImagePayloadItem photoItem)
@@ -157,24 +167,40 @@ public sealed class MetroSyncOutboundService
     }
 
     /// <summary>
-    /// Sends a clipboard BitmapSource to Telegram, encoding to PNG/JPEG with a 10 MB limit,
+    /// Sends a clipboard BitmapSource to Telegram, encoding to PNG/JPEG with a 10 MB limit
+    /// on a background thread after capturing a thread-safe bitmap on the caller thread,
     /// generating a local 200px thumbnail, and appending it to history.jsonl.
     /// </summary>
-    public async Task<ImagePayloadItem> SendPhotoAsync(
+    public Task<ImagePayloadItem> SendPhotoAsync(
         long chatId,
         BitmapSource bitmapSource,
         string? caption = null,
+        CancellationToken ct = default) =>
+        SendPhotoAsync(chatId, bitmapSource, caption, progress: null, ct);
+
+    public async Task<ImagePayloadItem> SendPhotoAsync(
+        long chatId,
+        BitmapSource bitmapSource,
+        string? caption,
+        IProgress<double>? progress,
         CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chatId);
         ArgumentNullException.ThrowIfNull(bitmapSource);
 
+        if (caption is not null && caption.Length > MaxTextLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(caption), $"Caption exceeds maximum length of {MaxTextLength} characters.");
+        }
+
         var safeSource = MetroSyncThumbnails.EnsureThreadSafeBitmap(bitmapSource);
-        var imageBytes = EncodeBitmap(safeSource);
+        var imageBytes = await Task.Run(() => EncodeBitmap(safeSource), ct).ConfigureAwait(false);
 
         using (var uploadStream = new MemoryStream(imageBytes, writable: false))
         {
-            using var doc = await _transport.SendPhotoAsync(chatId, uploadStream, caption, ct).ConfigureAwait(false);
+            using var doc = progress is null
+                ? await _transport.SendPhotoAsync(chatId, uploadStream, caption, ct).ConfigureAwait(false)
+                : await _transport.SendPhotoAsync(chatId, uploadStream, caption, progress, ct).ConfigureAwait(false);
             var item = _normalizer.NormalizeOutbound(doc.RootElement, DateTimeOffset.UtcNow);
 
             if (item is not ImagePayloadItem photoItem)
@@ -196,10 +222,18 @@ public sealed class MetroSyncOutboundService
     /// Sends a file as a document to Telegram, normalizes response into FilePayloadItem (IsOutgoing = true),
     /// records the local file path so it is immediately marked as downloaded, and appends it to history.jsonl.
     /// </summary>
-    public async Task<FilePayloadItem> SendDocumentAsync(
+    public Task<FilePayloadItem> SendDocumentAsync(
         long chatId,
         string filePath,
         string? caption = null,
+        CancellationToken ct = default) =>
+        SendDocumentAsync(chatId, filePath, caption, progress: null, ct);
+
+    public async Task<FilePayloadItem> SendDocumentAsync(
+        long chatId,
+        string filePath,
+        string? caption,
+        IProgress<double>? progress,
         CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chatId);
@@ -230,7 +264,9 @@ public sealed class MetroSyncOutboundService
 
         using (var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, useAsync: true))
         {
-            using var doc = await _transport.SendDocumentAsync(chatId, fileStream, fileName, caption, ct).ConfigureAwait(false);
+            using var doc = progress is null
+                ? await _transport.SendDocumentAsync(chatId, fileStream, fileName, caption, ct).ConfigureAwait(false)
+                : await _transport.SendDocumentAsync(chatId, fileStream, fileName, caption, progress, ct).ConfigureAwait(false);
             var item = _normalizer.NormalizeOutbound(doc.RootElement, DateTimeOffset.UtcNow);
 
             if (item is not FilePayloadItem fileItem)
@@ -254,10 +290,18 @@ public sealed class MetroSyncOutboundService
     /// Routes file upload: if file is an image (.png, .jpg, .jpeg) and &lt;= 10 MB,
     /// sends via SendPhotoAsync (generating local thumbnail); otherwise sends via SendDocumentAsync.
     /// </summary>
-    public async Task<MetroSyncMessageItem> SendFileAsync(
+    public Task<MetroSyncMessageItem> SendFileAsync(
         long chatId,
         string filePath,
         string? caption = null,
+        CancellationToken ct = default) =>
+        SendFileAsync(chatId, filePath, caption, progress: null, ct);
+
+    public async Task<MetroSyncMessageItem> SendFileAsync(
+        long chatId,
+        string filePath,
+        string? caption,
+        IProgress<double>? progress,
         CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chatId);
@@ -287,10 +331,10 @@ public sealed class MetroSyncOutboundService
         if (isImageExt && fileInfo.Length <= MaxPhotoSizeBytes)
         {
             using var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, useAsync: true);
-            return await SendPhotoAsync(chatId, fileStream, caption, ct).ConfigureAwait(false);
+            return await SendPhotoAsync(chatId, fileStream, caption, progress, ct).ConfigureAwait(false);
         }
 
-        return await SendDocumentAsync(chatId, filePath, caption, ct).ConfigureAwait(false);
+        return await SendDocumentAsync(chatId, filePath, caption, progress, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -326,6 +370,6 @@ public sealed class MetroSyncOutboundService
             }
         }
 
-        throw new FileTooLargeException(MaxPhotoSizeBytes);
+        throw new FileTooLargeException(MaxPhotoSizeBytes, "Image");
     }
 }

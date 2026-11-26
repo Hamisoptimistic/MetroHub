@@ -242,7 +242,7 @@ public sealed class MetroSyncDownloader
     }
 
     /// <summary>
-    /// Downloads a FilePayloadItem, updating DownloadProgress and LocalPath upon completion.
+    /// Downloads a FilePayloadItem, dispatching UI-bound property updates to the WPF Dispatcher when present.
     /// </summary>
     public async Task<string> DownloadFileAsync(
         FilePayloadItem item,
@@ -255,25 +255,67 @@ public sealed class MetroSyncDownloader
             throw new ArgumentException("Item does not have a valid FileId.", nameof(item));
         }
 
-        item.IsDownloading = true;
-        item.DownloadProgress = 0.0;
+        await RunOnUiAsync(() =>
+        {
+            item.IsDownloading = true;
+            item.DownloadProgress = 0.0;
+            item.ErrorMessage = null;
+        }).ConfigureAwait(false);
 
         var forwarder = new Progress<double>(p =>
         {
-            item.DownloadProgress = p;
+            RunOnUi(() => item.DownloadProgress = p);
             progress?.Report(p);
         });
 
         try
         {
             var path = await DownloadFileAsync(item.FileId, item.FileName, item.FileSize, forwarder, ct).ConfigureAwait(false);
-            item.LocalPath = path;
-            item.DownloadProgress = 1.0;
+            await RunOnUiAsync(() =>
+            {
+                item.LocalPath = path;
+                item.DownloadProgress = 1.0;
+            }).ConfigureAwait(false);
             return path;
         }
         finally
         {
-            item.IsDownloading = false;
+            await RunOnUiAsync(() => item.IsDownloading = false).ConfigureAwait(false);
+        }
+    }
+
+    private static System.Windows.Threading.Dispatcher? GetLiveUiDispatcher()
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        return dispatcher != null && !dispatcher.HasShutdownStarted && dispatcher.Thread.IsAlive
+            ? dispatcher
+            : null;
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = GetLiveUiDispatcher();
+        if (dispatcher != null && !dispatcher.CheckAccess())
+        {
+            dispatcher.InvokeAsync(action, System.Windows.Threading.DispatcherPriority.Background)
+                .FireAndForget("MetroSyncDownloader.RunOnUi");
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private static async Task RunOnUiAsync(Action action)
+    {
+        var dispatcher = GetLiveUiDispatcher();
+        if (dispatcher != null && !dispatcher.CheckAccess())
+        {
+            await dispatcher.InvokeAsync(action, System.Windows.Threading.DispatcherPriority.Normal);
+        }
+        else
+        {
+            action();
         }
     }
 
