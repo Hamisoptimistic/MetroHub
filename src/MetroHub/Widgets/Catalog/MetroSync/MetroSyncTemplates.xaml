@@ -9,7 +9,53 @@
     <!-- Telegram Desktop Authentic Bubble Layout Pipeline                         -->
     <!-- ========================================================================= -->
 
-    <!-- Shared Outgoing Send Progress & Error Status Block -->
+    <!-- Shared Outgoing Send Failure Row (Retry + Dismiss) -->
+    <DataTemplate x:Key="OutgoingSendErrorTemplate">
+        <StackPanel Margin="0,6,0,0" Tag="InteractiveControl">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsSending}" Value="False" />
+                                <Condition Binding="{Binding HasSendError}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="{Binding SendErrorMessage}"
+                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       Foreground="{DynamicResource StatusErrorBrush}"
+                       TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <Button Content="Retry"
+                        Command="{Binding DataContext.RetrySendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding}"
+                        Tag="InteractiveControl"
+                        Cursor="Hand"
+                        Height="22"
+                        Padding="8,0"
+                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                        FontWeight="SemiBold"
+                        Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                <Button Content="Dismiss"
+                        Command="{Binding DataContext.DismissSendErrorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding}"
+                        Tag="InteractiveControl"
+                        Cursor="Hand"
+                        Height="22"
+                        Padding="8,0"
+                        Margin="4,0,0,0"
+                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                        Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+    </DataTemplate>
+
+    <!-- Shared Outgoing Send Progress & Error Status Block (Files & Images) -->
     <DataTemplate x:Key="OutgoingSendStatusTemplate">
         <StackPanel Tag="InteractiveControl">
             <!-- Sending Progress Row -->
@@ -57,49 +103,9 @@
                              BorderThickness="0" />
             </StackPanel>
 
-            <!-- Send Failure Row (Retry + Dismiss) -->
-            <StackPanel Margin="0,6,0,0" Tag="InteractiveControl">
-                <StackPanel.Style>
-                    <Style TargetType="StackPanel">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                        <Style.Triggers>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsSending}" Value="False" />
-                                    <Condition Binding="{Binding HasSendError}" Value="True" />
-                                </MultiDataTrigger.Conditions>
-                                <Setter Property="Visibility" Value="Visible" />
-                            </MultiDataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </StackPanel.Style>
-                <TextBlock Text="{Binding SendErrorMessage}"
-                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                           Foreground="{DynamicResource StatusErrorBrush}"
-                           TextWrapping="Wrap" />
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <Button Content="Retry"
-                            Command="{Binding DataContext.RetrySendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                            CommandParameter="{Binding}"
-                            Tag="InteractiveControl"
-                            Cursor="Hand"
-                            Height="22"
-                            Padding="8,0"
-                            FontSize="{DynamicResource TypeCaptionFontSize}"
-                            FontWeight="SemiBold"
-                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                    <Button Content="Dismiss"
-                            Command="{Binding DataContext.DismissSendErrorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                            CommandParameter="{Binding}"
-                            Tag="InteractiveControl"
-                            Cursor="Hand"
-                            Height="22"
-                            Padding="8,0"
-                            Margin="4,0,0,0"
-                            FontSize="{DynamicResource TypeCaptionFontSize}"
-                            Foreground="{DynamicResource TextSecondaryBrush}" />
-                </StackPanel>
-            </StackPanel>
+            <ContentControl Content="{Binding}"
+                            ContentTemplate="{StaticResource OutgoingSendErrorTemplate}"
+                            Focusable="False" />
         </StackPanel>
     </DataTemplate>
 
@@ -274,7 +280,7 @@
                     </controls:MetroSyncBubblePanel>
 
                     <ContentControl Content="{Binding}"
-                                    ContentTemplate="{StaticResource OutgoingSendStatusTemplate}"
+                                    ContentTemplate="{StaticResource OutgoingSendErrorTemplate}"
                                     Focusable="False" />
                 </StackPanel>
             </Border>

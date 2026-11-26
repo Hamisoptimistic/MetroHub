@@ -155,8 +155,7 @@
                               controls:AutoHideScrollBehavior.IsEnabled="True"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
-                              Padding="16,6,16,6"
-                              ScrollChanged="OnFeedScrollChanged">
+                              Padding="16,6,16,6">
                     <ItemsControl x:Name="FeedItemsControl"
                                   Tag="InteractiveControl"
                                   ItemsSource="{Binding Items}" />
@@ -192,65 +191,6 @@
                                Opacity="0.75"
                                HorizontalAlignment="Center" />
                 </StackPanel>
-
-                <!-- Floating Jump to Bottom Pill -->
-                <Button x:Name="JumpToBottomButton"
-                        Tag="InteractiveControl"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Bottom"
-                        Margin="0,0,16,10"
-                        Height="28"
-                        Padding="10,0"
-                        Cursor="Hand"
-                        Visibility="Collapsed"
-                        Click="OnJumpToBottomClick">
-                    <Button.Style>
-                        <Style TargetType="Button">
-                            <Setter Property="OverridesDefaultStyle" Value="True" />
-                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                            <Setter Property="Background" Value="{DynamicResource ShellBadgeBackground}" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
-                            <Setter Property="BorderThickness" Value="1" />
-                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="PillBorder"
-                                                Background="{TemplateBinding Background}"
-                                                BorderBrush="{TemplateBinding BorderBrush}"
-                                                BorderThickness="{TemplateBinding BorderThickness}"
-                                                CornerRadius="14"
-                                                Padding="{TemplateBinding Padding}">
-                                            <ContentPresenter HorizontalAlignment="Center"
-                                                              VerticalAlignment="Center" />
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="PillBorder" Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                            </Trigger>
-                                            <Trigger Property="IsPressed" Value="True">
-                                                <Setter TargetName="PillBorder" Property="Opacity" Value="0.85" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </Button.Style>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="ArrowDown24"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                       VerticalAlignment="Center" />
-                        <TextBlock x:Name="JumpToBottomText"
-                                   Text="Jump to bottom"
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   Margin="6,0,0,0"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
             </Grid>
 
             <!-- Row 2: Unpaired Setup State -->
@@ -406,9 +346,6 @@
                             <DataTrigger Binding="{Binding HasError}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
-                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Connecting}">
-                                <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
                             <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
@@ -443,14 +380,6 @@
                                     <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}">
                                         <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
                                     </DataTrigger>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding HasError}" Value="False" />
-                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Connecting}" />
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter Property="Text" Value="Connecting..." />
-                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                                    </MultiDataTrigger>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
                                             <Condition Binding="{Binding HasError}" Value="False" />
