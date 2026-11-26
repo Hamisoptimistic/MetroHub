@@ -147,19 +147,111 @@
                     Style="{StaticResource WidgetHairlineDividerStyle}" />
 
             <!-- Row 2: Chat Feed (Active When Paired) -->
-            <ScrollViewer x:Name="FeedScrollViewer"
-                          Grid.Row="2"
-                          Tag="InteractiveControl"
-                          Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
-                          controls:AutoHideScrollBehavior.IsEnabled="True"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          Padding="16,6,16,6"
-                          Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}">
-                <ItemsControl x:Name="FeedItemsControl"
+            <Grid Grid.Row="2"
+                  Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer x:Name="FeedScrollViewer"
                               Tag="InteractiveControl"
-                              ItemsSource="{Binding Items}" />
-            </ScrollViewer>
+                              Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
+                              controls:AutoHideScrollBehavior.IsEnabled="True"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="16,6,16,6"
+                              ScrollChanged="OnFeedScrollChanged">
+                    <ItemsControl x:Name="FeedItemsControl"
+                                  Tag="InteractiveControl"
+                                  ItemsSource="{Binding Items}" />
+                </ScrollViewer>
+
+                <!-- Minimal Empty State when paired with no messages -->
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            IsHitTestVisible="False">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsPaired}" Value="True" />
+                                        <Condition Binding="{Binding Items.Count}" Value="0" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <ui:SymbolIcon Symbol="Chat24"
+                                   FontSize="28"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Opacity="0.5"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,8" />
+                    <TextBlock Text="No messages yet"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Opacity="0.75"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Floating Jump to Bottom Pill -->
+                <Button x:Name="JumpToBottomButton"
+                        Tag="InteractiveControl"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,16,10"
+                        Height="28"
+                        Padding="10,0"
+                        Cursor="Hand"
+                        Visibility="Collapsed"
+                        Click="OnJumpToBottomClick">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="OverridesDefaultStyle" Value="True" />
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="Background" Value="{DynamicResource ShellBadgeBackground}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="PillBorder"
+                                                Background="{TemplateBinding Background}"
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                CornerRadius="14"
+                                                Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="PillBorder" Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsPressed" Value="True">
+                                                <Setter TargetName="PillBorder" Property="Opacity" Value="0.85" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="ArrowDown24"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                        <TextBlock x:Name="JumpToBottomText"
+                                   Text="Jump to bottom"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   Margin="6,0,0,0"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
 
             <!-- Row 2: Unpaired Setup State -->
             <Grid x:Name="UnpairedPanel"
@@ -314,6 +406,9 @@
                             <DataTrigger Binding="{Binding HasError}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
+                            <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Connecting}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
@@ -329,52 +424,94 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <TextBlock FontSize="{DynamicResource TypeCaptionFontSize}"
-                           TextWrapping="Wrap">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Text" Value="{Binding ErrorMessage}" />
-                            <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}">
-                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-                                </DataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding HasError}" Value="False" />
-                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Text" Value="Connection lost. Reconnecting..." />
-                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-                                </MultiDataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding HasError}" Value="False" />
-                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Text" Value="Another app or webhook is already using this bot." />
-                                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-                                </MultiDataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding HasError}" Value="False" />
-                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Unauthorized}" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Text" Value="Bot token unauthorized. Disconnect and reconnect." />
-                                    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
-                                </MultiDataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding HasError}" Value="False" />
-                                        <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Faulted}" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Text" Value="Sync stopped unexpectedly. Disconnect and reconnect." />
-                                    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
-                                </MultiDataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="{Binding ErrorMessage}" />
+                                <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}">
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                    </DataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasError}" Value="False" />
+                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Connecting}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Text" Value="Connecting..." />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                    </MultiDataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasError}" Value="False" />
+                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Backoff}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Text" Value="Connection lost. Reconnecting..." />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                    </MultiDataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasError}" Value="False" />
+                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Text" Value="Another app or webhook is already using this bot." />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                                    </MultiDataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasError}" Value="False" />
+                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Unauthorized}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Text" Value="Bot token unauthorized. Disconnect and reconnect." />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                    </MultiDataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasError}" Value="False" />
+                                            <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Faulted}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Text" Value="Sync stopped unexpectedly. Disconnect and reconnect." />
+                                        <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <Button Grid.Column="1"
+                            Content="Reconnect"
+                            Style="{DynamicResource DefaultButtonStyle}"
+                            Height="24"
+                            MinWidth="0"
+                            Padding="10,0"
+                            Margin="8,0,0,0"
+                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                            VerticalAlignment="Center"
+                            Tag="InteractiveControl"
+                            Command="{Binding ReconnectFromErrorCommand}"
+                            Visibility="{Binding IsFatalEngineError, Converter={StaticResource BoolToVis}}" />
+
+                    <Button Grid.Column="2"
+                            Style="{DynamicResource ModalDismissButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            Tag="InteractiveControl"
+                            ToolTip="Dismiss"
+                            Command="{Binding DismissErrorCommand}"
+                            Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                </Grid>
             </Border>
 
             <!-- Row 4: Docked Bottom Container (Active When Paired) -->

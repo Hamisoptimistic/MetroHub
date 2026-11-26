@@ -83,17 +83,7 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         double dpi = 1.0;
         try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch (Exception ex) { Safe.Ignore(ex, "MetroSyncSelectableTextBlock.GetDpi"); }
 
-        var formattedText = new FormattedText(
-            Text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            typeface,
-            FontSize,
-            Foreground ?? Brushes.White,
-            dpi)
-        {
-            MaxTextWidth = textConstraintWidth
-        };
+        var formattedText = CreateFormattedText(Text, textConstraintWidth, typeface, FontSize, dpi, Foreground ?? Brushes.White);
 
         double lineHeight = formattedText.LineHeight > 0
             ? formattedText.LineHeight
@@ -107,7 +97,7 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         }
         else
         {
-            LastLineWidth = CalculateLastLineWidth(Text, textConstraintWidth, typeface, FontSize, dpi, formattedText.Height) + 12.0;
+            LastLineWidth = CalculateLastLineWidth(Text, textConstraintWidth, typeface, FontSize, dpi, formattedText.Height, lineHeight * 1.5) + 12.0;
         }
 
         double naturalWidth = Math.Min(maxTextWidth, Math.Ceiling(formattedText.Width) + 12.0);
@@ -125,54 +115,91 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         return new Size(finalWidth, finalHeight);
     }
 
+    private static FormattedText CreateFormattedText(
+        string text,
+        double maxTextWidth,
+        Typeface typeface,
+        double fontSize,
+        double dpi,
+        Brush? foreground = null) =>
+        new(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            fontSize,
+            foreground ?? Brushes.White,
+            dpi)
+        {
+            MaxTextWidth = maxTextWidth
+        };
+
     private static double CalculateLastLineWidth(
         string text,
         double maxTextWidth,
         Typeface typeface,
         double fontSize,
         double dpi,
-        double totalHeight)
+        double totalHeight,
+        double singleLineThreshold)
     {
-        int guessIndex = text.Length - 1;
-        while (guessIndex > 0)
+        if (text.Length == 0 || text[^1] is '\n' or '\r')
         {
-            int prevSpace = text.LastIndexOfAny([' ', '\n', '\r', '\t'], guessIndex - 1);
-            int testIndex = prevSpace > 0 ? prevSpace : 0;
-
-            var sub = new FormattedText(
-                text[..testIndex],
-                CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                typeface,
-                fontSize,
-                Brushes.White,
-                dpi)
-            {
-                MaxTextWidth = maxTextWidth
-            };
-
-            if (sub.Height < totalHeight)
-            {
-                string lastLine = text[testIndex..].TrimStart();
-                var lastLineFt = new FormattedText(
-                    lastLine,
-                    CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    typeface,
-                    fontSize,
-                    Brushes.White,
-                    dpi)
-                {
-                    MaxTextWidth = maxTextWidth
-                };
-                return lastLineFt.Width;
-            }
-
-            if (testIndex == 0) break;
-            guessIndex = testIndex;
+            return 0;
         }
 
-        return maxTextWidth;
+        // Binary search for the first prefix length whose height reaches totalHeight.
+        int lo = 1;
+        int hi = text.Length;
+        int overflowIdx = text.Length;
+        while (lo <= hi)
+        {
+            int mid = lo + ((hi - lo) / 2);
+            if (CreateFormattedText(text[..mid], maxTextWidth, typeface, fontSize, dpi).Height >= totalHeight)
+            {
+                overflowIdx = mid;
+                hi = mid - 1;
+            }
+            else
+            {
+                lo = mid + 1;
+            }
+        }
+
+        // Walk backward to the nearest whitespace or URL/punctuation break where the word wrapped.
+        int searchFrom = overflowIdx - 1;
+        while (searchFrom > 0)
+        {
+            int breakIdx = text.LastIndexOfAny([' ', '\n', '\r', '\t', '-', '/', '_', '?', '&', '=', '.', ':', ',', ';', '+', '%', '#', '\\'], searchFrom - 1);
+            if (breakIdx < 0)
+            {
+                break;
+            }
+
+            int start = breakIdx + 1;
+            if (CreateFormattedText(text[..start], maxTextWidth, typeface, fontSize, dpi).Height < totalHeight)
+            {
+                string candidate = text[start..].TrimStart();
+                var candidateFt = CreateFormattedText(candidate, maxTextWidth, typeface, fontSize, dpi);
+                if (candidateFt.Height <= singleLineThreshold)
+                {
+                    return candidateFt.Width;
+                }
+
+                // A single unbroken run after the break character wrapped mid-word.
+                break;
+            }
+
+            searchFrom = breakIdx;
+        }
+
+        int wrapStart = Math.Max(0, overflowIdx - 1);
+        if (wrapStart > 0 && char.IsLowSurrogate(text[wrapStart]))
+        {
+            wrapStart--;
+        }
+
+        return CreateFormattedText(text[wrapStart..], maxTextWidth, typeface, fontSize, dpi).Width;
     }
 
     public MetroSyncSelectableTextBlock()

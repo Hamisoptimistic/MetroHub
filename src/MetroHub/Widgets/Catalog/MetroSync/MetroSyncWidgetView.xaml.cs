@@ -22,6 +22,8 @@ public sealed partial class MetroSyncWidgetView : UserControl
 {
     private MetroSyncWidgetViewModel? _viewModel;
     private bool _isSetupDialogOpen;
+    private bool _scrollPending;
+    private int _unreadCount;
 
     public MetroSyncWidgetView()
     {
@@ -36,6 +38,10 @@ public sealed partial class MetroSyncWidgetView : UserControl
         UpdatePlaceholderVisibility();
         HookViewModel(DataContext as MetroSyncWidgetViewModel);
         UpdateConnectionState();
+        if (_viewModel?.Items.Count > 0)
+        {
+            ScheduleScrollToBottom();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -58,6 +64,10 @@ public sealed partial class MetroSyncWidgetView : UserControl
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.SetupRequested += OnSetupRequested;
         UpdateConnectionState();
+        if (IsLoaded && _viewModel.Items.Count > 0)
+        {
+            ScheduleScrollToBottom();
+        }
     }
 
     private void UnhookViewModel()
@@ -69,6 +79,10 @@ public sealed partial class MetroSyncWidgetView : UserControl
             _viewModel.SetupRequested -= OnSetupRequested;
             _viewModel = null;
         }
+
+        _scrollPending = false;
+        _unreadCount = 0;
+        UpdateJumpToBottomVisibility();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -92,6 +106,8 @@ public sealed partial class MetroSyncWidgetView : UserControl
 
         if (_viewModel == null || !_viewModel.IsPaired)
         {
+            _unreadCount = 0;
+            UpdateJumpToBottomVisibility();
             HeaderAvatarImage.Source = null;
             HeaderAvatarImage.Visibility = Visibility.Collapsed;
             HeaderAvatarBorder.Visibility = Visibility.Collapsed;
@@ -130,19 +146,84 @@ public sealed partial class MetroSyncWidgetView : UserControl
 
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action == NotifyCollectionChangedAction.Add && FeedScrollViewer != null)
+        if (FeedScrollViewer == null) return;
+
+        if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            bool isNearBottom = (FeedScrollViewer.ScrollableHeight - FeedScrollViewer.VerticalOffset) <= 30.0;
+            _unreadCount = 0;
+            UpdateJumpToBottomVisibility();
+            return;
+        }
+
+        if (e.Action == NotifyCollectionChangedAction.Add)
+        {
+            bool isNearBottom = IsNearBottom();
             bool hasOutgoing = e.NewItems?.OfType<MetroSyncMessageItem>().Any(i => i.IsOutgoing) == true;
 
             if (isNearBottom || hasOutgoing)
             {
-                Dispatcher.InvokeAsync(() =>
-                {
-                    FeedScrollViewer?.ScrollToBottom();
-                }, DispatcherPriority.Loaded).FireAndForget("MetroSyncWidgetView.ScrollToBottom");
+                _unreadCount = 0;
+                ScheduleScrollToBottom();
+            }
+            else if (e.NewItems != null)
+            {
+                _unreadCount += e.NewItems.Count;
+                UpdateJumpToBottomVisibility();
             }
         }
+    }
+
+    private bool IsNearBottom() =>
+        FeedScrollViewer == null || (FeedScrollViewer.ScrollableHeight - FeedScrollViewer.VerticalOffset) <= 30.0;
+
+    private void ScheduleScrollToBottom()
+    {
+        if (_scrollPending || FeedScrollViewer == null) return;
+        _scrollPending = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _scrollPending = false;
+            FeedScrollViewer?.ScrollToBottom();
+            _unreadCount = 0;
+            UpdateJumpToBottomVisibility();
+        }, DispatcherPriority.Loaded).FireAndForget("MetroSyncWidgetView.ScrollToBottom");
+    }
+
+    private void OnFeedScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (_scrollPending && e.ExtentHeightChange != 0)
+        {
+            return;
+        }
+
+        if (IsNearBottom())
+        {
+            _unreadCount = 0;
+        }
+
+        UpdateJumpToBottomVisibility();
+    }
+
+    private void OnJumpToBottomClick(object sender, RoutedEventArgs e)
+    {
+        _unreadCount = 0;
+        FeedScrollViewer?.ScrollToBottom();
+        UpdateJumpToBottomVisibility();
+    }
+
+    private void UpdateJumpToBottomVisibility()
+    {
+        if (JumpToBottomButton == null || JumpToBottomText == null) return;
+
+        bool show = _viewModel?.IsPaired == true &&
+                    FeedScrollViewer != null &&
+                    FeedScrollViewer.ScrollableHeight > 0 &&
+                    !IsNearBottom();
+
+        JumpToBottomButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        JumpToBottomText.Text = _unreadCount > 0
+            ? $"Jump to bottom ({_unreadCount})"
+            : "Jump to bottom";
     }
 
     private void OnSetupRequested(object? sender, EventArgs e)
