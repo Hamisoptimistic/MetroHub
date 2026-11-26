@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -58,6 +59,9 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     private readonly CancellationTokenSource _lifecycleCts = new();
     private readonly CancellationToken _lifecycleToken;
     private readonly SemaphoreSlim _engineLock = new(1, 1);
+    private readonly ConcurrentDictionary<MetroSyncMessageItem, CancellationTokenSource> _sendCtsMap = new();
+    private readonly ConcurrentDictionary<MetroSyncMessageItem, CancellationTokenSource> _downloadCtsMap = new();
+    private int _activeSendCount;
 
     private CancellationTokenSource? _runCts;
     private HttpClient? _ownedClient;
@@ -85,9 +89,6 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyCanExecuteChangedFor(nameof(SendClipboardImageCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AttachFilesCommand))]
     private bool _isSending;
 
     [ObservableProperty]
@@ -95,22 +96,33 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     [NotifyCanExecuteChangedFor(nameof(SendClipboardImageCommand))]
     [NotifyCanExecuteChangedFor(nameof(AttachFilesCommand))]
     [NotifyPropertyChangedFor(nameof(IsConnected))]
+    [NotifyPropertyChangedFor(nameof(IsConnecting))]
+    [NotifyPropertyChangedFor(nameof(IsFatalEngineError))]
     [NotifyPropertyChangedFor(nameof(CanConnect))]
     private bool _isPaired;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SendClipboardImageCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AttachFilesCommand))]
     [NotifyPropertyChangedFor(nameof(IsConnected))]
+    [NotifyPropertyChangedFor(nameof(IsConnecting))]
+    [NotifyPropertyChangedFor(nameof(IsFatalEngineError))]
     private EngineState _engineState = EngineState.Stopped;
 
-    public bool IsConnected => IsPaired && EngineState is EngineState.Online or EngineState.Connecting or EngineState.Backoff;
+    public bool IsConnected => IsPaired && EngineState == EngineState.Online;
+
+    public bool IsConnecting => IsPaired && EngineState == EngineState.Connecting;
+
+    public bool IsFatalEngineError => IsPaired && EngineState is EngineState.Unauthorized or EngineState.Conflict or EngineState.Faulted;
 
     public bool CanConnect => !IsPaired;
 
-    public bool CanSend => !IsSending && IsPaired && !string.IsNullOrWhiteSpace(InputText);
+    public bool CanSend => IsPaired && !IsFatalEngineError && !string.IsNullOrWhiteSpace(InputText);
 
-    public bool CanSendClipboardImage => !IsSending && IsPaired;
+    public bool CanSendClipboardImage => IsPaired && !IsFatalEngineError;
 
-    public bool CanAttachFiles => !IsSending && IsPaired;
+    public bool CanAttachFiles => IsPaired && !IsFatalEngineError;
 
     public string ProfilePhotoPath => Path.Combine(_security.DirectoryPath, "profile.jpg");
 
@@ -182,14 +194,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         _engineOptions = engineOptions;
         _timeProvider = timeProvider ?? TimeProvider.System;
 
-        _copyTextAction = copyTextAction ?? DefaultCopyText;
+        _copyTextAction = copyTextAction ?? (text => ExecuteClipboardAction(() => Clipboard.SetText(text), "Failed to copy text to Windows clipboard", "Failed to copy text to clipboard."));
         _getClipboardImageAction = getClipboardImageAction ?? DefaultGetClipboardImage;
         _pickFilesAction = pickFilesAction ?? DefaultPickFiles;
         _openUrlAction = openUrlAction ?? DefaultOpenUrl;
         _openFileAction = openFileAction ?? DefaultOpenFile;
         _showInFolderAction = showInFolderAction ?? DefaultShowInFolder;
         _pickSaveFileAction = pickSaveFileAction ?? DefaultPickSaveFile;
-        _copyImageAction = copyImageAction ?? DefaultCopyImage;
+        _copyImageAction = copyImageAction ?? (image => ExecuteClipboardAction(() => Clipboard.SetImage(image), "Failed to copy image to Windows clipboard", "Failed to copy image to clipboard."));
 
         RequestSetupDialog = requestSetupDialog;
         _lifecycleToken = _lifecycleCts.Token;
@@ -203,7 +215,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     {
         try
         {
-            if (_security.TryLoadCredentials(out var credentials))
+            if (_security.TryLoadCredentials(out var credentials, out var loadStatus))
             {
                 _credentials = credentials;
                 await StartEngineAsync().ConfigureAwait(false);
@@ -214,6 +226,10 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 {
                     IsPaired = false;
                     EngineState = EngineState.Stopped;
+                    if (loadStatus == CredentialLoadStatus.Corrupted)
+                    {
+                        ErrorMessage = "Saved credentials could not be decrypted. Please reconnect.";
+                    }
                 });
             }
         }
@@ -477,10 +493,25 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                                         var thumbPath = await _thumbnails.SaveThumbnailAsync(imageItem.MessageId, ms, ct).ConfigureAwait(false);
                                         imageItem.ThumbnailFilePath = thumbPath;
                                     }
+                                    else
+                                    {
+                                        RunOnUIThread(() =>
+                                        {
+                                            if (!IsDisposed) imageItem.ErrorMessage = "Failed to load thumbnail.";
+                                        });
+                                    }
+                                }
+                                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                                {
+                                    throw;
                                 }
                                 catch (Exception ex)
                                 {
                                     LogRedacted(ex, "Failed to hydrate incoming photo thumbnail");
+                                    RunOnUIThread(() =>
+                                    {
+                                        if (!IsDisposed) imageItem.ErrorMessage = "Failed to load thumbnail.";
+                                    });
                                 }
                             }
                         }
@@ -503,32 +534,34 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
     }
 
+    private BitmapImage? TryPrepareThumbnail(MetroSyncMessageItem item)
+    {
+        if (IsDisposed || _isPaused) return null;
+        if (item is not ImagePayloadItem imageItem || imageItem.ThumbnailImage != null) return null;
+
+        if (string.IsNullOrEmpty(imageItem.ThumbnailFilePath))
+        {
+            var candidate = _thumbnails.GetThumbnailPath(imageItem.MessageId);
+            if (File.Exists(candidate))
+            {
+                imageItem.ThumbnailFilePath = candidate;
+            }
+        }
+
+        return !string.IsNullOrEmpty(imageItem.ThumbnailFilePath)
+            ? MetroSyncThumbnails.LoadThumbnail(imageItem.ThumbnailFilePath)
+            : null;
+    }
+
     private void HydrateThumbnail(MetroSyncMessageItem item)
     {
-        if (IsDisposed || _isPaused) return;
-
-        if (item is ImagePayloadItem imageItem && imageItem.ThumbnailImage == null)
+        var bmp = TryPrepareThumbnail(item);
+        if (bmp != null && item is ImagePayloadItem imageItem)
         {
-            if (string.IsNullOrEmpty(imageItem.ThumbnailFilePath))
+            RunOnUIThread(() =>
             {
-                var candidate = _thumbnails.GetThumbnailPath(imageItem.MessageId);
-                if (File.Exists(candidate))
-                {
-                    imageItem.ThumbnailFilePath = candidate;
-                }
-            }
-
-            if (!string.IsNullOrEmpty(imageItem.ThumbnailFilePath))
-            {
-                var bmp = MetroSyncThumbnails.LoadThumbnail(imageItem.ThumbnailFilePath);
-                if (bmp != null)
-                {
-                    RunOnUIThread(() =>
-                    {
-                        if (!IsDisposed) imageItem.ThumbnailImage = bmp;
-                    });
-                }
-            }
+                if (!IsDisposed) imageItem.ThumbnailImage = bmp;
+            });
         }
     }
 
@@ -634,15 +667,17 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         if (IsDisposed) return;
         HydrateThumbnail(item);
         HydrateFavicon(item);
-        RunOnUIThread(() =>
+        RunOnUIThread(() => AddItemOnUIThread(item));
+    }
+
+    private void AddItemOnUIThread(MetroSyncMessageItem item)
+    {
+        if (IsDisposed) return;
+        Items.Add(item);
+        while (Items.Count > MaxFeedItemCount)
         {
-            if (IsDisposed) return;
-            Items.Add(item);
-            while (Items.Count > MaxFeedItemCount)
-            {
-                Items.RemoveAt(0);
-            }
-        });
+            Items.RemoveAt(0);
+        }
     }
 
     private void HandleEngineStateChanged(EngineState state)
@@ -652,7 +687,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         {
             if (IsDisposed || _isPaused) return;
             if (EngineState is EngineState.Unauthorized or EngineState.Conflict or EngineState.Faulted &&
-                state is EngineState.Online or EngineState.Backoff)
+                state is EngineState.Online or EngineState.Backoff or EngineState.Connecting)
             {
                 ErrorMessage = null;
             }
@@ -699,278 +734,407 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }).FireAndForget("MetroSyncWidgetViewModel.PersistOffset");
     }
 
-    [RelayCommand(CanExecute = nameof(CanSend))]
+    private void UpdateActiveSendCount(int delta)
+    {
+        bool sending = Interlocked.Add(ref _activeSendCount, delta) > 0;
+        RunOnUIThread(() =>
+        {
+            if (!IsDisposed) IsSending = sending;
+        });
+    }
+
+    private CancellationTokenSource? TrackOperation(
+        ConcurrentDictionary<MetroSyncMessageItem, CancellationTokenSource> map,
+        MetroSyncMessageItem item)
+    {
+        if (IsDisposed || _lifecycleToken.IsCancellationRequested) return null;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleToken);
+        if (map.TryGetValue(item, out var existing))
+        {
+            Safe.Try(existing.Cancel, "MetroSyncWidgetViewModel.ReplaceTrackedOperation");
+        }
+        map[item] = cts;
+        if (IsDisposed || _lifecycleToken.IsCancellationRequested)
+        {
+            UntrackOperation(map, item, cts);
+            return null;
+        }
+        return cts;
+    }
+
+    private static void UntrackOperation(
+        ConcurrentDictionary<MetroSyncMessageItem, CancellationTokenSource> map,
+        MetroSyncMessageItem item,
+        CancellationTokenSource cts)
+    {
+        map.TryRemove(new KeyValuePair<MetroSyncMessageItem, CancellationTokenSource>(item, cts));
+        Safe.Try(cts.Dispose, "MetroSyncWidgetViewModel.DisposeTrackedOperation");
+    }
+
+    private static void CancelAllTracked(ConcurrentDictionary<MetroSyncMessageItem, CancellationTokenSource> map)
+    {
+        foreach (var cts in map.Values)
+        {
+            Safe.Try(cts.Cancel, "MetroSyncWidgetViewModel.CancelTrackedOperation");
+        }
+    }
+
+    private string FormatSendError(Exception ex)
+    {
+        var message = ex switch
+        {
+            FileTooLargeException => ex.Message,
+            FileNotFoundException => "File was not found.",
+            TimeoutException => "Upload timed out. Check your connection and retry.",
+            HttpRequestException => "Network error. Check your connection and retry.",
+            _ => RedactBotToken(ex.Message)
+        };
+        return string.IsNullOrWhiteSpace(message) ? "Send failed." : message;
+    }
+
+    private bool EnsureOutboundReady(out long chatId, out MetroSyncOutboundService outbound)
+    {
+        if (_credentials == null)
+        {
+            RunOnUIThread(() => ErrorMessage = "Not connected.");
+            chatId = 0;
+            outbound = null!;
+            return false;
+        }
+
+        if (_outboundService == null)
+        {
+            RunOnUIThread(() => ErrorMessage = "Outbound service unavailable.");
+            chatId = 0;
+            outbound = null!;
+            return false;
+        }
+
+        chatId = _credentials.AllowedUserId;
+        outbound = _outboundService;
+        return true;
+    }
+
+    private async Task<bool> ExecutePendingSendAsync(
+        MetroSyncMessageItem pending,
+        Func<IProgress<double>, CancellationToken, Task<MetroSyncMessageItem>> sendWork,
+        Action? beforeInsertOnUi = null)
+    {
+        var itemCts = TrackOperation(_sendCtsMap, pending);
+        if (itemCts == null) return false;
+
+        UpdateActiveSendCount(1);
+        try
+        {
+            await RunOnUIThreadAsync(() =>
+            {
+                if (IsDisposed) return;
+                beforeInsertOnUi?.Invoke();
+                if (!Items.Contains(pending))
+                {
+                    AddItemOnUIThread(pending);
+                }
+            }, _lifecycleToken).ConfigureAwait(false);
+
+            var progress = new Progress<double>(p =>
+            {
+                RunOnUIThread(() =>
+                {
+                    if (!IsDisposed) pending.SendProgress = Math.Clamp(p, 0.0, 1.0);
+                });
+            });
+
+            var sentItem = await sendWork(progress, itemCts.Token).ConfigureAwait(false);
+            HydrateFavicon(sentItem);
+            var thumbBmp = TryPrepareThumbnail(sentItem);
+
+            await RunOnUIThreadAsync(() =>
+            {
+                if (IsDisposed) return;
+                if (sentItem is ImagePayloadItem imageItem && thumbBmp != null && imageItem.ThumbnailImage == null)
+                {
+                    imageItem.ThumbnailImage = thumbBmp;
+                }
+
+                int idx = Items.IndexOf(pending);
+                if (idx >= 0)
+                {
+                    Items[idx] = sentItem;
+                }
+                else
+                {
+                    AddItemOnUIThread(sentItem);
+                }
+            }, _lifecycleToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.SendCanceled");
+            RunOnUIThread(() =>
+            {
+                if (!IsDisposed) Items.Remove(pending);
+            });
+            return !_lifecycleToken.IsCancellationRequested && !IsDisposed;
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.Send");
+            RunOnUIThread(() =>
+            {
+                if (IsDisposed) return;
+                pending.IsSending = false;
+                pending.SendProgress = 0.0;
+                pending.SendErrorMessage = FormatSendError(ex);
+            });
+            return true;
+        }
+        finally
+        {
+            UntrackOperation(_sendCtsMap, pending, itemCts);
+            UpdateActiveSendCount(-1);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
     public async Task SendAsync()
     {
-        if (IsSending) return;
-
         var text = InputText?.Trim();
         if (string.IsNullOrWhiteSpace(text)) return;
 
         if (text.Length > MaxTextLength)
         {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = $"Message exceeds {MaxTextLength} characters.";
-            });
+            RunOnUIThread(() => ErrorMessage = $"Message exceeds {MaxTextLength} characters.");
             return;
         }
 
-        if (_credentials == null)
+        if (!EnsureOutboundReady(out var chatId, out var outbound)) return;
+
+        var pending = new TextPayloadItem
         {
-            RunOnUIThread(() =>
+            Text = text,
+            IsOutgoing = true,
+            IsSending = true,
+            SendProgress = 0.0,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+
+        await ExecutePendingSendAsync(
+            pending,
+            async (_, ct) => await outbound.SendTextAsync(chatId, text, ct).ConfigureAwait(false),
+            beforeInsertOnUi: () =>
             {
-                ErrorMessage = "Not connected.";
-            });
-            return;
-        }
-
-        if (_outboundService == null)
-        {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "Outbound service unavailable.";
-            });
-            return;
-        }
-
-        RunOnUIThread(() =>
-        {
-            ErrorMessage = null;
-            IsSending = true;
-        });
-
-        try
-        {
-            var sentItem = await _outboundService.SendTextAsync(
-                _credentials.AllowedUserId,
-                text,
-                _lifecycleToken).ConfigureAwait(false);
-
-            RunOnUIThread(() =>
-            {
+                ErrorMessage = null;
                 InputText = string.Empty;
-                AddToFeed(sentItem);
-            });
-        }
-        catch (OperationCanceledException ex)
-        {
-            Safe.Ignore(ex, "MetroSyncWidgetViewModel.SendTextCanceled");
-        }
-        catch (Exception ex)
-        {
-            LogRedacted(ex, "MetroSyncWidgetViewModel.SendText");
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = RedactBotToken(ex.Message);
-            });
-        }
-        finally
-        {
-            RunOnUIThread(() =>
-            {
-                IsSending = false;
-            });
-        }
+            }).ConfigureAwait(false);
     }
 
-    [RelayCommand(CanExecute = nameof(CanSendClipboardImage))]
+    [RelayCommand(CanExecute = nameof(CanSendClipboardImage), AllowConcurrentExecutions = true)]
     public async Task SendClipboardImageAsync()
     {
-        if (IsSending) return;
-
         var bitmap = _getClipboardImageAction();
         if (bitmap == null)
         {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "No image found on clipboard.";
-            });
+            RunOnUIThread(() => ErrorMessage = "No image found on clipboard.");
             return;
         }
 
-        if (_credentials == null)
-        {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "Not connected.";
-            });
-            return;
-        }
+        if (!EnsureOutboundReady(out var chatId, out var outbound)) return;
 
-        if (_outboundService == null)
+        var safeBitmap = MetroSyncThumbnails.EnsureThreadSafeBitmap(bitmap);
+        var pending = new ImagePayloadItem
         {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "Outbound service unavailable.";
-            });
-            return;
-        }
+            IsOutgoing = true,
+            IsSending = true,
+            SendProgress = 0.0,
+            Timestamp = DateTimeOffset.UtcNow,
+            PendingBitmap = safeBitmap,
+            ThumbnailImage = safeBitmap
+        };
 
-        RunOnUIThread(() =>
-        {
-            ErrorMessage = null;
-            IsSending = true;
-        });
-
-        try
-        {
-            var sentItem = await _outboundService.SendPhotoAsync(
-                _credentials.AllowedUserId,
-                bitmap,
-                caption: null,
-                _lifecycleToken).ConfigureAwait(false);
-
-            HydrateThumbnail(sentItem);
-            AddToFeed(sentItem);
-        }
-        catch (OperationCanceledException ex)
-        {
-            Safe.Ignore(ex, "MetroSyncWidgetViewModel.SendClipboardImageCanceled");
-        }
-        catch (Exception ex)
-        {
-            LogRedacted(ex, "MetroSyncWidgetViewModel.SendClipboardImage");
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = RedactBotToken(ex.Message);
-            });
-        }
-        finally
-        {
-            RunOnUIThread(() =>
-            {
-                IsSending = false;
-            });
-        }
+        await ExecutePendingSendAsync(
+            pending,
+            async (progress, ct) => await outbound.SendPhotoAsync(chatId, safeBitmap, caption: null, progress, ct).ConfigureAwait(false),
+            beforeInsertOnUi: () => ErrorMessage = null).ConfigureAwait(false);
     }
 
-    [RelayCommand(CanExecute = nameof(CanAttachFiles))]
+    private static MetroSyncMessageItem CreatePendingFileItem(string filePath)
+    {
+        var fileName = Path.GetFileName(filePath);
+        bool exists = File.Exists(filePath);
+        long? fileSize = exists ? new FileInfo(filePath).Length : null;
+        var ext = Path.GetExtension(filePath);
+        bool isPhoto = exists &&
+                       fileSize is > 0 and <= MetroSyncOutboundService.MaxPhotoSizeBytes &&
+                       (ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                        ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase));
+
+        if (isPhoto)
+        {
+            return new ImagePayloadItem
+            {
+                IsOutgoing = true,
+                IsSending = true,
+                SendProgress = 0.0,
+                Timestamp = DateTimeOffset.UtcNow,
+                FileName = fileName,
+                PendingFilePath = filePath
+            };
+        }
+
+        return new FilePayloadItem
+        {
+            IsOutgoing = true,
+            IsSending = true,
+            SendProgress = 0.0,
+            Timestamp = DateTimeOffset.UtcNow,
+            FileName = fileName,
+            FileSize = fileSize,
+            LocalPath = exists ? filePath : null,
+            PendingFilePath = filePath
+        };
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAttachFiles), AllowConcurrentExecutions = true)]
     public async Task AttachFilesAsync()
     {
-        if (IsSending) return;
-
-        if (_credentials == null)
-        {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "Not connected.";
-            });
-            return;
-        }
-
-        if (_outboundService == null)
-        {
-            RunOnUIThread(() =>
-            {
-                ErrorMessage = "Outbound service unavailable.";
-            });
-            return;
-        }
+        if (!EnsureOutboundReady(out var chatId, out var outbound)) return;
 
         var files = _pickFilesAction();
         if (files == null || files.Length == 0) return;
 
-        RunOnUIThread(() =>
-        {
-            ErrorMessage = null;
-            IsSending = true;
-        });
+        RunOnUIThread(() => ErrorMessage = null);
 
-        try
+        foreach (var file in files)
         {
-            foreach (var file in files)
-            {
-                try
-                {
-                    var sentItem = await _outboundService.SendFileAsync(
-                        _credentials.AllowedUserId,
-                        file,
-                        caption: null,
-                        _lifecycleToken).ConfigureAwait(false);
+            var pending = CreatePendingFileItem(file);
+            bool shouldContinue = await ExecutePendingSendAsync(
+                pending,
+                (progress, ct) => outbound.SendFileAsync(chatId, file, caption: null, progress, ct)).ConfigureAwait(false);
 
-                    AddToFeed(sentItem);
-                }
-                catch (OperationCanceledException ex)
-                {
-                    Safe.Ignore(ex, "MetroSyncWidgetViewModel.AttachFileCanceled");
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    LogRedacted(ex, "MetroSyncWidgetViewModel.AttachFile");
-                    RunOnUIThread(() =>
-                    {
-                        ErrorMessage = RedactBotToken(ex.Message);
-                    });
-                }
-            }
+            if (!shouldContinue) break;
         }
-        finally
+    }
+
+    [RelayCommand]
+    public void CancelSend(MetroSyncMessageItem? item)
+    {
+        if (item == null) return;
+        if (_sendCtsMap.TryGetValue(item, out var cts))
+        {
+            Safe.Try(cts.Cancel, "MetroSyncWidgetViewModel.CancelSend");
+        }
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task RetrySendAsync(MetroSyncMessageItem? item)
+    {
+        if (item == null || item.IsSending || IsFatalEngineError) return;
+        if (!EnsureOutboundReady(out var chatId, out var outbound)) return;
+
+        Func<IProgress<double>, CancellationToken, Task<MetroSyncMessageItem>>? work = item switch
+        {
+            TextPayloadItem textItem when !string.IsNullOrWhiteSpace(textItem.Text) =>
+                async (_, ct) => await outbound.SendTextAsync(chatId, textItem.Text, ct).ConfigureAwait(false),
+            ImagePayloadItem imageItem when imageItem.PendingBitmap != null =>
+                async (progress, ct) => await outbound.SendPhotoAsync(chatId, imageItem.PendingBitmap, imageItem.Caption, progress, ct).ConfigureAwait(false),
+            ImagePayloadItem imageItem when !string.IsNullOrWhiteSpace(imageItem.PendingFilePath) =>
+                (progress, ct) => outbound.SendFileAsync(chatId, imageItem.PendingFilePath, imageItem.Caption, progress, ct),
+            FilePayloadItem fileItem when !string.IsNullOrWhiteSpace(fileItem.PendingFilePath) =>
+                (progress, ct) => outbound.SendFileAsync(chatId, fileItem.PendingFilePath, fileItem.Caption, progress, ct),
+            _ => null
+        };
+
+        if (work == null)
         {
             RunOnUIThread(() =>
             {
-                IsSending = false;
+                if (!IsDisposed) item.SendErrorMessage = "Cannot retry this item.";
             });
+            return;
         }
+
+        await ExecutePendingSendAsync(
+            item,
+            work,
+            beforeInsertOnUi: () =>
+            {
+                item.SendErrorMessage = null;
+                item.SendProgress = 0.0;
+                item.IsSending = true;
+            }).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    public void DismissSendError(MetroSyncMessageItem? item)
+    {
+        if (item == null || item.IsSending) return;
+        RunOnUIThread(() =>
+        {
+            if (!IsDisposed) Items.Remove(item);
+        });
+    }
+
+    private void SetActionError(object? parameter, string message)
+    {
+        RunOnUIThread(() =>
+        {
+            if (IsDisposed) return;
+            if (parameter is FilePayloadItem fileItem) fileItem.ErrorMessage = message;
+            else if (parameter is ImagePayloadItem imageItem) imageItem.ErrorMessage = message;
+            ErrorMessage = message;
+        });
     }
 
     [RelayCommand]
     public void CopyText(object? parameter)
     {
-        string? textToCopy = null;
-        if (parameter is TextPayloadItem textItem)
+        string? textToCopy = parameter switch
         {
-            textToCopy = textItem.Text;
-        }
-        else if (parameter is ImagePayloadItem imageItem)
+            TextPayloadItem textItem => textItem.Text,
+            ImagePayloadItem imageItem => imageItem.Caption,
+            FilePayloadItem fileItem => !string.IsNullOrWhiteSpace(fileItem.Caption) ? fileItem.Caption : fileItem.FileName,
+            string str => str,
+            not null => parameter.ToString(),
+            _ => null
+        };
+
+        if (string.IsNullOrEmpty(textToCopy))
         {
-            textToCopy = imageItem.Caption;
-        }
-        else if (parameter is FilePayloadItem fileItem)
-        {
-            textToCopy = !string.IsNullOrWhiteSpace(fileItem.Caption) ? fileItem.Caption : fileItem.FileName;
-        }
-        else if (parameter is string str)
-        {
-            textToCopy = str;
-        }
-        else if (parameter != null)
-        {
-            textToCopy = parameter.ToString();
+            RunOnUIThread(() => ErrorMessage = "Nothing to copy.");
+            return;
         }
 
-        if (string.IsNullOrEmpty(textToCopy)) return;
-
-        _copyTextAction(textToCopy);
+        try
+        {
+            _copyTextAction(textToCopy);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.CopyText");
+            RunOnUIThread(() => ErrorMessage = "Failed to copy text to clipboard.");
+        }
     }
 
     [RelayCommand]
     public void OpenLink(object? parameter)
     {
-        string? rawUrl = null;
-        if (parameter is TextPayloadItem textItem)
+        string? rawUrl = parameter switch
         {
-            rawUrl = textItem.FirstUrl ?? ExtractFirstUrl(textItem.Text);
-        }
-        else if (parameter is ImagePayloadItem imageItem)
-        {
-            rawUrl = ExtractFirstUrl(imageItem.Caption);
-        }
-        else if (parameter is FilePayloadItem fileItem)
-        {
-            rawUrl = ExtractFirstUrl(fileItem.Caption);
-        }
-        else if (parameter is string str)
-        {
-            rawUrl = str;
-        }
-        else if (parameter is Uri uri)
-        {
-            rawUrl = uri.AbsoluteUri;
-        }
+            TextPayloadItem textItem => textItem.FirstUrl ?? ExtractFirstUrl(textItem.Text),
+            ImagePayloadItem imageItem => ExtractFirstUrl(imageItem.Caption),
+            FilePayloadItem fileItem => ExtractFirstUrl(fileItem.Caption),
+            string str => str,
+            Uri uri => uri.AbsoluteUri,
+            _ => null
+        };
 
-        if (string.IsNullOrWhiteSpace(rawUrl)) return;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            RunOnUIThread(() => ErrorMessage = "No valid web link found.");
+            return;
+        }
 
         string? candidate = rawUrl.Trim();
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var validatedUri) ||
@@ -981,27 +1145,62 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 !Uri.TryCreate(candidate, UriKind.Absolute, out validatedUri) ||
                 (validatedUri.Scheme != Uri.UriSchemeHttp && validatedUri.Scheme != Uri.UriSchemeHttps))
             {
+                RunOnUIThread(() => ErrorMessage = "Blocked or invalid web link.");
                 return;
             }
         }
 
-        _openUrlAction(validatedUri.AbsoluteUri);
+        try
+        {
+            _openUrlAction(validatedUri.AbsoluteUri);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.OpenLink");
+            RunOnUIThread(() => ErrorMessage = "Failed to open link.");
+        }
+    }
+
+    private async Task PersistLocalPathBestEffortAsync(MetroSyncMessageItem item)
+    {
+        try
+        {
+            if (!IsDisposed && !_lifecycleToken.IsCancellationRequested)
+            {
+                await _historyStore.UpdateLocalPathAsync(item, _lifecycleToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.PersistLocalPathCanceled");
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.PersistLocalPath");
+        }
     }
 
     [RelayCommand]
-    public async Task DownloadFileAsync(FilePayloadItem? item)
+    public void CancelDownload(MetroSyncMessageItem? item)
     {
-        if (item == null || string.IsNullOrWhiteSpace(item.FileId)) return;
-        if (item.IsDownloading) return;
-        if (item.IsDownloaded) return;
+        if (item == null) return;
+        if (_downloadCtsMap.TryGetValue(item, out var cts))
+        {
+            Safe.Try(cts.Cancel, "MetroSyncWidgetViewModel.CancelDownload");
+        }
+    }
+
+    private async Task<string?> DownloadFileCoreAsync(FilePayloadItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.FileId) || item.IsDownloading || item.IsDownloaded) return null;
 
         if (item.FileSize.HasValue && item.FileSize.Value > MetroSyncDownloader.MaxDownloadSizeBytes)
         {
             RunOnUIThread(() =>
             {
-                item.ErrorMessage = "Too large for bot download (20 MB limit)";
+                if (!IsDisposed) item.ErrorMessage = "Too large for bot download (20 MB limit)";
             });
-            return;
+            return null;
         }
 
         var downloader = Downloader;
@@ -1009,65 +1208,102 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         {
             RunOnUIThread(() =>
             {
-                item.ErrorMessage = "Downloader unavailable.";
+                if (!IsDisposed) item.ErrorMessage = "Downloader unavailable.";
             });
-            return;
+            return null;
         }
+
+        var itemCts = TrackOperation(_downloadCtsMap, item);
+        if (itemCts == null) return null;
 
         RunOnUIThread(() =>
         {
-            item.ErrorMessage = null;
+            if (!IsDisposed) item.ErrorMessage = null;
         });
 
         try
         {
-            await downloader.DownloadFileAsync(item, ct: _lifecycleToken).ConfigureAwait(false);
+            var path = await downloader.DownloadFileAsync(item, ct: itemCts.Token).ConfigureAwait(false);
+            await PersistLocalPathBestEffortAsync(item).ConfigureAwait(false);
+            return path;
         }
         catch (FileTooLargeException ex)
         {
             LogRedacted(ex, "MetroSyncWidgetViewModel.DownloadFileTooLarge");
             RunOnUIThread(() =>
             {
+                if (IsDisposed) return;
                 item.ErrorMessage = "Too large for bot download (20 MB limit)";
                 item.IsDownloading = false;
             });
+            return null;
         }
         catch (OperationCanceledException ex)
         {
             Safe.Ignore(ex, "MetroSyncWidgetViewModel.DownloadFileCanceled");
             RunOnUIThread(() =>
             {
+                if (IsDisposed) return;
+                item.DownloadProgress = 0.0;
                 item.IsDownloading = false;
             });
+            return null;
         }
         catch (Exception ex)
         {
             RunOnUIThread(() =>
             {
+                if (IsDisposed) return;
                 item.ErrorMessage = "Download failed.";
                 item.IsDownloading = false;
             });
             LogRedacted(ex, "MetroSync file download failed");
+            return null;
         }
+        finally
+        {
+            UntrackOperation(_downloadCtsMap, item, itemCts);
+        }
+    }
+
+    [RelayCommand]
+    public async Task DownloadFileAsync(FilePayloadItem? item)
+    {
+        if (item == null) return;
+        await DownloadFileCoreAsync(item).ConfigureAwait(false);
     }
 
     public async Task<string?> DownloadImageAsync(ImagePayloadItem item, bool openWhenDone = false)
     {
-        if (item == null || string.IsNullOrWhiteSpace(item.FileId)) return null;
-        if (item.IsDownloading) return null;
-        var downloader = Downloader;
-        if (downloader == null) return null;
+        if (item == null || string.IsNullOrWhiteSpace(item.FileId) || item.IsDownloading) return null;
 
-        RunOnUIThread(() =>
+        var downloader = Downloader;
+        if (downloader == null)
         {
+            RunOnUIThread(() =>
+            {
+                if (!IsDisposed) item.ErrorMessage = "Downloader unavailable.";
+            });
+            return null;
+        }
+
+        var itemCts = TrackOperation(_downloadCtsMap, item);
+        if (itemCts == null) return null;
+
+        await RunOnUIThreadAsync(() =>
+        {
+            if (IsDisposed) return;
             item.IsDownloading = true;
             item.DownloadProgress = 0.0;
             item.ErrorMessage = null;
-        });
+        }, _lifecycleToken).ConfigureAwait(false);
 
         var progress = new Progress<double>(p =>
         {
-            RunOnUIThread(() => item.DownloadProgress = p);
+            RunOnUIThread(() =>
+            {
+                if (!IsDisposed) item.DownloadProgress = p;
+            });
         });
 
         try
@@ -1080,13 +1316,17 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                     : $"photo_{item.MessageId}.jpg";
 
             string fileName = MetroSyncUpdateNormalizer.EnsureSafeMediaFileName(item.FileName, fallbackName, fallbackExt);
-            var path = await downloader.DownloadFileAsync(item.FileId, fileName, declaredFileSize: null, progress: progress, ct: _lifecycleToken).ConfigureAwait(false);
+            var path = await downloader.DownloadFileAsync(item.FileId, fileName, declaredFileSize: null, progress: progress, ct: itemCts.Token).ConfigureAwait(false);
 
-            RunOnUIThread(() =>
+            await RunOnUIThreadAsync(() =>
             {
+                if (IsDisposed) return;
                 item.LocalPath = path;
+                item.DownloadProgress = 1.0;
                 item.IsDownloading = false;
-            });
+            }, _lifecycleToken).ConfigureAwait(false);
+
+            await PersistLocalPathBestEffortAsync(item).ConfigureAwait(false);
 
             if (openWhenDone && File.Exists(path))
             {
@@ -1095,52 +1335,78 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
             return path;
         }
+        catch (FileTooLargeException ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.DownloadImageTooLarge");
+            RunOnUIThread(() =>
+            {
+                if (IsDisposed) return;
+                item.IsDownloading = false;
+                item.ErrorMessage = "Too large for bot download (20 MB limit)";
+            });
+            return null;
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "MetroSyncWidgetViewModel.DownloadImageCanceled");
+            RunOnUIThread(() =>
+            {
+                if (IsDisposed) return;
+                item.DownloadProgress = 0.0;
+                item.IsDownloading = false;
+            });
+            return null;
+        }
         catch (Exception ex)
         {
             RunOnUIThread(() =>
             {
+                if (IsDisposed) return;
                 item.IsDownloading = false;
                 item.ErrorMessage = "Download failed.";
             });
             LogRedacted(ex, "Failed to download full-resolution image");
-
-            if (openWhenDone)
-            {
-                RunOnUIThread(() =>
-                {
-                    var thumb = item.ThumbnailFilePath ?? _thumbnails.GetThumbnailPath(item.MessageId);
-                    if (File.Exists(thumb))
-                    {
-                        OpenFile(thumb);
-                    }
-                });
-            }
             return null;
+        }
+        finally
+        {
+            UntrackOperation(_downloadCtsMap, item, itemCts);
         }
     }
 
     private Task<string?> DownloadAndOpenImageAsync(ImagePayloadItem item) => DownloadImageAsync(item, openWhenDone: true);
 
-    [RelayCommand]
-    public void OpenFile(object? parameter)
+    private bool TryResolveLocalFile(
+        object? parameter,
+        bool allowImageDownload,
+        out string? normalizedTarget,
+        out bool handledAsync)
     {
+        normalizedTarget = null;
+        handledAsync = false;
+
         string? localPath = null;
+        bool isOutgoing = false;
         ImagePayloadItem? sourceImageItem = null;
+
         if (parameter is FilePayloadItem fileItem)
         {
             localPath = fileItem.LocalPath;
+            isOutgoing = fileItem.IsOutgoing;
         }
         else if (parameter is ImagePayloadItem imageItem)
         {
             sourceImageItem = imageItem;
+            isOutgoing = imageItem.IsOutgoing;
             if (imageItem.IsDownloaded && !string.IsNullOrWhiteSpace(imageItem.LocalPath))
             {
                 localPath = imageItem.LocalPath;
             }
-            else if (!string.IsNullOrWhiteSpace(imageItem.FileId) && Downloader != null)
+            else if (allowImageDownload && !string.IsNullOrWhiteSpace(imageItem.FileId) && Downloader != null)
             {
                 DownloadAndOpenImageAsync(imageItem).FireAndForget("MetroSyncWidgetViewModel.DownloadAndOpenImage");
-                return;
+                handledAsync = true;
+                return false;
             }
             else
             {
@@ -1160,77 +1426,77 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             localPath = str;
         }
 
-        if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) return;
-
-        var downloadsDir = Downloader?.DownloadsDirectory ??
-            Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Downloads");
-        var thumbnailsDir = _thumbnails?.ThumbnailsDirectory ??
-            Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Thumbnails");
-
-        var normalizedTarget = Path.GetFullPath(localPath);
-        var normalizedDownloadsDir = Path.GetFullPath(downloadsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var normalizedThumbnailsDir = Path.GetFullPath(thumbnailsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-        if (!normalizedTarget.StartsWith(normalizedDownloadsDir, StringComparison.OrdinalIgnoreCase) &&
-            !normalizedTarget.StartsWith(normalizedThumbnailsDir, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
         {
-            return;
+            SetActionError(parameter, "File not found.");
+            return false;
         }
 
-        if (sourceImageItem != null && !MetroSyncUpdateNormalizer.IsSafeMediaExtension(normalizedTarget))
+        var target = Path.GetFullPath(localPath);
+        if (!isOutgoing)
+        {
+            var downloadsDir = Downloader?.DownloadsDirectory ??
+                Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Downloads");
+            var thumbnailsDir = _thumbnails?.ThumbnailsDirectory ??
+                Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Thumbnails");
+
+            var normalizedDownloadsDir = Path.GetFullPath(downloadsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var normalizedThumbnailsDir = Path.GetFullPath(thumbnailsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+            if (!target.StartsWith(normalizedDownloadsDir, StringComparison.OrdinalIgnoreCase) &&
+                !target.StartsWith(normalizedThumbnailsDir, StringComparison.OrdinalIgnoreCase))
+            {
+                SetActionError(parameter, "Blocked file outside MetroSync downloads.");
+                return false;
+            }
+        }
+
+        if (sourceImageItem != null && !MetroSyncUpdateNormalizer.IsSafeMediaExtension(target))
         {
             RunOnUIThread(() => sourceImageItem.ErrorMessage = "Blocked unsafe media file.");
+            return false;
+        }
+
+        normalizedTarget = target;
+        return true;
+    }
+
+    [RelayCommand]
+    public void OpenFile(object? parameter)
+    {
+        if (!TryResolveLocalFile(parameter, allowImageDownload: true, out var target, out var handledAsync) || handledAsync || target == null)
+        {
             return;
         }
 
-        _openFileAction(normalizedTarget);
+        try
+        {
+            _openFileAction(target);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.OpenFile");
+            SetActionError(parameter, "Failed to open file.");
+        }
     }
 
     [RelayCommand]
     public void ShowInFolder(object? parameter)
     {
-        string? localPath = null;
-        if (parameter is FilePayloadItem fileItem)
-        {
-            localPath = fileItem.LocalPath;
-        }
-        else if (parameter is ImagePayloadItem imageItem)
-        {
-            localPath = (imageItem.IsDownloaded && !string.IsNullOrWhiteSpace(imageItem.LocalPath))
-                ? imageItem.LocalPath
-                : imageItem.ThumbnailFilePath;
-            if (string.IsNullOrWhiteSpace(localPath))
-            {
-                var candidate = _thumbnails.GetThumbnailPath(imageItem.MessageId);
-                if (File.Exists(candidate))
-                {
-                    localPath = candidate;
-                }
-            }
-        }
-        else if (parameter is string str)
-        {
-            localPath = str;
-        }
-
-        if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) return;
-
-        var downloadsDir = Downloader?.DownloadsDirectory ??
-            Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Downloads");
-        var thumbnailsDir = _thumbnails?.ThumbnailsDirectory ??
-            Path.Combine(_baseDirectory ?? Path.Combine(AppPaths.AppDataDir, "MetroSync"), "Thumbnails");
-
-        var normalizedTarget = Path.GetFullPath(localPath);
-        var normalizedDownloadsDir = Path.GetFullPath(downloadsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var normalizedThumbnailsDir = Path.GetFullPath(thumbnailsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-        if (!normalizedTarget.StartsWith(normalizedDownloadsDir, StringComparison.OrdinalIgnoreCase) &&
-            !normalizedTarget.StartsWith(normalizedThumbnailsDir, StringComparison.OrdinalIgnoreCase))
+        if (!TryResolveLocalFile(parameter, allowImageDownload: false, out var target, out _) || target == null)
         {
             return;
         }
 
-        _showInFolderAction(normalizedTarget);
+        try
+        {
+            _showInFolderAction(target);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.ShowInFolder");
+            SetActionError(parameter, "Failed to open folder.");
+        }
     }
 
     [RelayCommand]
@@ -1261,64 +1527,22 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
             if (fileItem.IsDownloaded && !string.IsNullOrWhiteSpace(fileItem.LocalPath) && File.Exists(fileItem.LocalPath))
             {
-                try
-                {
-                    SafeCopyFile(fileItem.LocalPath, destination);
-                }
-                catch (Exception ex)
-                {
-                    Safe.Log(ex, "Failed to copy downloaded file to save destination");
-                    RunOnUIThread(() => fileItem.ErrorMessage = "Failed to save file.");
-                }
+                await CopyFileToDestinationAsync(fileItem.LocalPath, destination, fileItem, "Failed to save file.").ConfigureAwait(false);
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(fileItem.FileId)) return;
+            if (string.IsNullOrWhiteSpace(fileItem.FileId))
+            {
+                SetActionError(fileItem, "File is unavailable for download.");
+                return;
+            }
+
             if (fileItem.IsDownloading) return;
 
-            if (fileItem.FileSize.HasValue && fileItem.FileSize.Value > MetroSyncDownloader.MaxDownloadSizeBytes)
+            var downloadedPath = await DownloadFileCoreAsync(fileItem).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(downloadedPath) && File.Exists(downloadedPath))
             {
-                RunOnUIThread(() => fileItem.ErrorMessage = "Too large for bot download (20 MB limit)");
-                return;
-            }
-
-            var downloader = Downloader;
-            if (downloader == null)
-            {
-                RunOnUIThread(() => fileItem.ErrorMessage = "Downloader unavailable.");
-                return;
-            }
-
-            try
-            {
-                var downloadedPath = await downloader.DownloadFileAsync(fileItem, ct: _lifecycleToken).ConfigureAwait(false);
-                if (File.Exists(downloadedPath))
-                {
-                    SafeCopyFile(downloadedPath, destination);
-                }
-            }
-            catch (FileTooLargeException ex)
-            {
-                LogRedacted(ex, "MetroSyncWidgetViewModel.SaveFileAsTooLarge");
-                RunOnUIThread(() =>
-                {
-                    fileItem.ErrorMessage = "Too large for bot download (20 MB limit)";
-                    fileItem.IsDownloading = false;
-                });
-            }
-            catch (OperationCanceledException ex)
-            {
-                Safe.Ignore(ex, "MetroSyncWidgetViewModel.SaveFileAsCanceled");
-                RunOnUIThread(() => fileItem.IsDownloading = false);
-            }
-            catch (Exception ex)
-            {
-                RunOnUIThread(() =>
-                {
-                    fileItem.ErrorMessage = "Download failed.";
-                    fileItem.IsDownloading = false;
-                });
-                LogRedacted(ex, "SaveFileAs download failed");
+                await CopyFileToDestinationAsync(downloadedPath, destination, fileItem, "Failed to save file.").ConfigureAwait(false);
             }
         }
         else if (parameter is ImagePayloadItem imageItem)
@@ -1340,39 +1564,28 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             var destination = _pickSaveFileAction(defaultName, filter);
             if (string.IsNullOrWhiteSpace(destination)) return;
 
-            // 1. If full resolution image is already downloaded:
             if (imageItem.IsDownloaded && !string.IsNullOrWhiteSpace(imageItem.LocalPath) && File.Exists(imageItem.LocalPath))
             {
-                try
-                {
-                    SafeCopyFile(imageItem.LocalPath, destination);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Safe.Log(ex, "Failed to copy downloaded image to save destination");
-                }
+                await CopyFileToDestinationAsync(imageItem.LocalPath, destination, imageItem, "Failed to save image.").ConfigureAwait(false);
+                return;
             }
 
-            // 2. Download full resolution image if fileId and downloader exist:
-            if (!string.IsNullOrWhiteSpace(imageItem.FileId) && Downloader != null)
+            if (!string.IsNullOrWhiteSpace(imageItem.FileId))
             {
+                if (Downloader == null)
+                {
+                    SetActionError(imageItem, "Downloader unavailable.");
+                    return;
+                }
+
                 var fullPath = await DownloadImageAsync(imageItem, openWhenDone: false).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath))
                 {
-                    try
-                    {
-                        SafeCopyFile(fullPath, destination);
-                        return;
-                    }
-                    catch (Exception ex)
-                    {
-                        Safe.Log(ex, "Failed to copy downloaded full image to save destination");
-                    }
+                    await CopyFileToDestinationAsync(fullPath, destination, imageItem, "Failed to save image.").ConfigureAwait(false);
                 }
+                return;
             }
 
-            // 3. Fallback to thumbnail:
             var localPath = imageItem.ThumbnailFilePath;
             if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
             {
@@ -1385,14 +1598,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
             if (!string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
             {
-                try
-                {
-                    SafeCopyFile(localPath, destination);
-                }
-                catch (Exception ex)
-                {
-                    Safe.Log(ex, "Failed to copy image to save destination");
-                }
+                await CopyFileToDestinationAsync(localPath, destination, imageItem, "Failed to save image.").ConfigureAwait(false);
                 return;
             }
 
@@ -1400,37 +1606,57 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             {
                 try
                 {
-                    var dir = Path.GetDirectoryName(Path.GetFullPath(destination));
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    var safeBmp = MetroSyncThumbnails.EnsureThreadSafeBitmap(bmp);
+                    await Task.Run(() =>
                     {
-                        Directory.CreateDirectory(dir);
-                    }
+                        var dir = Path.GetDirectoryName(Path.GetFullPath(destination));
+                        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                        {
+                            Directory.CreateDirectory(dir);
+                        }
 
-                    var encoder = new JpegBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(bmp));
-                    using var stream = File.Create(destination);
-                    encoder.Save(stream);
+                        var encoder = new JpegBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(safeBmp));
+                        using var stream = File.Create(destination);
+                        encoder.Save(stream);
+                    }, _lifecycleToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     Safe.Log(ex, "Failed to encode image to save destination");
+                    SetActionError(imageItem, "Failed to save image.");
                 }
+                return;
             }
+
+            SetActionError(imageItem, "No image available to save.");
         }
-        else if (parameter is string path && File.Exists(path))
+        else if (parameter is string path)
         {
+            if (!File.Exists(path))
+            {
+                RunOnUIThread(() => ErrorMessage = "File not found.");
+                return;
+            }
+
             string defaultName = Path.GetFileName(path);
             var destination = _pickSaveFileAction(defaultName, "All files (*.*)|*.*");
             if (string.IsNullOrWhiteSpace(destination)) return;
 
-            try
-            {
-                SafeCopyFile(path, destination);
-            }
-            catch (Exception ex)
-            {
-                Safe.Log(ex, "Failed to copy file to save destination");
-            }
+            await CopyFileToDestinationAsync(path, destination, null, "Failed to save file.").ConfigureAwait(false);
+        }
+    }
+
+    private async Task CopyFileToDestinationAsync(string source, string destination, object? item, string errorMessage)
+    {
+        try
+        {
+            await Task.Run(() => SafeCopyFile(source, destination), _lifecycleToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "Failed to copy file to save destination");
+            SetActionError(item, errorMessage);
         }
     }
 
@@ -1466,7 +1692,6 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 catch (Exception ex)
                 {
                     Safe.Ignore(ex, "MetroSyncWidgetViewModel.CopyImageLoadThumbnail");
-                    // fallback
                 }
             }
 
@@ -1497,32 +1722,64 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             bitmapToCopy = directBmp;
         }
 
-        if (bitmapToCopy != null)
+        if (bitmapToCopy == null)
+        {
+            SetActionError(parameter, "No image available to copy.");
+            return;
+        }
+
+        try
         {
             _copyImageAction(bitmapToCopy);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.CopyImage");
+            SetActionError(parameter, "Failed to copy image to clipboard.");
         }
     }
 
     [RelayCommand]
     public void CopyLink(object? parameter)
     {
-        string? url = null;
-        if (parameter is TextPayloadItem textItem)
+        string? url = parameter switch
         {
-            url = textItem.FirstUrl ?? ExtractFirstUrl(textItem.Text);
-        }
-        else if (parameter is string str)
+            TextPayloadItem textItem => textItem.FirstUrl ?? ExtractFirstUrl(textItem.Text),
+            string str => str,
+            Uri uri => uri.AbsoluteUri,
+            _ => null
+        };
+
+        if (string.IsNullOrEmpty(url))
         {
-            url = str;
-        }
-        else if (parameter is Uri uri)
-        {
-            url = uri.AbsoluteUri;
+            RunOnUIThread(() => ErrorMessage = "No link to copy.");
+            return;
         }
 
-        if (!string.IsNullOrEmpty(url))
+        try
         {
             _copyTextAction(url);
+        }
+        catch (Exception ex)
+        {
+            LogRedacted(ex, "MetroSyncWidgetViewModel.CopyLink");
+            RunOnUIThread(() => ErrorMessage = "Failed to copy link to clipboard.");
+        }
+    }
+
+    [RelayCommand]
+    public void DismissError()
+    {
+        ErrorMessage = null;
+    }
+
+    [RelayCommand]
+    public async Task ReconnectFromErrorAsync()
+    {
+        await DisconnectAsync().ConfigureAwait(false);
+        if (!IsDisposed && !IsPaired)
+        {
+            RunOnUIThread(OpenSetup);
         }
     }
 
@@ -1531,6 +1788,9 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
     {
         try
         {
+            CancelAllTracked(_sendCtsMap);
+            CancelAllTracked(_downloadCtsMap);
+
             _security.Delete();
             _historyStore.DeleteState();
             try
@@ -1553,13 +1813,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 _credentials = null;
                 Volatile.Write(ref _highestAckedUpdateId, 0);
 
-                RunOnUIThread(() =>
+                await RunOnUIThreadAsync(() =>
                 {
+                    if (IsDisposed) return;
                     Items.Clear();
                     IsPaired = false;
                     EngineState = EngineState.Stopped;
                     ErrorMessage = null;
-                });
+                }, _lifecycleToken).ConfigureAwait(false);
             }
             finally
             {
@@ -1655,7 +1916,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
     }
 
-    private static void DefaultCopyText(string text)
+    private void ExecuteClipboardAction(Action clipboardOp, string logContext, string userErrorMessage)
     {
         Action copyAction = () =>
         {
@@ -1663,7 +1924,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             {
                 try
                 {
-                    Clipboard.SetText(text);
+                    clipboardOp();
                     return;
                 }
                 catch (COMException) when (i < 4)
@@ -1672,23 +1933,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                 }
                 catch (Exception ex)
                 {
-                    Safe.Log(ex, "Failed to copy text to Windows clipboard");
+                    Safe.Log(ex, logContext);
+                    if (!IsDisposed) ErrorMessage = userErrorMessage;
                     return;
                 }
             }
         };
 
-        var app = Application.Current;
-        var dispatcher = app?.Dispatcher;
-        if (dispatcher != null && !dispatcher.HasShutdownStarted && dispatcher.Thread.IsAlive)
-        {
-            if (dispatcher.CheckAccess()) copyAction();
-            else dispatcher.InvokeAsync(copyAction, DispatcherPriority.Background).FireAndForget("MetroSyncWidgetViewModel.DefaultCopyText");
-        }
-        else
-        {
-            copyAction();
-        }
+        RunOnUIThread(copyAction);
     }
 
     private static BitmapSource? DefaultGetClipboardImage()
@@ -1712,47 +1964,21 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         return result == true ? dialog.FileNames : null;
     }
 
-    private static void DefaultOpenUrl(string url)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "Failed to open URL in default browser");
-        }
-    }
+    private static void DefaultOpenUrl(string url) =>
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
-    private static void DefaultOpenFile(string filePath)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "Failed to open file via default shell verb");
-        }
-    }
+    private static void DefaultOpenFile(string filePath) =>
+        Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
 
     private static void DefaultShowInFolder(string filePath)
     {
-        try
+        var fullPath = Path.GetFullPath(filePath);
+        Process.Start(new ProcessStartInfo
         {
-            var fullPath = Path.GetFullPath(filePath);
-            var psi = new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                Arguments = $"/select,\"{fullPath}\"",
-                UseShellExecute = false
-            };
-            Process.Start(psi);
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "Failed to select file in Windows Explorer");
-        }
+            FileName = "explorer.exe",
+            Arguments = $"/select,\"{fullPath}\"",
+            UseShellExecute = false
+        });
     }
 
     private static string? DefaultPickSaveFile(string defaultFileName, string? filter = null)
@@ -1791,50 +2017,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
     }
 
-    private static void DefaultCopyImage(BitmapSource image)
-    {
-        if (image == null) return;
-
-        Action copyAction = () =>
-        {
-            for (int i = 0; i < 5; i++)
-            {
-                try
-                {
-                    Clipboard.SetImage(image);
-                    return;
-                }
-                catch (COMException) when (i < 4)
-                {
-                    Thread.Sleep(20);
-                }
-                catch (Exception ex)
-                {
-                    Safe.Log(ex, "Failed to copy image to Windows clipboard");
-                    return;
-                }
-            }
-        };
-
-        var app = Application.Current;
-        var dispatcher = app?.Dispatcher;
-        if (dispatcher != null && !dispatcher.HasShutdownStarted && dispatcher.Thread.IsAlive)
-        {
-            if (dispatcher.CheckAccess()) copyAction();
-            else dispatcher.InvokeAsync(copyAction, DispatcherPriority.Background).FireAndForget("MetroSyncWidgetViewModel.DefaultCopyImage");
-        }
-        else
-        {
-            copyAction();
-        }
-    }
-
     protected override void Dispose(bool disposing)
     {
         if (Interlocked.Exchange(ref _disposeFlag, 1) != 0) return;
 
         if (disposing)
         {
+            CancelAllTracked(_sendCtsMap);
+            CancelAllTracked(_downloadCtsMap);
             var runCts = Interlocked.Exchange(ref _runCts, null);
             Safe.Try(() => runCts?.Cancel(), "MetroSyncWidgetViewModel.DisposeCancelRun");
             Safe.Try(_lifecycleCts.Cancel, "MetroSyncWidgetViewModel.DisposeCancelLifecycle");
