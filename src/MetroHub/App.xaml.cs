@@ -204,7 +204,7 @@ public sealed partial class App : Application
     {
         _notifyIcon = new TaskbarIcon
         {
-            ToolTipText = "MetroHub (Ctrl + ` to toggle)",
+            ToolTipText = "MetroHub",
             Icon = LoadTrayIcon()
         };
 
@@ -220,7 +220,7 @@ public sealed partial class App : Application
         }
 
         var openIcon = new Wpf.Ui.Controls.SymbolIcon { Symbol = Wpf.Ui.Controls.SymbolRegular.Apps24, FontSize = 16 };
-        var openItem = new MenuItem { Header = "Open MetroHub", Icon = openIcon, FontWeight = FontWeights.SemiBold, InputGestureText = "Ctrl + `" };
+        var openItem = new MenuItem { Header = "Open MetroHub", Icon = openIcon };
         openItem.Click += (s, e) => _mainWindow?.Dispatcher.Invoke(() => _mainWindow.ToggleVisibility());
 
         var settingsIcon = new Wpf.Ui.Controls.SymbolIcon { Symbol = Wpf.Ui.Controls.SymbolRegular.Settings24, FontSize = 16 };
@@ -255,6 +255,10 @@ public sealed partial class App : Application
 
         menu.Opened += (s, e) =>
         {
+            if (_notifyIcon?.TrayToolTipResolved is ToolTip trayToolTip)
+            {
+                trayToolTip.IsOpen = false;
+            }
             bool isVisible = _mainWindow != null && _mainWindow.IsVisible;
             openItem.Header = isVisible ? "Hide MetroHub" : "Open MetroHub";
             openIcon.Symbol = isVisible ? Wpf.Ui.Controls.SymbolRegular.EyeOff24 : Wpf.Ui.Controls.SymbolRegular.Apps24;
@@ -264,7 +268,6 @@ public sealed partial class App : Application
         menu.Items.Add(settingsItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(restartItem);
-        menu.Items.Add(new Separator());
         menu.Items.Add(exitItem);
 
         _notifyIcon.ContextMenu = menu;

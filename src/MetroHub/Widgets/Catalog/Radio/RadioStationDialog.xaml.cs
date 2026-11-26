@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,6 +56,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         RadioCategoryComboBox.ItemsSource = RadioCategories;
         RadioCategoriesPanel.DataContext = CategoryViewModel;
         RadioCatalogService.Instance.CatalogChanged += OnCatalogChanged;
+        Loaded += OnDialogLoaded;
         Closed += OnDialogClosed;
         IsVisibleChanged += OnWindowIsVisibleChanged;
         PreviewKeyDown += OnDialogPreviewKeyDown;
@@ -87,6 +89,7 @@ public sealed partial class RadioStationDialog : MetroDialog
             _selectedRadioSearchResult = null;
         }
         _previewController.Dispose();
+        Loaded -= OnDialogLoaded;
         RadioCatalogService.Instance.CatalogChanged -= OnCatalogChanged;
         CancelPendingSearch();
         CancelPendingProbe();
@@ -735,6 +738,37 @@ public sealed partial class RadioStationDialog : MetroDialog
         bool isValid = _lastProbeResult != null && _lastProbeResult.IsValid;
 
         PrimaryActionButton.IsEnabled = hasUrl && hasName && isValid;
+    }
+
+    private void OnDialogLoaded(object sender, RoutedEventArgs e)
+    {
+        LoadFMStreamFaviconAsync().FireAndForget("RadioStationDialog.LoadFMStreamFavicon");
+    }
+
+    private async Task LoadFMStreamFaviconAsync()
+    {
+        try
+        {
+            var result = await WebFaviconService.GetFaviconPathAsync("https://fmstream.org/index.php").ConfigureAwait(false);
+            string? iconPath = result.IconPath;
+            if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+            {
+                var bmp = MetroHub.Presentation.Converters.IconPathToBitmapConverter.LoadClampedIcon(iconPath, 32);
+                if (bmp != null)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        FMStreamFaviconImage.Source = bmp;
+                        FMStreamFaviconImage.Visibility = Visibility.Visible;
+                        FMStreamFallbackIcon.Visibility = Visibility.Collapsed;
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "RadioStationDialog.LoadFMStreamFavicon");
+        }
     }
 
     private string GetSelectedCategoryId()

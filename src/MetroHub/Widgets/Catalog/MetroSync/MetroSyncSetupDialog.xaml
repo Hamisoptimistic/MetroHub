@@ -9,11 +9,13 @@
                      Height="360">
 
     <dialogs:MetroDialog.SidebarContent>
-        <ui:SymbolIcon Symbol="PhoneLaptop24"
-                       FontSize="48"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center" />
+        <Image Source="{StaticResource MetroSyncVectorImage}"
+               Width="72"
+               Height="72"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality" />
     </dialogs:MetroDialog.SidebarContent>
 
     <Grid Margin="0,4,0,0">

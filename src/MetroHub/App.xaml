@@ -10,6 +10,7 @@
                 <ui:ThemesDictionary Theme="Dark" />
                 <ui:ControlsDictionary />
                 <ResourceDictionary Source="pack://application:,,,/MetroHub;component/Presentation/Themes/Tokens.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/MetroHub;component/Presentation/Themes/VectorIcons.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/MetroHub;component/Presentation/Themes/ControlStyles.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/MetroHub;component/Presentation/Themes/ContextMenuStyles.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/MetroHub;component/Presentation/Dialogs/MetroDialog.xaml" />

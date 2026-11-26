@@ -58,89 +58,6 @@
     </dialogs:MetroDialog.Template>
 
     <Window.Resources>
-        <DrawingImage x:Key="RadioVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <!-- Antenna Body -->
-                    <GeometryDrawing Geometry="M 2.697,12.389 a 0.999,0.999 0 1 0 1.414,1.414 l 9.192,-9.192 a 0.999,0.999 0 1 0 -1.414,-1.414 l -9.192,9.192 z">
-                        <GeometryDrawing.Brush>
-                            <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
-                                <GradientStop Color="#00A4EF" Offset="0" />
-                                <GradientStop Color="#50E6FF" Offset="1" />
-                            </LinearGradientBrush>
-                        </GeometryDrawing.Brush>
-                    </GeometryDrawing>
-
-                    <!-- Antenna Tip -->
-                    <GeometryDrawing Brush="#50E6FF"
-                                     Geometry="M 15.561,3.061 a 0.999,0.999 0 0 1 -1.414,0 l -0.707,-0.707 A 0.999,0.999 0 1 1 14.854,0.94 l 0.707,0.707 a 1,1 0 0 1 0,1.414 z" />
-
-                    <!-- Chassis with ClipGeometry -->
-                    <DrawingGroup ClipGeometry="M 36,32 c 0,4 -4,4 -4,4 H 4 s -4,0 -4,-4 V 14 s 0,-4 4,-4 h 28 c 4,0 4,4 4,4 v 18 z">
-                        <GeometryDrawing>
-                            <GeometryDrawing.Brush>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#258BFF" Offset="0" />
-                                    <GradientStop Color="#0A4EA8" Offset="1" />
-                                </LinearGradientBrush>
-                            </GeometryDrawing.Brush>
-                            <GeometryDrawing.Geometry>
-                                <RectangleGeometry Rect="0,10,36,26" />
-                            </GeometryDrawing.Geometry>
-                        </GeometryDrawing>
-                        <GeometryDrawing Brush="#1F000000">
-                            <GeometryDrawing.Geometry>
-                                <RectangleGeometry Rect="21,10,15,26" />
-                            </GeometryDrawing.Geometry>
-                        </GeometryDrawing>
-                    </DrawingGroup>
-
-                    <!-- Speaker Holes -->
-                    <GeometryDrawing Brush="#00264D">
-                        <GeometryDrawing.Geometry>
-                            <GeometryGroup>
-                                <EllipseGeometry Center="5.5,15.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="10.5,15.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="15.5,15.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="5.5,20.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="10.5,20.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="15.5,20.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="5.5,25.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="10.5,25.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="15.5,25.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="5.5,30.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="10.5,30.5" RadiusX="1.5" RadiusY="1.5" />
-                                <EllipseGeometry Center="15.5,30.5" RadiusX="1.5" RadiusY="1.5" />
-                            </GeometryGroup>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- Dials -->
-                    <GeometryDrawing Brush="#FFFFFF">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="27.5,18.5" RadiusX="5.5" RadiusY="5.5" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#0A4EA8">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="27.5,18.5" RadiusX="3.5" RadiusY="3.5" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#38D9F9">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="27.5,29.5" RadiusX="3.5" RadiusY="3.5" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#00264D">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="27.5,29.5" RadiusX="1.5" RadiusY="1.5" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-
         <Style x:Key="MetroTabStripItemStyle" TargetType="ListBoxItem">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -751,7 +668,8 @@
 
                         <!-- TAB 2: Direct Stream URL Panel -->
                         <Grid Grid.Row="1" x:Name="RadioDirectPanel" Visibility="Collapsed">
-                            <StackPanel>
+                            <!-- Top Inputs Section -->
+                            <StackPanel VerticalAlignment="Top">
                                 <Grid>
                                     <Grid.Style>
                                         <Style TargetType="Grid">
@@ -857,6 +775,109 @@
                                            TextWrapping="Wrap"
                                            Visibility="Collapsed" />
                             </StackPanel>
+
+                            <!-- Quick Guide Card (Bottom Docked) -->
+                            <Border VerticalAlignment="Bottom"
+                                    Background="{DynamicResource DialogPanelBackground}"
+                                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource ControlCornerRadius}">
+                                <StackPanel>
+                                    <!-- Top Content Area -->
+                                    <Border Padding="20,18">
+                                        <StackPanel>
+                                            <!-- Title Row -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,16" VerticalAlignment="Center">
+                                                <ui:SymbolIcon Symbol="Info20"
+                                                               FontSize="16"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               Margin="-2,0,8,0"
+                                                               VerticalAlignment="Center" />
+                                                <TextBlock Text="Quick Guide"
+                                                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+
+                                            <!-- Step 1 -->
+                                            <Grid Margin="0,0,0,14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="22" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="1."
+                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontWeight="Normal"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="Copy a direct audio stream URL (MP3, AAC, or M3U8) or .pls playlist."
+                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontWeight="Normal"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+
+                                            <!-- Step 2 -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="22" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="2."
+                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontWeight="Normal"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="Paste it above. The name and format are automatically detected."
+                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontWeight="Normal"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Dark Bottom Section -->
+                                    <Border Background="{DynamicResource SurfaceInputWellBrush}"
+                                            BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                                            BorderThickness="0,1,0,0"
+                                            CornerRadius="{DynamicResource ControlCornerRadiusBottom}"
+                                            Padding="20,12">
+                                        <ui:HyperlinkButton NavigateUri="https://fmstream.org/index.php"
+                                                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                            FontWeight="SemiBold"
+                                                            Padding="8,4"
+                                                            Margin="-8,-4"
+                                                            Cursor="Hand">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Image x:Name="FMStreamFaviconImage"
+                                                       Width="16"
+                                                       Height="16"
+                                                       Margin="0,0,6,0"
+                                                       VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                                       Visibility="Collapsed" />
+                                                <ui:SymbolIcon x:Name="FMStreamFallbackIcon"
+                                                               Symbol="Globe20"
+                                                               FontSize="15"
+                                                               Margin="0,0,6,0"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                               Visibility="Visible" />
+                                                <TextBlock Text="FMStream"
+                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </ui:HyperlinkButton>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
                         </Grid>
 
                         <!-- TAB 3: Category Management Panel -->
