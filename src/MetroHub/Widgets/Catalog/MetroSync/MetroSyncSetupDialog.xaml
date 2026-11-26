@@ -278,7 +278,7 @@
             </StackPanel>
 
             <!-- Row 1: State-Specific Content Slot -->
-            <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid Grid.Row="1" Margin="0,8,0,0">
                 <!-- State 1: Token Entry -->
                 <Grid x:Name="State1Panel" />
 
@@ -289,7 +289,7 @@
                         BorderBrush="{DynamicResource SurfaceBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
-                        Padding="18,16"
+                        Padding="16,12"
                         VerticalAlignment="Center">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -311,7 +311,7 @@
                         <!-- Row 1: 6-Digit Code Boxes (Centered) + Copy Button -->
                         <Grid Grid.Row="1"
                               HorizontalAlignment="Center"
-                              Margin="0,12,0,0">
+                              Margin="0,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="38" />
                                 <ColumnDefinition Width="Auto" />
@@ -330,7 +330,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Width="40"
-                                                Height="48"
+                                                Height="44"
                                                 Margin="3,0"
                                                 Background="{DynamicResource SurfaceGlassBrush}"
                                                 BorderBrush="{DynamicResource SurfaceBorderBrush}"
@@ -371,7 +371,7 @@
                                     Orientation="Horizontal"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
-                                    Margin="0,14,0,0">
+                                    Margin="0,12,0,0">
                             <Button x:Name="OpenTelegramButton"
                                     Style="{DynamicResource DefaultButtonStyle}"
                                     Height="30"
@@ -396,7 +396,8 @@
                                              IsIndeterminate="False"
                                              VerticalAlignment="Center"
                                              Margin="0,0,8,0" />
-                            <TextBlock Text="Waiting for code..."
+                            <TextBlock x:Name="PollingStatusText"
+                                       Text="Waiting for code..."
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" />
@@ -426,21 +427,53 @@
             </Grid>
 
             <!-- Row 2: Bottom Status, Manual Link & Footer Actions -->
-            <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid Grid.Row="2" Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Inline Error & Manual User ID Link -->
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <!-- Left: Loading Status, Inline Error, Webhook Action & Manual User ID Link -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <!-- Loading Status -->
+                    <StackPanel x:Name="ValidationStatusPanel"
+                                Orientation="Horizontal"
+                                Visibility="Collapsed"
+                                Margin="0,0,0,4">
+                        <ui:ProgressRing x:Name="ValidationProgressRing"
+                                         Width="14"
+                                         Height="14"
+                                         IsIndeterminate="False"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,8,0" />
+                        <TextBlock x:Name="ValidationStatusText"
+                                   Text="Validating bot token..."
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
                     <!-- Inline Error -->
                     <TextBlock x:Name="InlineErrorText"
                                Foreground="{DynamicResource StatusErrorBrush}"
                                FontSize="{DynamicResource TypeCaptionFontSize}"
-                               Margin="0,0,0,8"
+                               Margin="0,0,0,4"
                                TextWrapping="Wrap"
                                Visibility="Collapsed" />
+
+                    <!-- 409 Conflict Webhook Recovery Action -->
+                    <Button x:Name="ClearWebhookButton"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Content="Clear webhook and retry"
+                            HorizontalAlignment="Left"
+                            Padding="0"
+                            Margin="0,0,0,4"
+                            Height="Auto"
+                            Cursor="Hand"
+                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                            Visibility="Collapsed"
+                            Click="OnClearWebhookClick" />
 
                     <!-- Manual User ID Link -->
                     <Button x:Name="ManualIdToggleButton"
@@ -478,7 +511,7 @@
                                 Click="OnContinueClick" />
                     </StackPanel>
 
-                    <!-- State 2 Actions: Cancel -->
+                    <!-- State 2 Actions: Cancel + New code -->
                     <StackPanel x:Name="State2Actions"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Right"
@@ -489,6 +522,14 @@
                                 Height="34"
                                 Padding="20,0"
                                 Click="OnPollingCancelClick" />
+                        <Button x:Name="RegenerateCodeButton"
+                                Content="New code"
+                                Style="{DynamicResource AccentButtonStyle}"
+                                Height="34"
+                                Padding="16,0"
+                                Margin="8,0,0,0"
+                                Visibility="Collapsed"
+                                Click="OnRegenerateCodeClick" />
                     </StackPanel>
 
                     <!-- State 4 Actions: Cancel + Connect -->
@@ -496,7 +537,8 @@
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 Visibility="Collapsed">
-                        <Button Style="{DynamicResource DefaultButtonStyle}"
+                        <Button x:Name="ManualCancelButton"
+                                Style="{DynamicResource DefaultButtonStyle}"
                                 Content="Cancel"
                                 Height="34"
                                 Padding="16,0"

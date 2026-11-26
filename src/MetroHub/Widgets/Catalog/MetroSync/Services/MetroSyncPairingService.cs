@@ -30,7 +30,8 @@ public sealed record PairingResult(
     long? UserId = null,
     string? Username = null,
     string? FirstName = null,
-    string? ErrorMessage = null)
+    string? ErrorMessage = null,
+    bool IsConflict = false)
 {
     public bool IsSuccess => Status == PairingStatus.Success;
 
@@ -49,8 +50,8 @@ public sealed record PairingResult(
     public static PairingResult CancelledResult() =>
         new(PairingStatus.Cancelled, ErrorMessage: "Pairing was cancelled.");
 
-    public static PairingResult FailedResult(string message) =>
-        new(PairingStatus.Failed, ErrorMessage: message);
+    public static PairingResult FailedResult(string message, bool isConflict = false) =>
+        new(PairingStatus.Failed, ErrorMessage: message, IsConflict: isConflict);
 
     public void EnsureSuccess()
     {
@@ -185,6 +186,67 @@ public sealed class MetroSyncPairingService
         using var http = TelegramHttpTransport.CreateDedicatedClient();
         var transport = new TelegramHttpTransport(http, apiBase ?? new Uri("https://api.telegram.org"), botToken);
         return await ValidateTokenAsync(transport, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Deletes any active Telegram Bot API webhook so getUpdates long-polling can run.
+    /// </summary>
+    public static async Task ClearWebhookAsync(string botToken, Uri? apiBase = null, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(botToken);
+        var token = botToken.Trim();
+        var baseUri = apiBase ?? new Uri("https://api.telegram.org");
+        var url = $"{baseUri.GetLeftPart(UriPartial.Authority)}/bot{token}/deleteWebhook";
+
+        using var http = TelegramHttpTransport.CreateDedicatedClient();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        HttpResponseMessage response;
+        try
+        {
+            using var emptyContent = new ByteArrayContent([]);
+            response = await http.PostAsync(url, emptyContent, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new HttpRequestException("HTTP request to Telegram API failed.", null, ex.StatusCode);
+        }
+
+        using (response)
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            JsonDocument doc;
+            try
+            {
+                doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (JsonException) when (!response.IsSuccessStatusCode)
+            {
+                throw new TelegramApiException((int)response.StatusCode, "Non-JSON error response");
+            }
+
+            using (doc)
+            {
+                var el = doc.RootElement;
+                if (el.ValueKind == JsonValueKind.Object &&
+                    el.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
+                {
+                    return;
+                }
+
+                int code = (int)response.StatusCode;
+                string description = "Could not clear webhook.";
+                if (el.ValueKind == JsonValueKind.Object)
+                {
+                    if (el.TryGetProperty("error_code", out var ec) && ec.TryGetInt32(out var c)) code = c;
+                    if (el.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String)
+                        description = d.GetString() ?? description;
+                }
+
+                throw new TelegramApiException(code, TelegramHttpTransport.RedactBotToken(description, token));
+            }
+        }
     }
 
     /// <summary>
@@ -366,7 +428,9 @@ public sealed class MetroSyncPairingService
                 catch (TelegramApiException ex) when (ex.ErrorCode == 409)
                 {
                     TelegramHttpTransport.LogThrottledRedacted(ex, "MetroSyncPairingService.Conflict", botToken);
-                    return PairingResult.FailedResult("Another app or webhook is already using this bot.");
+                    return PairingResult.FailedResult(
+                        "Another app or webhook is already using this bot. Stop any other instance or clear the webhook.",
+                        isConflict: true);
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode == 401)
                 {
