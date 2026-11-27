@@ -68,7 +68,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
     public static bool IsShaderActive { get; private set; }
 
     /// <summary>
-    /// Dynamically applies or removes DPI-aware BitmapCache on tile content hosts across all active tiles.
+    /// Dynamically applies or removes BitmapCache on tile content hosts across all active tiles.
     /// </summary>
     public static void SetShaderActive(bool active)
     {
@@ -125,23 +125,11 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
 
         if (active)
         {
-            double dpi = 1.0;
-            try
-            {
-                dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-                if (dpi <= 0 || double.IsNaN(dpi)) dpi = 1.0;
-            }
-            catch (Exception ex)
-            {
-                Safe.Ignore(ex, "TileControl.GetDpi");
-                dpi = 1.0;
-            }
-
-            if (ContentClipHost.CacheMode is not BitmapCache cache || Math.Abs(cache.RenderAtScale - dpi) > 0.001)
+            if (ContentClipHost.CacheMode is not BitmapCache)
             {
                 ContentClipHost.CacheMode = new BitmapCache
                 {
-                    RenderAtScale = dpi,
+                    RenderAtScale = 1.0,
                     EnableClearType = true,
                     SnapsToDevicePixels = true
                 };
@@ -476,13 +464,11 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         TileScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         TileScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
 
-        // Rasterise the in-flight tile at the monitor's true DPI scale with ClearType enabled.
-        // A plain BitmapCache renders at 1x with ClearType off, so on a scaled display the
-        // cached text and icons get upscaled and read as pixelated for the whole drag.
-        double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        // Per-Monitor V2 DPI already scales BitmapCache natively, so RenderAtScale = 1.0
+        // keeps ClearType crisp and avoids double-scaling (4x/16x texels) on scaled displays.
         RootBorder.CacheMode = new BitmapCache
         {
-            RenderAtScale = dpiScale > 0 ? dpiScale : 1.0,
+            RenderAtScale = 1.0,
             EnableClearType = true,
             SnapsToDevicePixels = true
         };

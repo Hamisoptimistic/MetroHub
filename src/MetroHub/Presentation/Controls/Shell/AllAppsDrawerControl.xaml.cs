@@ -497,7 +497,10 @@ namespace MetroHub.Presentation.Controls
 
             Opened?.Invoke(this, EventArgs.Empty);
             SearchBox.Focus();
-            GroupedScrollViewer?.ScrollToTop();
+            if (GroupedScrollViewer != null)
+            {
+                SmoothPhysicsScrollBehavior.ResetOffset(GroupedScrollViewer, 0);
+            }
         }
 
         public void Close()
@@ -508,6 +511,11 @@ namespace MetroHub.Presentation.Controls
             Closing?.Invoke(this, EventArgs.Empty);
 
             ResetMicroDrift();
+
+            if (GroupedScrollViewer != null)
+            {
+                SmoothPhysicsScrollBehavior.ResetOffset(GroupedScrollViewer, 0);
+            }
 
             Visibility = Visibility.Collapsed;
             ClearSearch();

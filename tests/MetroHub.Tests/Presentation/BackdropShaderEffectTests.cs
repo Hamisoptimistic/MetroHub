@@ -438,4 +438,199 @@ public sealed class BackdropShaderEffectTests
             Assert.Equal(Visibility.Collapsed, image.Visibility);
         });
     }
+
+    [Fact]
+    public void BackdropManager_StaticWallpaper_CachesHostAndClearsOnBackdropSwitch()
+    {
+        string tempPng = WriteTempTinyPng();
+        try
+        {
+            WpfTestHost.RunSta(() =>
+            {
+                var window = new Window();
+                _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                try
+                {
+                    var settings = new MetroHub.Core.Models.AppSettings
+                    {
+                        BackdropType = "Wallpaper",
+                        CustomWallpaperPath = tempPng,
+                        WallpaperParallax = false,
+                        WallpaperDimOpacity = 0.70
+                    };
+
+                    var hostGrid = new Grid();
+                    var shaderHost = new System.Windows.Shapes.Rectangle();
+                    var image = new Image();
+                    var scrim = new Border();
+
+                    hostGrid.Children.Add(shaderHost);
+                    hostGrid.Children.Add(image);
+                    hostGrid.Children.Add(scrim);
+
+                    using var manager = new BackdropManager(
+                        window,
+                        () => settings,
+                        null,
+                        hostGrid,
+                        image,
+                        null,
+                        scrim,
+                        null,
+                        null,
+                        null,
+                        (_, _) => { },
+                        null,
+                        shaderHost);
+
+                    RunStaTask(() => manager.UpdateWallpaperDisplayAsync(System.Threading.CancellationToken.None));
+
+                    var hostCache = Assert.IsType<System.Windows.Media.BitmapCache>(hostGrid.CacheMode);
+                    Assert.Equal(1.0, hostCache.RenderAtScale);
+                    Assert.False(hostCache.SnapsToDevicePixels);
+                    Assert.False(hostCache.EnableClearType);
+                    Assert.Null(image.CacheMode);
+                    Assert.Equal(1.0, image.Opacity);
+                    Assert.True(BackdropManager.WallpaperLayerCached);
+
+                    // Switching to LiveShader clears host cache and resets host state
+                    settings.BackdropType = "LiveShader";
+                    settings.WallpaperEffect = "Starfield";
+                    manager.ShaderDriver.BypassHardwareTierCheck = true;
+                    RunStaTask(() => manager.UpdateLiveShaderDisplayAsync(System.Threading.CancellationToken.None));
+
+                    Assert.Null(hostGrid.CacheMode);
+                    Assert.Null(image.CacheMode);
+                    Assert.False(BackdropManager.WallpaperLayerCached);
+                    Assert.Equal(1.0, hostGrid.Opacity);
+                    Assert.Equal(new Thickness(0), hostGrid.Margin);
+
+                    // Reload static wallpaper, then switch to Mica
+                    settings.BackdropType = "Wallpaper";
+                    RunStaTask(() => manager.UpdateWallpaperDisplayAsync(System.Threading.CancellationToken.None));
+                    Assert.IsType<System.Windows.Media.BitmapCache>(hostGrid.CacheMode);
+                    Assert.True(BackdropManager.WallpaperLayerCached);
+
+                    settings.BackdropType = "Mica";
+                    manager.ApplyConfiguredBackdrop();
+
+                    Assert.Null(hostGrid.CacheMode);
+                    Assert.Null(image.CacheMode);
+                    Assert.False(BackdropManager.WallpaperLayerCached);
+                    Assert.Equal(1.0, hostGrid.Opacity);
+                    Assert.Equal(new Thickness(0), hostGrid.Margin);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            });
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempPng))
+            {
+                System.IO.File.Delete(tempPng);
+            }
+        }
+    }
+
+    [Fact]
+    public void BackdropManager_UpdateWallpaperParallax_TranslatesHostWithoutMovingChildImage()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window { Width = 300, Height = 300 };
+            var sv = new ScrollViewer
+            {
+                Width = 300,
+                Height = 300,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            sv.Content = new Border { Width = 300, Height = 1000 };
+            sv.ApplyTemplate();
+            sv.Measure(new Size(300, 300));
+            sv.Arrange(new Rect(0, 0, 300, 300));
+            sv.UpdateLayout();
+            sv.ScrollToVerticalOffset(350);
+            sv.UpdateLayout();
+
+            var settings = new MetroHub.Core.Models.AppSettings
+            {
+                BackdropType = "Wallpaper",
+                WallpaperParallax = true
+            };
+
+            var hostGrid = new Grid();
+            var childTranslate = new System.Windows.Media.TranslateTransform();
+
+            using var manager = new BackdropManager(
+                window,
+                () => settings,
+                null,
+                hostGrid,
+                null,
+                null,
+                null,
+                childTranslate,
+                null,
+                sv,
+                (_, _) => { });
+
+            manager.UpdateWallpaperParallax();
+
+            Assert.Equal(new Thickness(0, 0, 0, -90), hostGrid.Margin);
+            var hostTranslate = Assert.IsType<System.Windows.Media.TranslateTransform>(hostGrid.RenderTransform);
+            Assert.True(hostTranslate.Y < 0.0);
+            Assert.Equal(-45.0, hostTranslate.Y);
+            Assert.Equal(0.0, childTranslate.Y);
+
+            settings.WallpaperParallax = false;
+            manager.UpdateWallpaperParallax();
+
+            Assert.Equal(new Thickness(0), hostGrid.Margin);
+            Assert.Equal(0.0, hostTranslate.Y);
+            Assert.Equal(0.0, childTranslate.Y);
+        });
+    }
+
+    private static string WriteTempTinyPng()
+    {
+        string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"metrohub_wp_test_{Guid.NewGuid():N}.png");
+        var pixels = new byte[] { 255, 0, 0, 255 };
+        var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+            1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, 4);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = new System.IO.FileStream(path, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.None);
+        encoder.Save(fs);
+        return path;
+    }
+
+    private static void RunStaTask(Func<System.Threading.Tasks.Task> asyncAction)
+    {
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        var previousContext = System.Threading.SynchronizationContext.Current;
+        System.Threading.SynchronizationContext.SetSynchronizationContext(
+            new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+        try
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var task = asyncAction();
+            _ = task.ContinueWith(
+                _ => dispatcher.BeginInvoke(() => frame.Continue = false),
+                System.Threading.CancellationToken.None,
+                System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                System.Threading.Tasks.TaskScheduler.Default);
+            if (!task.IsCompleted)
+            {
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+            }
+            task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+    }
 }

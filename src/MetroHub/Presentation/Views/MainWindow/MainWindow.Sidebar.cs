@@ -25,27 +25,14 @@ public sealed partial class MainWindow
     {
         if (SidebarRail == null) return;
 
-        double dpi = VisualTreeHelper.GetDpi(SidebarRail).DpiScaleX;
-        if (dpi <= 0 || double.IsNaN(dpi)) dpi = 1.0;
-
-        if (_sidebarBitmapCache == null)
+        _sidebarBitmapCache ??= new BitmapCache
         {
-            _sidebarBitmapCache = new BitmapCache
-            {
-                RenderAtScale = dpi,
-                EnableClearType = false,
-                SnapsToDevicePixels = false
-            };
-        }
-        else
-        {
-            _sidebarBitmapCache.SnapsToDevicePixels = false;
-            if (Math.Abs(_sidebarBitmapCache.RenderAtScale - dpi) > 0.001)
-            {
-                _sidebarBitmapCache.RenderAtScale = dpi;
-            }
-        }
+            RenderAtScale = 1.0,
+            EnableClearType = false,
+            SnapsToDevicePixels = false
+        };
 
+        _sidebarBitmapCache.SnapsToDevicePixels = false;
         SidebarRail.SnapsToDevicePixels = false;
 
         if (SidebarRail.CacheMode != _sidebarBitmapCache)

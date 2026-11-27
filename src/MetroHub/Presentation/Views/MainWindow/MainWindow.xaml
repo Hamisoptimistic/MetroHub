@@ -64,7 +64,6 @@
               Grid.Column="0"
               Grid.ColumnSpan="2"
               Panel.ZIndex="-100"
-              ClipToBounds="True"
               IsHitTestVisible="False"
               Focusable="False"
               Visibility="Collapsed">
@@ -75,9 +74,9 @@
                        Visibility="Collapsed" />
             <Image x:Name="WallpaperImage"
                    Stretch="UniformToFill"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Top"
-                   Margin="0,0,0,-90"
+                   HorizontalAlignment="Stretch"
+                   VerticalAlignment="Stretch"
+                   Margin="0"
                    RenderOptions.BitmapScalingMode="Linear">
                 <Image.RenderTransform>
                     <TranslateTransform x:Name="WallpaperTranslateTransform" />

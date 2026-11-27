@@ -41,11 +41,7 @@ public sealed class BackdropManager : IDisposable
     private int _wallpaperLoadGeneration;
     private string? _currentLoadedWallpaperPath;
     private CancellationTokenSource? _wallpaperCts;
-
-    // TEMPORARY scroll-overdraw diagnostic state. Remove once wallpaper scroll jank is fixed.
-    private int _diagVariant;
-    private Brush? _savedWindowBackground;
-    private Visibility _savedHostVisibility = Visibility.Visible;
+    private TranslateTransform? _hostTranslateTransform;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -85,9 +81,6 @@ public sealed class BackdropManager : IDisposable
         _updateMenuChecksAction = updateMenuChecksAction;
         _shaderHost = shaderHost;
         _shaderDriver = new BackdropShaderDriver(_window, _customWallpaperHost);
-
-        // TEMPORARY scroll-overdraw diagnostic hotkey. Remove together with ApplyDiagVariant.
-        _window.PreviewKeyDown += OnDiagVariantKeyDown;
     }
 
     private bool _isBackdropConfigured;
@@ -140,6 +133,8 @@ public sealed class BackdropManager : IDisposable
             _shaderDriver.Detach();
             CancelPendingWallpaperLoad();
             TeardownWallpaperVideo();
+            ClearStaticWallpaperImage();
+            ResetCustomWallpaperHost();
 
             if (_shaderHost != null)
             {
@@ -150,15 +145,6 @@ public sealed class BackdropManager : IDisposable
             if (_customWallpaperHost != null)
             {
                 _customWallpaperHost.Visibility = Visibility.Collapsed;
-            }
-
-            if (_wallpaperImage != null)
-            {
-                _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
-                _wallpaperImage.Effect = null;
-                ClearWallpaperLayerCache();
-                _wallpaperImage.Source = null;
-                _wallpaperImage.Visibility = Visibility.Collapsed;
             }
 
             _currentLoadedWallpaperPath = null;
@@ -198,8 +184,10 @@ public sealed class BackdropManager : IDisposable
             string imageInfo = _wallpaperImage?.Source is BitmapSource bmp
                 ? $"{bmp.PixelWidth}x{bmp.PixelHeight}"
                 : "none";
-            int cacheScale = _wallpaperImage?.CacheMode is BitmapCache bc
-                ? (int)Math.Round(bc.RenderAtScale * 100)
+            var cache = (_customWallpaperHost?.CacheMode as BitmapCache)
+                ?? (_wallpaperImage?.CacheMode as BitmapCache);
+            int cacheScale = cache != null
+                ? (int)Math.Round(cache.RenderAtScale * 100)
                 : 0;
             string scaling = _wallpaperImage is null
                 ? "n/a"
@@ -218,35 +206,46 @@ public sealed class BackdropManager : IDisposable
 
     public void UpdateWallpaperParallax()
     {
-        // TEMPORARY: variant 2 bakes the whole wallpaper layer into one texture; moving a child
-        // transform would invalidate that texture every frame, so parallax is frozen while active.
-        if (_diagVariant == 2) return;
-
-        if (_wallpaperTranslateTransform == null && _wallpaperVideoTranslateTransform == null) return;
+        if (_customWallpaperHost == null && _wallpaperTranslateTransform == null && _wallpaperVideoTranslateTransform == null)
+            return;
 
         var settings = _settingsProvider();
+        bool isVideoActive = _wallpaperVideo is { Visibility: Visibility.Visible };
 
         if (!SupportsParallax(settings.BackdropType) || !settings.WallpaperParallax || _contentScrollViewer == null)
         {
+            ResetHostParallax();
             if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
             if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
             return;
         }
 
         const double maxShift = 90.0;
-
+        double shift = 0.0;
         if (_contentScrollViewer.ScrollableHeight > 0)
         {
             double ratio = Math.Clamp(_contentScrollViewer.VerticalOffset / _contentScrollViewer.ScrollableHeight, 0.0, 1.0);
-            double shift = -ratio * maxShift;
-            if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = shift;
-            if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = shift;
+            shift = -ratio * maxShift;
         }
-        else
+
+        if (isVideoActive)
         {
+            if (_customWallpaperHost?.CacheMode != null) ClearWallpaperLayerCache();
+            ResetHostParallax();
             if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
-            if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
+            if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = shift;
+            return;
         }
+
+        // Static image wallpaper: move the cached host quad on GPU without invalidating its BitmapCache
+        if (_customWallpaperHost != null)
+        {
+            _customWallpaperHost.Margin = new Thickness(0, 0, 0, -90);
+            var hostTransform = GetOrCreateHostTranslateTransform();
+            if (hostTransform != null) hostTransform.Y = shift;
+        }
+        if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
+        if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
     }
 
     public void SetWallpaperDim(double opacity)
@@ -322,17 +321,11 @@ public sealed class BackdropManager : IDisposable
         ApplyScrim(settings.WallpaperDimOpacity);
 
         // Teardown static image completely to free RAM
-        if (_wallpaperImage != null)
-        {
-            _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
-            _wallpaperImage.Effect = null;
-            ClearWallpaperLayerCache();
-            _wallpaperImage.Source = null;
-            _wallpaperImage.Visibility = Visibility.Collapsed;
-        }
+        ClearStaticWallpaperImage();
         _currentLoadedWallpaperPath = null;
 
         TeardownWallpaperVideo();
+        ResetCustomWallpaperHost();
 
         _customWallpaperHost.Visibility = Visibility.Visible;
         _shaderHost.Visibility = Visibility.Visible;
@@ -421,19 +414,16 @@ public sealed class BackdropManager : IDisposable
                     if (string.Equals(_currentLoadedWallpaperPath, imagePath, StringComparison.OrdinalIgnoreCase) &&
                         _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
                     {
+                        ClearStaticWallpaperImage();
+                        ResetCustomWallpaperHost(resetVideoTransform: false);
                         _customWallpaperHost.Visibility = Visibility.Visible;
                         UpdateWallpaperParallax();
                         return;
                     }
 
                     // Release any static image memory
-                    if (_wallpaperImage != null)
-                    {
-                        _wallpaperImage.Effect = null;
-                        ClearWallpaperLayerCache();
-                        _wallpaperImage.Source = null;
-                        _wallpaperImage.Visibility = Visibility.Collapsed;
-                    }
+                    ClearStaticWallpaperImage();
+                    ResetCustomWallpaperHost(resetVideoTransform: false);
 
                     try
                     {
@@ -467,6 +457,8 @@ public sealed class BackdropManager : IDisposable
                 if (string.Equals(_currentLoadedWallpaperPath, imagePath, StringComparison.OrdinalIgnoreCase) &&
                     _wallpaperImage.Source != null)
                 {
+                    _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
+                    _wallpaperImage.Opacity = 1.0;
                     _wallpaperImage.Visibility = Visibility.Visible;
                     _customWallpaperHost.Visibility = Visibility.Visible;
                     AttachWallpaperLayerCache();
@@ -487,15 +479,22 @@ public sealed class BackdropManager : IDisposable
                 if (bmp != null)
                 {
                     _currentLoadedWallpaperPath = imagePath;
+                    _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
+                    _wallpaperImage.Opacity = 1.0;
                     _wallpaperImage.Source = bmp;
                     _wallpaperImage.Visibility = Visibility.Visible;
                     _customWallpaperHost.Visibility = Visibility.Visible;
                     AttachWallpaperLayerCache();
                     UpdateWallpaperParallax();
 
-                    // Subtle, silky smooth fade-in
+                    // Fade in the cached host layer so GPU texture isn't re-baked during animation
                     var anim = new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200));
-                    _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, anim);
+                    anim.Completed += (_, _) =>
+                    {
+                        _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, null);
+                        _customWallpaperHost.Opacity = 1.0;
+                    };
+                    _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, anim);
                     return;
                 }
             }
@@ -516,15 +515,9 @@ public sealed class BackdropManager : IDisposable
         // Fallback to dark background if no image or video could be loaded
         _currentLoadedWallpaperPath = null;
         _shaderDriver.Detach();
-        if (_wallpaperImage != null)
-        {
-            _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
-            _wallpaperImage.Effect = null;
-            ClearWallpaperLayerCache();
-            _wallpaperImage.Source = null;
-            _wallpaperImage.Visibility = Visibility.Collapsed;
-        }
+        ClearStaticWallpaperImage();
         TeardownWallpaperVideo();
+        ResetCustomWallpaperHost();
         if (_customWallpaperHost != null)
         {
             _customWallpaperHost.Visibility = Visibility.Collapsed;
@@ -538,7 +531,6 @@ public sealed class BackdropManager : IDisposable
         {
             _toastAction(lastError, true);
         }
-        UpdateWallpaperParallax();
     }
 
     public static bool IsStaticWallpaper(string? backdropType) =>
@@ -577,57 +569,101 @@ public sealed class BackdropManager : IDisposable
     }
 
     /// <summary>
-    /// Bakes the static wallpaper layer into a single GPU texture. Without it WPF re-samples the
-    /// full-window bitmap with Linear scaling and re-blends the scrim on every scroll frame, which
-    /// is why image backdrops scrolled far worse than Mica/Acrylic (DWM composites those off-process).
-    /// Parallax stays correct: a RenderTransform on a cached element moves the cached quad instead
-    /// of re-rendering the layer.
+    /// Bakes the static wallpaper host (image + scrim) into a single GPU texture. Without it WPF
+    /// re-samples the full-window bitmap with Linear scaling and re-blends the scrim on every
+    /// scroll frame. Translating and fading CustomWallpaperHost moves/fades the baked GPU quad
+    /// with zero cache re-bake.
     /// </summary>
     private void AttachWallpaperLayerCache()
     {
-        if (_wallpaperImage?.Source is not BitmapSource source)
+        if (_wallpaperImage != null) _wallpaperImage.CacheMode = null;
+
+        if (_customWallpaperHost == null || _wallpaperImage?.Source is not BitmapSource)
         {
-            WallpaperLayerCached = false;
+            ClearWallpaperLayerCache();
             return;
         }
 
-        double scale = 1.0;
-        try
-        {
-            double dpi = VisualTreeHelper.GetDpi(_wallpaperImage).DpiScaleX;
-            double displayWidth = _window.ActualWidth > 0 ? _window.ActualWidth : SystemParameters.PrimaryScreenWidth;
-            if (dpi > 1.0 && displayWidth > 1.0)
-            {
-                // Never cache above the source's own pixel density; avoid 4x textures for no gain.
-                double sourceDensity = source.PixelWidth / displayWidth;
-                if (sourceDensity > 1.0)
-                {
-                    scale = Math.Min(dpi, Math.Min(2.0, sourceDensity));
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Safe.Ignore(ex, "BackdropManager.WallpaperLayerCacheDpi");
-            scale = 1.0;
-        }
-
-        if (scale < 1.0) scale = 1.0;
-
-        if (_wallpaperImage.CacheMode is BitmapCache existing &&
-            Math.Abs(existing.RenderAtScale - scale) <= 0.001)
+        if (_customWallpaperHost.CacheMode is BitmapCache existing &&
+            Math.Abs(existing.RenderAtScale - 1.0) <= 0.001)
         {
             WallpaperLayerCached = true;
             return;
         }
 
-        _wallpaperImage.CacheMode = new BitmapCache
+        _customWallpaperHost.CacheMode = new BitmapCache
         {
-            RenderAtScale = scale,
+            RenderAtScale = 1.0,
             SnapsToDevicePixels = false,
             EnableClearType = false
         };
-        WallpaperLayerCached = true;
+        WallpaperLayerCached = _customWallpaperHost.CacheMode != null;
+    }
+
+    private void ClearWallpaperLayerCache()
+    {
+        if (_wallpaperImage != null) _wallpaperImage.CacheMode = null;
+        if (_customWallpaperHost != null) _customWallpaperHost.CacheMode = null;
+        WallpaperLayerCached = _customWallpaperHost?.CacheMode != null;
+    }
+
+    private void ClearStaticWallpaperImage()
+    {
+        ClearWallpaperLayerCache();
+        if (_wallpaperImage != null)
+        {
+            _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
+            _wallpaperImage.Opacity = 1.0;
+            _wallpaperImage.Effect = null;
+            _wallpaperImage.Source = null;
+            _wallpaperImage.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ResetCustomWallpaperHost(bool resetVideoTransform = true)
+    {
+        ClearWallpaperLayerCache();
+        if (_customWallpaperHost != null)
+        {
+            _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, null);
+            _customWallpaperHost.Opacity = 1.0;
+            ResetHostParallax();
+        }
+        if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
+        if (resetVideoTransform && _wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
+    }
+
+    private void ResetHostParallax()
+    {
+        if (_customWallpaperHost == null) return;
+        _customWallpaperHost.Margin = new Thickness(0);
+        if (_hostTranslateTransform != null)
+        {
+            _hostTranslateTransform.Y = 0;
+        }
+        else if (_customWallpaperHost.RenderTransform is TranslateTransform existing && !existing.IsFrozen)
+        {
+            existing.Y = 0;
+        }
+    }
+
+    private TranslateTransform? GetOrCreateHostTranslateTransform()
+    {
+        if (_customWallpaperHost == null) return null;
+        if (_hostTranslateTransform != null && ReferenceEquals(_customWallpaperHost.RenderTransform, _hostTranslateTransform))
+        {
+            return _hostTranslateTransform;
+        }
+
+        if (_customWallpaperHost.RenderTransform is TranslateTransform existing && !existing.IsFrozen)
+        {
+            _hostTranslateTransform = existing;
+            return existing;
+        }
+
+        _hostTranslateTransform = new TranslateTransform();
+        _customWallpaperHost.RenderTransform = _hostTranslateTransform;
+        return _hostTranslateTransform;
     }
 
     public static BitmapImage? LoadOptimizedBitmap(string path, int decodeWidth = 1920)
@@ -698,141 +734,14 @@ public sealed class BackdropManager : IDisposable
         };
     }
 
-    // ---------------------------------------------------------------------------------
-    // TEMPORARY scroll-overdraw diagnostic. Remove once wallpaper scroll jank is fixed.
-    // Ctrl+Shift+F10 cycles the wallpaper draw structure inside a single session so every
-    // variant is measured on the same window, panel and cached content:
-    //   0 baseline  : cached Image quad + full-window alpha scrim + cached content quad
-    //   1 noScrim   : scrim forced fully transparent (isolates the full-window alpha blend)
-    //   2 hostCache : image + scrim baked into ONE texture (isolates layer count)
-    //   3 solidFill : no wallpaper layer at all (upper bound: cost of any WPF-drawn fill)
-    // ---------------------------------------------------------------------------------
-    private void OnDiagVariantKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-    {
-        const System.Windows.Input.ModifierKeys required =
-            System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift;
-
-        if (e.Key != System.Windows.Input.Key.F10) return;
-        if ((System.Windows.Input.Keyboard.Modifiers & required) != required) return;
-
-        _diagVariant = (_diagVariant + 1) % 4;
-        ApplyDiagVariant();
-        e.Handled = true;
-    }
-
-    private void ApplyDiagVariant()
-    {
-        var settings = _settingsProvider();
-
-        if (!IsStaticWallpaper(settings.BackdropType))
-        {
-            ScrollTrace.Write($"[WallpaperVariant] ignored type={settings.BackdropType} (not a wallpaper backdrop)");
-            return;
-        }
-
-        if (_savedWindowBackground == null)
-        {
-            _savedWindowBackground = _window.Background;
-            _savedHostVisibility = _customWallpaperHost?.Visibility ?? Visibility.Collapsed;
-        }
-
-        string name;
-        switch (_diagVariant)
-        {
-            case 1:
-                SetHostTextureCache(false);
-                if (_wallpaperScrim != null) _wallpaperScrim.Background = Brushes.Transparent;
-                if (_customWallpaperHost != null) _customWallpaperHost.Visibility = _savedHostVisibility;
-                RestoreWindowBackground();
-                name = "noScrim";
-                break;
-
-            case 2:
-                SetHostTextureCache(true);
-                if (settings.WallpaperDimOpacity > 0.01) ApplyScrim(settings.WallpaperDimOpacity);
-                if (_customWallpaperHost != null) _customWallpaperHost.Visibility = _savedHostVisibility;
-                RestoreWindowBackground();
-                name = "hostCache";
-                break;
-
-            case 3:
-                SetHostTextureCache(false);
-                if (_customWallpaperHost != null) _customWallpaperHost.Visibility = Visibility.Collapsed;
-                _window.Background = FallbackDarkBrush;
-                name = "solidFill";
-                break;
-
-            default:
-                SetHostTextureCache(false);
-                if (_customWallpaperHost != null) _customWallpaperHost.Visibility = _savedHostVisibility;
-                RestoreWindowBackground();
-                ApplyScrim(settings.WallpaperDimOpacity);
-                name = "baseline";
-                break;
-        }
-
-        string marker = FormattableString.Invariant(
-            $"[WallpaperVariant] variant={_diagVariant} name={name} wpCached={WallpaperLayerCached} hostCache={_customWallpaperHost?.CacheMode is not null} dim={settings.WallpaperDimOpacity:F2}");
-        ScrollTrace.Write(marker);
-        Serilog.Log.Information("{VariantLine}", marker);
-    }
-
-    private void RestoreWindowBackground()
-    {
-        if (_savedWindowBackground != null) _window.Background = _savedWindowBackground;
-    }
-
-    /// <summary>
-    /// TEMPORARY: bakes the whole wallpaper layer (image + scrim) into a single GPU texture so the
-    /// frame blits one quad instead of fill-blending two full-window layers.
-    /// </summary>
-    private void SetHostTextureCache(bool enabled)
-    {
-        if (_customWallpaperHost == null) return;
-
-        if (enabled)
-        {
-            if (_wallpaperImage != null) ClearWallpaperLayerCache();
-            if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0.0;
-            if (_customWallpaperHost.CacheMode == null)
-            {
-                _customWallpaperHost.CacheMode = new BitmapCache
-                {
-                    RenderAtScale = 1.0,
-                    SnapsToDevicePixels = false,
-                    EnableClearType = false
-                };
-            }
-            return;
-        }
-
-        _customWallpaperHost.CacheMode = null;
-        AttachWallpaperLayerCache();
-    }
-
-    private void ClearWallpaperLayerCache()
-    {
-        if (_wallpaperImage != null) _wallpaperImage.CacheMode = null;
-        WallpaperLayerCached = false;
-    }
-
     public void Dispose()
     {
-        // TEMPORARY scroll-overdraw diagnostic hotkey.
-        _window.PreviewKeyDown -= OnDiagVariantKeyDown;
-
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
         _shaderDriver.Dispose();
 
-        if (_wallpaperImage != null)
-        {
-            _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
-            _wallpaperImage.Effect = null;
-            ClearWallpaperLayerCache();
-            _wallpaperImage.Source = null;
-            _wallpaperImage.Visibility = Visibility.Collapsed;
-        }
+        ClearStaticWallpaperImage();
+        ResetCustomWallpaperHost();
 
         if (_shaderHost != null)
         {

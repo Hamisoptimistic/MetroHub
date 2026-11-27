@@ -190,25 +190,30 @@ public sealed partial class MainWindow
         }
     }
 
+    private static BitmapCache CreateDragBitmapCache(bool enableClearType) => new()
+    {
+        RenderAtScale = 1.0,
+        SnapsToDevicePixels = true,
+        EnableClearType = enableClearType
+    };
+
     private void ApplyDragBitmapCache()
     {
         ClearDragBitmapCache();
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double dpiScale = Math.Max(1.0, dpi.DpiScaleX);
 
         if (_isGroupDrag && _draggedGroupModel != null)
         {
             var gContainer = GroupsListBox?.ItemContainerGenerator.ContainerFromItem(_draggedGroupModel) as UIElement;
             if (gContainer != null)
             {
-                gContainer.CacheMode = new BitmapCache(dpiScale) { SnapsToDevicePixels = true, EnableClearType = false };
+                gContainer.CacheMode = CreateDragBitmapCache(enableClearType: false);
                 _cachedDragContainers.Add(gContainer);
             }
 
             var plateContainer = GroupTintBackplates?.ItemContainerGenerator.ContainerFromItem(_draggedGroupModel) as UIElement;
             if (plateContainer != null)
             {
-                plateContainer.CacheMode = new BitmapCache(dpiScale) { SnapsToDevicePixels = true, EnableClearType = false };
+                plateContainer.CacheMode = CreateDragBitmapCache(enableClearType: false);
                 _cachedDragContainers.Add(plateContainer);
             }
         }
@@ -226,7 +231,7 @@ public sealed partial class MainWindow
                     var container = TilesListBox?.ItemContainerGenerator.ContainerFromItem(cTile) as UIElement;
                     if (container != null && !_cachedDragContainers.Contains(container))
                     {
-                        container.CacheMode = new BitmapCache(dpiScale) { SnapsToDevicePixels = true, EnableClearType = true };
+                        container.CacheMode = CreateDragBitmapCache(enableClearType: true);
                         _cachedDragContainers.Add(container);
                     }
                 }

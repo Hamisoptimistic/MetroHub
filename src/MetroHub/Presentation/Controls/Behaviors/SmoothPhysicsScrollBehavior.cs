@@ -253,8 +253,8 @@ public static class SmoothPhysicsScrollBehavior
         private const double InitialVelocityKickRatio = 0.0;  // Zero artificial kick for smooth natural acceleration
         private const double BoundarySpringOmega = 14.0;      // Edge bounce-back stiffness (rad/s)
         private const double MaxOverscrollDistance = 15.0;    // Max edge stretch in DIPs
-        private const double RestPositionThreshold = 0.75;    // Cut off asymptotic crawl (<1 physical px)
-        private const double RestVelocityThreshold = 12.0;    // Velocity cutoff (<0.08 DIPs/frame at 144Hz)
+        private const double RestPositionThreshold = 0.25;    // Cut off asymptotic crawl at sub-pixel rest
+        private const double RestVelocityThreshold = 4.0;     // Velocity cutoff (<0.03 DIPs/frame at 144Hz)
 
         private double _currentOffset;
         private double _rawTargetOffset;
@@ -320,7 +320,7 @@ public static class SmoothPhysicsScrollBehavior
             _currentOffset = Math.Clamp(_currentOffset, 0.0, maxScroll);
             _rawTargetOffset = _currentOffset;
             _targetOffset = _currentOffset;
-            ApplyViewportOffset(_currentOffset, maxScroll);
+            ApplyViewportOffset(_currentOffset, maxScroll, isFinalSettle: true);
             DetachRenderLoop();
         }
 
@@ -661,7 +661,7 @@ public static class SmoothPhysicsScrollBehavior
                 _currentOffset = _rawTargetOffset;
                 _targetOffset = _rawTargetOffset;
                 _velocity = 0.0;
-                ApplyViewportOffset(_currentOffset, maxScroll);
+                ApplyViewportOffset(_currentOffset, maxScroll, isFinalSettle: true);
                 DetachRenderLoop();
                 return;
             }
@@ -669,30 +669,39 @@ public static class SmoothPhysicsScrollBehavior
             ApplyViewportOffset(_currentOffset, maxScroll);
         }
 
-        private void ApplyViewportOffset(double offset, double maxScroll)
+        private void ApplyViewportOffset(double offset, double maxScroll, bool isFinalSettle = false)
         {
             double inBounds = Math.Clamp(offset, 0.0, maxScroll);
             double overscroll = offset - inBounds;
 
-            _isInternalScrollUpdate = true;
-            try
+            // Keep ScrollViewer layout on whole DIPs during motion and carry the fractional
+            // remainder on the GPU TranslateTransform so UseLayoutRounding="True" cannot cause
+            // 1px stepping during the slow spring tail. Commit exact inBounds on settle.
+            double layoutOffset = isFinalSettle ? inBounds : Math.Floor(inBounds);
+            double transformY = isFinalSettle ? 0.0 : -((inBounds - layoutOffset) + overscroll);
+
+            if (Math.Abs(_scrollViewer.VerticalOffset - layoutOffset) > 1e-6)
             {
-                _scrollViewer.ScrollToVerticalOffset(inBounds);
-            }
-            finally
-            {
-                _isInternalScrollUpdate = false;
+                _isInternalScrollUpdate = true;
+                try
+                {
+                    _scrollViewer.ScrollToVerticalOffset(layoutOffset);
+                }
+                finally
+                {
+                    _isInternalScrollUpdate = false;
+                }
             }
 
             if (_scrollViewer.Content is UIElement content)
             {
-                if (Math.Abs(overscroll) > 0.05)
+                if (!isFinalSettle)
                 {
                     if (content.RenderTransform != _overscrollTransform)
                     {
                         content.RenderTransform = _overscrollTransform;
                     }
-                    _overscrollTransform.Y = -overscroll;
+                    _overscrollTransform.Y = transformY;
                 }
                 else if (content.RenderTransform == _overscrollTransform)
                 {

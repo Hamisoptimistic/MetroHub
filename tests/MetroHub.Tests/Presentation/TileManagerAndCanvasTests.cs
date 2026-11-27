@@ -550,14 +550,24 @@ public class TileManagerAndCanvasTests
 
             try
             {
+                System.Windows.Media.VisualTreeHelper.SetRootDpi(window, new System.Windows.DpiScale(2.0, 2.0));
+                Assert.Equal(2.0, System.Windows.Media.VisualTreeHelper.GetDpi(tileControl).DpiScaleX);
+
                 Presentation.Controls.TileControl.SetShaderActive(false);
                 Assert.Null(tileControl.ContentClipHost.CacheMode);
 
                 Presentation.Controls.TileControl.SetShaderActive(true);
                 Assert.NotNull(tileControl.ContentClipHost.CacheMode);
                 var cache = Assert.IsType<System.Windows.Media.BitmapCache>(tileControl.ContentClipHost.CacheMode);
+                Assert.Equal(1.0, cache.RenderAtScale);
                 Assert.True(cache.EnableClearType);
                 Assert.True(cache.SnapsToDevicePixels);
+
+                tileControl.AnimateElevationLift();
+                var liftCache = Assert.IsType<System.Windows.Media.BitmapCache>(tileControl.RootBorder.CacheMode);
+                Assert.Equal(1.0, liftCache.RenderAtScale);
+                Assert.True(liftCache.EnableClearType);
+                Assert.True(liftCache.SnapsToDevicePixels);
 
                 Presentation.Controls.TileControl.SetShaderActive(false);
                 Assert.Null(tileControl.ContentClipHost.CacheMode);

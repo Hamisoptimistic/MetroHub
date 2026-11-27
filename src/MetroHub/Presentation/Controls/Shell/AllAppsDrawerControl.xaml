@@ -503,6 +503,7 @@
                               Grid.IsSharedSizeScope="True"
                               Style="{StaticResource FloatingScrollViewerStyle}"
                               controls:AutoHideScrollBehavior.IsEnabled="True"
+                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                               Visibility="Visible"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
