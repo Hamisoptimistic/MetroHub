@@ -440,12 +440,12 @@
                                 <MenuItem x:Name="LiveCustomVideoItem" Header="Custom Video..." IsCheckable="True" Click="OnLiveCustomVideoClick" />
                             </MenuItem>
                             <Separator />
-                            <MenuItem Header="Wallpaper Dimming">
+                            <MenuItem x:Name="WallpaperDimmingMenuItem" Header="Wallpaper Dimming">
                                 <MenuItem x:Name="DimLightItem" Header="Light" IsCheckable="True" Click="OnWallpaperDimLightClick" />
                                 <MenuItem x:Name="DimBalancedItem" Header="Balanced" IsCheckable="True" Click="OnWallpaperDimBalancedClick" />
                                 <MenuItem x:Name="DimHeavyItem" Header="Heavy" IsCheckable="True" Click="OnWallpaperDimHeavyClick" />
                             </MenuItem>
-                            <MenuItem Header="Wallpaper Parallax">
+                            <MenuItem x:Name="WallpaperParallaxMenuItem" Header="Wallpaper Parallax">
                                 <MenuItem x:Name="ParallaxEnabledItem" Header="Enabled" IsCheckable="True" Click="OnParallaxEnabledClick" />
                                 <MenuItem x:Name="ParallaxDisabledItem" Header="Disabled" IsCheckable="True" Click="OnParallaxDisabledClick" />
                             </MenuItem>

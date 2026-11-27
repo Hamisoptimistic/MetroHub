@@ -225,9 +225,8 @@ public sealed class BackdropManager : IDisposable
         if (_wallpaperTranslateTransform == null && _wallpaperVideoTranslateTransform == null) return;
 
         var settings = _settingsProvider();
-        bool isWallpaper = IsWallpaperBackdrop(settings.BackdropType);
 
-        if (!isWallpaper || !settings.WallpaperParallax || _contentScrollViewer == null)
+        if (!SupportsParallax(settings.BackdropType) || !settings.WallpaperParallax || _contentScrollViewer == null)
         {
             if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
             if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
@@ -553,6 +552,12 @@ public sealed class BackdropManager : IDisposable
 
     public static bool IsWallpaperBackdrop(string? backdropType) =>
         IsStaticWallpaper(backdropType) || IsLiveShader(backdropType);
+
+    public static bool SupportsDimming(string? backdropType) =>
+        IsWallpaperBackdrop(backdropType);
+
+    public static bool SupportsParallax(string? backdropType) =>
+        IsStaticWallpaper(backdropType);
 
     private void ApplyScrim(double opacity)
     {

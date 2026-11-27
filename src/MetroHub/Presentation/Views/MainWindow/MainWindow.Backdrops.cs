@@ -322,21 +322,37 @@ public sealed partial class MainWindow
         if (LiveCustomVideoItem != null) LiveCustomVideoItem.IsChecked = isVideo;
 
         // Dimming and Parallax
+        bool canDim = BackdropManager.SupportsDimming(Settings.BackdropType);
+        bool canParallax = BackdropManager.SupportsParallax(Settings.BackdropType);
         double dim = Settings.WallpaperDimOpacity;
-        if (DimLightItem != null) DimLightItem.IsChecked = Math.Abs(dim - 0.50) < 0.05;
-        if (DimBalancedItem != null) DimBalancedItem.IsChecked = Math.Abs(dim - 0.70) < 0.05;
-        if (DimHeavyItem != null) DimHeavyItem.IsChecked = Math.Abs(dim - 0.85) < 0.05;
 
-        bool hasBackdropCanvas = isStatic || isLive;
+        if (WallpaperDimmingMenuItem != null) WallpaperDimmingMenuItem.IsEnabled = canDim;
+        if (DimLightItem != null)
+        {
+            DimLightItem.IsChecked = Math.Abs(dim - 0.50) < 0.05;
+            DimLightItem.IsEnabled = canDim;
+        }
+        if (DimBalancedItem != null)
+        {
+            DimBalancedItem.IsChecked = Math.Abs(dim - 0.70) < 0.05;
+            DimBalancedItem.IsEnabled = canDim;
+        }
+        if (DimHeavyItem != null)
+        {
+            DimHeavyItem.IsChecked = Math.Abs(dim - 0.85) < 0.05;
+            DimHeavyItem.IsEnabled = canDim;
+        }
+
+        if (WallpaperParallaxMenuItem != null) WallpaperParallaxMenuItem.IsEnabled = canParallax;
         if (ParallaxEnabledItem != null)
         {
             ParallaxEnabledItem.IsChecked = Settings.WallpaperParallax;
-            ParallaxEnabledItem.IsEnabled = hasBackdropCanvas;
+            ParallaxEnabledItem.IsEnabled = canParallax;
         }
         if (ParallaxDisabledItem != null)
         {
             ParallaxDisabledItem.IsChecked = !Settings.WallpaperParallax;
-            ParallaxDisabledItem.IsEnabled = hasBackdropCanvas;
+            ParallaxDisabledItem.IsEnabled = canParallax;
         }
     }
 }
