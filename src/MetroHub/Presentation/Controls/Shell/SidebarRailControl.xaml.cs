@@ -41,10 +41,12 @@ public sealed partial class SidebarRailControl : UserControl, ISidebarShortcutSt
     private const string ShortcutDataFormat = "MetroHub.SidebarShortcut";
     private List<CatalogItemModel>? _cachedShortcutApps;
     private bool _isLoadingShortcutApps;
+    private bool _suppressTransitionTooltips;
 
     public SidebarRailControl()
     {
         InitializeComponent();
+        AddHandler(ToolTipService.ToolTipOpeningEvent, new ToolTipEventHandler(OnToolTipOpening));
         ShortcutsItemsControl.ItemsSource = Shortcuts;
         Unloaded += (s, e) => _searchHoverTimer?.Stop();
         MetroHub.Presentation.Controllers.WorkspaceManager.Instance.WorkspaceChanged += OnWorkspaceChanged;
@@ -66,6 +68,19 @@ public sealed partial class SidebarRailControl : UserControl, ISidebarShortcutSt
                 Dispatcher.InvokeAsync(ApplyButtonSettings).FireAndForget("SidebarRailControl.ApplyButtonSettings");
             }
         };
+    }
+
+    public void SetTransitionTooltipsSuppressed(bool suppressed)
+    {
+        _suppressTransitionTooltips = suppressed;
+    }
+
+    private void OnToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        if (_suppressTransitionTooltips)
+        {
+            e.Handled = true;
+        }
     }
 
     private void OnWorkspaceChanged(WorkspaceModel incoming)

@@ -544,6 +544,13 @@
             </Grid>
         </ScrollViewer>
 
+            <!-- Zero-child hit-test shield active only during workspace slide transitions -->
+            <Border x:Name="WorkspaceTransitionShield"
+                    Background="Transparent"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="True"
+                    Panel.ZIndex="50" />
+
         </Grid>
 
         <!-- All Apps Slide-out Drawer Host (Clipped to Column 1 so it cannot bleed over Sidebar Rail) -->

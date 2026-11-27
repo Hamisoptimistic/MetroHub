@@ -38,10 +38,20 @@ internal static class ScrollTrace
         try
         {
             string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}";
-            lock (Sync)
+            ThreadPool.QueueUserWorkItem(static state =>
             {
-                File.AppendAllText(FilePath, line);
-            }
+                try
+                {
+                    lock (Sync)
+                    {
+                        File.AppendAllText(FilePath, (string)state!);
+                    }
+                }
+                catch
+                {
+                    // Diagnostics must never fault background worker.
+                }
+            }, line);
         }
         catch
         {

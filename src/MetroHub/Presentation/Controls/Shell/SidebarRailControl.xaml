@@ -29,6 +29,7 @@
             <Setter Property="ToolTipService.HorizontalOffset" Value="8" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="350" />
             <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
+            <EventSetter Event="ToolTipService.ToolTipOpening" Handler="OnToolTipOpening" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -85,8 +86,9 @@
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="ToolTipService.Placement" Value="Right" />
             <Setter Property="ToolTipService.HorizontalOffset" Value="8" />
-            <Setter Property="ToolTipService.InitialShowDelay" Value="350" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="600" />
             <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
+            <EventSetter Event="ToolTipService.ToolTipOpening" Handler="OnToolTipOpening" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -320,6 +322,7 @@
                                 <Setter Property="ToolTipService.HorizontalOffset" Value="8" />
                                 <Setter Property="ToolTipService.InitialShowDelay" Value="350" />
                                 <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
+                                <EventSetter Event="ToolTipService.ToolTipOpening" Handler="OnToolTipOpening" />
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Button">
@@ -469,6 +472,7 @@
                                         <Setter Property="ToolTipService.HorizontalOffset" Value="8" />
                                         <Setter Property="ToolTipService.InitialShowDelay" Value="350" />
                                         <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
+                                        <EventSetter Event="ToolTipService.ToolTipOpening" Handler="OnToolTipOpening" />
                                         <Setter Property="Template">
                                             <Setter.Value>
                                                 <ControlTemplate TargetType="Button">

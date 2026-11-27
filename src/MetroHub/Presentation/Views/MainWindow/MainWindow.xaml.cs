@@ -969,6 +969,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         }
 
         Hide();
+        ReleaseWorkspaceCachesOnHide();
         _isDismissing = false;
         _isFullyActivated = false;
         _isPeekActive = false;

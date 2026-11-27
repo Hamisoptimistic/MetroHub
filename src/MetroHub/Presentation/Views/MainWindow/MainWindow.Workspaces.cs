@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
@@ -40,9 +41,11 @@ public sealed partial class MainWindow
         var canvas = new WorkspaceCanvasControl
         {
             DataContext = ws,
-            Visibility = Visibility.Collapsed
+            Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Top
         };
 
+        EnsureCanvasNaturalHeight(canvas, ws);
         _canvasPool[ws.Id] = canvas;
         CanvasHostPanel?.Children.Add(canvas);
         return canvas;
@@ -52,41 +55,102 @@ public sealed partial class MainWindow
     {
         if (_canvasPool.Remove(workspaceId, out var canvas))
         {
-            _activeStrip.RemoveAll(item => item.Canvas == canvas);
+            if (_transitionOutgoingCanvas == canvas) _transitionOutgoingCanvas = null;
+            if (_transitionTargetCanvas == canvas) _transitionTargetCanvas = null;
             CanvasHostPanel?.Children.Remove(canvas);
             canvas.DataContext = null;
         }
     }
 
-    private sealed class ActiveStripItem
-    {
-        public WorkspaceCanvasControl Canvas { get; }
-        public TranslateTransform Transform { get; }
-        public double SlotX { get; set; }
+    private const double ParkedCanvasOffsetX = 100000.0;
+    private const double TransitionExitOffsetDip = 64.0;
+    private const double TransitionEnterOffsetDip = 168.0;
+    private const double TransitionPrimeOpacity = 0.004;
 
-        public ActiveStripItem(WorkspaceCanvasControl canvas, TranslateTransform transform, double slotX)
-        {
-            Canvas = canvas;
-            Transform = transform;
-            SlotX = slotX;
-        }
-    }
-
-    private readonly List<ActiveStripItem> _activeStrip = new(capacity: 6);
-    private double _cameraX;
-    private double _cameraVelocity;
-    private double _targetCameraX;
     private double _baseScrollOffset;
     private bool _isTransitionAnimating;
-    private long _lastTransitionTimestamp;
-    private TimeSpan _lastTransitionRenderTime = TimeSpan.MinValue;
+    private bool _isPrimingTransition;
+    private int _transitionAnimGen;
+    private double _transitionDirection = 1.0;
+    private WorkspaceCanvasControl? _transitionOutgoingCanvas;
     private WorkspaceCanvasControl? _transitionTargetCanvas;
     private WorkspaceModel? _transitionTargetModel;
     private WorkspaceModel? _lastOutgoingWorkspace;
-    private double _transitionDpiScale = 1.0;
     private CancellationTokenSource? _transitionTeardownCts;
+    private CancellationTokenSource? _idlePrewarmCts;
+    private EventHandler? _primeRenderHandler;
 
-    private const double TransitionSpringOmega = 25.0;
+    private static readonly QuadraticEase TransitionExitEasing = CreateExitEasing();
+    private static readonly CubicEase TransitionEnterEasing = CreateEnterEasing();
+    private static readonly QuadraticEase TransitionEnterFadeEasing = CreateEnterFadeEasing();
+
+    private static QuadraticEase CreateExitEasing()
+    {
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static CubicEase CreateEnterEasing()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static QuadraticEase CreateEnterFadeEasing()
+    {
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static TranslateTransform PrepareCanvasForEntry(WorkspaceCanvasControl canvas, double x, double y, double opacity = 1.0)
+    {
+        canvas.BeginAnimation(UIElement.OpacityProperty, null);
+        canvas.Opacity = opacity;
+
+        if (canvas.RenderTransform is TranslateTransform existing)
+        {
+            existing.BeginAnimation(TranslateTransform.XProperty, null);
+            existing.X = x;
+            existing.Y = y;
+            return existing;
+        }
+
+        var transform = new TranslateTransform(x, y);
+        canvas.RenderTransform = transform;
+        return transform;
+    }
+
+    private static void ParkCanvas(WorkspaceCanvasControl canvas)
+    {
+        KeyboardNavigation.SetTabNavigation(canvas, KeyboardNavigationMode.None);
+        KeyboardNavigation.SetDirectionalNavigation(canvas, KeyboardNavigationMode.None);
+        if (canvas.CacheMode != null)
+        {
+            canvas.CacheMode = null;
+        }
+        PrepareCanvasForEntry(canvas, ParkedCanvasOffsetX, 0.0);
+        // Visibility.Hidden preserves measured/arranged bounds without GPU rendering or offscreen widget IsVisible churn.
+        canvas.Visibility = Visibility.Hidden;
+    }
+
+    private static void ActivateCanvasVisual(WorkspaceCanvasControl canvas)
+    {
+        KeyboardNavigation.SetTabNavigation(canvas, KeyboardNavigationMode.Continue);
+        KeyboardNavigation.SetDirectionalNavigation(canvas, KeyboardNavigationMode.Continue);
+    }
+
+    private void EnsureCanvasNaturalHeight(WorkspaceCanvasControl canvas, WorkspaceModel ws)
+    {
+        double viewportHeight = ContentScrollViewer?.ActualHeight > 0 ? ContentScrollViewer.ActualHeight : 600.0;
+        double naturalHeight = Math.Max(viewportHeight, CalculateWorkspaceMaxBottom(ws));
+        if (double.IsNaN(canvas.Height) || Math.Abs(canvas.Height - naturalHeight) > 0.5)
+        {
+            canvas.Height = naturalHeight;
+        }
+    }
 
     private static double CalculateWorkspaceMaxBottom(WorkspaceModel ws)
     {
@@ -105,6 +169,8 @@ public sealed partial class MainWindow
         wm.RequestDelete += OnWorkspaceRequestDelete;
         wm.TileMoved += OnWorkspaceTileMoved;
         PreviewKeyDown += OnWorkspacesPreviewKeyDown;
+        Loaded += (_, _) => ScheduleIdleWorkspacePrewarm();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ScheduleIdleWorkspacePrewarm(); };
     }
 
     private void OnWorkspacePrewarmRequested(string workspaceId)
@@ -113,13 +179,35 @@ public sealed partial class MainWindow
         var ws = WorkspaceManager.Instance.Workspaces.FirstOrDefault(w => string.Equals(w.Id, workspaceId, StringComparison.OrdinalIgnoreCase));
         if (ws == null) return;
         var canvas = GetOrCreateCanvas(ws);
-        PrewarmCanvasCache(canvas);
+        EnsureCanvasNaturalHeight(canvas, ws);
 
-        if (!canvas.IsMeasureValid)
+        if (!canvas.IsMeasureValid || canvas.ActualWidth <= 0)
         {
-            canvas.Visibility = Visibility.Hidden;
-            canvas.UpdateLayout();
+            ParkCanvas(canvas);
         }
+    }
+
+    private void ScheduleIdleWorkspacePrewarm()
+    {
+        _idlePrewarmCts?.Cancel();
+        _idlePrewarmCts = new CancellationTokenSource();
+        var token = _idlePrewarmCts.Token;
+
+        Dispatcher.InvokeAsync(async () =>
+        {
+            foreach (var ws in WorkspaceManager.Instance.Workspaces.ToList())
+            {
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                if (token.IsCancellationRequested || !IsVisible || _isTransitionAnimating) return;
+
+                var canvas = GetOrCreateCanvas(ws);
+                if (canvas == _activeCanvas) continue;
+                if (canvas.IsMeasureValid && canvas.ActualWidth > 0 && canvas.Visibility == Visibility.Hidden) continue;
+
+                EnsureCanvasNaturalHeight(canvas, ws);
+                ParkCanvas(canvas);
+            }
+        }, DispatcherPriority.ContextIdle).FireAndForget("MainWindow.Workspaces.IdlePrewarm");
     }
 
     private static void PrewarmCanvasCache(WorkspaceCanvasControl canvas)
@@ -177,6 +265,10 @@ public sealed partial class MainWindow
         UpdateLayoutMetrics();
         UpdateCanvasHeight();
         UpdateExposedAddSlots();
+        if (_activeCanvas != null && _activeCanvas.Workspace != null)
+        {
+            EnsureCanvasNaturalHeight(_activeCanvas, _activeCanvas.Workspace);
+        }
     }
 
     private void OnWorkspaceChanging(WorkspaceModel? outgoing, WorkspaceModel incoming)
@@ -234,30 +326,20 @@ public sealed partial class MainWindow
             return;
         }
 
-        double hostWidth = CanvasHostPanel.ActualWidth;
-        double slideDistance = hostWidth > 100.0 ? hostWidth : Math.Max(800.0, ActualWidth);
+        _idlePrewarmCts?.Cancel();
+        _idlePrewarmCts = null;
 
         var wm = WorkspaceManager.Instance;
+        bool wasAnimating = _isTransitionAnimating;
+        bool wasPriming = _isPrimingTransition;
+        var previousTargetCanvas = _transitionTargetCanvas;
+
+        CancelPrimeCallback();
+        int animGen = ++_transitionAnimGen;
+
+        EnsureCanvasNaturalHeight(incomingCanvas, target);
         PrewarmCanvasCache(incomingCanvas);
-
-        try
-        {
-            _transitionDpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            if (_transitionDpiScale <= 0) _transitionDpiScale = 1.0;
-        }
-        catch (Exception ex)
-        {
-            Safe.Ignore(ex, "MainWindow.Workspaces.GetDpiScale");
-            _transitionDpiScale = 1.0;
-        }
-
         InvokeOnDormant(target.Tiles);
-
-        if (!incomingCanvas.IsMeasureValid)
-        {
-            incomingCanvas.Visibility = Visibility.Hidden;
-            incomingCanvas.UpdateLayout();
-        }
 
         double outgoingHeight = CalculateWorkspaceMaxBottom(_activeCanvas?.Workspace ?? target);
         double incomingHeight = CalculateWorkspaceMaxBottom(target);
@@ -266,165 +348,244 @@ public sealed partial class MainWindow
             MainCanvasGrid.MinHeight = Math.Max(MainCanvasGrid.MinHeight, Math.Max(outgoingHeight, incomingHeight));
         }
 
-        if (!_isTransitionAnimating)
+        double direction;
+        WorkspaceCanvasControl? outgoingCanvas;
+        if (!wasAnimating)
         {
-            var outgoingCanvas = _activeCanvas ?? incomingCanvas;
-            PrewarmCanvasCache(outgoingCanvas);
-
             int outgoingIndex = _lastOutgoingWorkspace != null ? wm.Workspaces.IndexOf(_lastOutgoingWorkspace) : -1;
             int incomingIndex = wm.Workspaces.IndexOf(target);
-            double direction = incomingIndex >= outgoingIndex ? 1.0 : -1.0;
-
-            _activeStrip.Clear();
-            _cameraX = 0.0;
-            _cameraVelocity = 0.0;
+            direction = incomingIndex >= outgoingIndex ? 1.0 : -1.0;
             _baseScrollOffset = ContentScrollViewer?.VerticalOffset ?? 0.0;
-
-            var outTransform = new TranslateTransform(0, 0);
-            outgoingCanvas.RenderTransform = outTransform;
-            outgoingCanvas.Opacity = 1.0;
-            outgoingCanvas.Visibility = Visibility.Visible;
-            Panel.SetZIndex(outgoingCanvas, 0);
-            _activeStrip.Add(new ActiveStripItem(outgoingCanvas, outTransform, 0.0));
-
-            double enterSlotX = direction * slideDistance;
-            double enterOffsetY = _baseScrollOffset - target.ScrollOffset;
-            var inTransform = new TranslateTransform(enterSlotX, enterOffsetY);
-            incomingCanvas.RenderTransform = inTransform;
-            incomingCanvas.Opacity = 1.0;
-            incomingCanvas.Visibility = Visibility.Visible;
-            Panel.SetZIndex(incomingCanvas, 1);
-            _activeStrip.Add(new ActiveStripItem(incomingCanvas, inTransform, enterSlotX));
-
-            _targetCameraX = enterSlotX;
-            _transitionTargetCanvas = incomingCanvas;
-            _transitionTargetModel = target;
-
-            ApplyWorkspaceData(target, skipCanvasVisibility: true);
-
-            StartTransitionLoop();
+            outgoingCanvas = _activeCanvas;
         }
         else
         {
-            // Rapid multi-click interruption: continuous momentum preservation on virtual strip
             int currentTargetIndex = _transitionTargetModel != null ? wm.Workspaces.IndexOf(_transitionTargetModel) : -1;
             int newTargetIndex = wm.Workspaces.IndexOf(target);
-            double direction = newTargetIndex >= currentTargetIndex ? 1.0 : -1.0;
+            direction = newTargetIndex >= currentTargetIndex ? 1.0 : -1.0;
 
-            var existingItem = _activeStrip.FirstOrDefault(item => item.Canvas == incomingCanvas);
-            if (existingItem != null)
+            if (wasPriming)
             {
-                _targetCameraX = existingItem.SlotX;
+                if (previousTargetCanvas != null && previousTargetCanvas != incomingCanvas && previousTargetCanvas != _transitionOutgoingCanvas)
+                {
+                    ParkCanvas(previousTargetCanvas);
+                }
+                outgoingCanvas = _transitionOutgoingCanvas;
             }
             else
             {
-                double nextSlotX = _targetCameraX + (direction * slideDistance);
-                double enterOffsetY = _baseScrollOffset - target.ScrollOffset;
-                var inTransform = new TranslateTransform(nextSlotX - _cameraX, enterOffsetY);
-                incomingCanvas.RenderTransform = inTransform;
-                incomingCanvas.Opacity = 1.0;
-                incomingCanvas.Visibility = Visibility.Visible;
-                Panel.SetZIndex(incomingCanvas, _activeStrip.Count + 1);
-                _activeStrip.Add(new ActiveStripItem(incomingCanvas, inTransform, nextSlotX));
-                _targetCameraX = nextSlotX;
+                if (_transitionOutgoingCanvas != null && _transitionOutgoingCanvas != incomingCanvas && _transitionOutgoingCanvas != previousTargetCanvas)
+                {
+                    ParkCanvas(_transitionOutgoingCanvas);
+                }
+                outgoingCanvas = previousTargetCanvas ?? _activeCanvas;
             }
-
-            _transitionTargetCanvas = incomingCanvas;
-            _transitionTargetModel = target;
-
-            InvokeOnDormant(target.Tiles);
-            ApplyWorkspaceData(target, skipCanvasVisibility: true);
         }
-    }
 
-    private void StartTransitionLoop()
-    {
-        if (_isTransitionAnimating) return;
+        if (outgoingCanvas == incomingCanvas)
+        {
+            outgoingCanvas = null;
+        }
+
+        if (outgoingCanvas != null)
+        {
+            if (outgoingCanvas.Workspace != null)
+            {
+                EnsureCanvasNaturalHeight(outgoingCanvas, outgoingCanvas.Workspace);
+            }
+            PrewarmCanvasCache(outgoingCanvas);
+            if (!wasAnimating)
+            {
+                PrepareCanvasForEntry(outgoingCanvas, 0.0, 0.0, 1.0);
+                ActivateCanvasVisual(outgoingCanvas);
+                outgoingCanvas.Visibility = Visibility.Visible;
+            }
+            Panel.SetZIndex(outgoingCanvas, 0);
+        }
+
+        double enterOffsetY = _baseScrollOffset - target.ScrollOffset;
+        var inTransform = PrepareCanvasForEntry(
+            incomingCanvas,
+            direction * TransitionEnterOffsetDip,
+            enterOffsetY,
+            TransitionPrimeOpacity);
+        ActivateCanvasVisual(incomingCanvas);
+        incomingCanvas.Visibility = Visibility.Visible;
+        Panel.SetZIndex(incomingCanvas, 1);
+
         _isTransitionAnimating = true;
+        _transitionDirection = direction;
+        _transitionOutgoingCanvas = outgoingCanvas;
+        _transitionTargetCanvas = incomingCanvas;
+        _transitionTargetModel = target;
+
+        if (WorkspaceTransitionShield != null) WorkspaceTransitionShield.Visibility = Visibility.Visible;
+        SidebarRail?.SetTransitionTooltipsSuppressed(true);
         TileControl.SetRevealSuppressed(true);
-        _lastTransitionTimestamp = Stopwatch.GetTimestamp();
-        _lastTransitionRenderTime = TimeSpan.MinValue;
         _transitionTeardownCts?.Cancel();
         _transitionTeardownCts = null;
-        CompositionTarget.Rendering += OnTransitionRendering;
+
+        ClearTileSelection();
+        if (target.IsLayoutDirty)
+        {
+            ApplyWorkspaceData(target, skipCanvasVisibility: true);
+        }
+
+        PrimeAndStartTransition(animGen, outgoingCanvas, incomingCanvas, inTransform, direction, wasAnimating);
     }
 
-    private void OnTransitionRendering(object? sender, EventArgs e)
+    private void CancelPrimeCallback()
     {
-        double dt;
-        if (e is RenderingEventArgs renderingArgs)
+        if (_primeRenderHandler != null)
         {
-            if (renderingArgs.RenderingTime == _lastTransitionRenderTime) return;
-            if (_lastTransitionRenderTime == TimeSpan.MinValue)
+            CompositionTarget.Rendering -= _primeRenderHandler;
+            _primeRenderHandler = null;
+        }
+        _isPrimingTransition = false;
+    }
+
+    private void PrimeAndStartTransition(
+        int animGen,
+        WorkspaceCanvasControl? outgoingCanvas,
+        WorkspaceCanvasControl incomingCanvas,
+        TranslateTransform inTransform,
+        double direction,
+        bool isInterrupt)
+    {
+        _isPrimingTransition = true;
+        long primeStart = Stopwatch.GetTimestamp();
+        TimeSpan firstRenderTime = TimeSpan.MinValue;
+        int primeTicks = 0;
+
+        _primeRenderHandler = (_, args) =>
+        {
+            if (animGen != _transitionAnimGen || !_isTransitionAnimating)
             {
-                dt = 1.0 / 120.0;
+                CancelPrimeCallback();
+                return;
             }
-            else
+
+            primeTicks++;
+            double elapsedMs = (Stopwatch.GetTimestamp() - primeStart) * 1000.0 / Stopwatch.Frequency;
+            if (args is RenderingEventArgs renderingArgs)
             {
-                dt = (renderingArgs.RenderingTime - _lastTransitionRenderTime).TotalSeconds;
+                if (firstRenderTime == TimeSpan.MinValue)
+                {
+                    firstRenderTime = renderingArgs.RenderingTime;
+                    return;
+                }
+                if (renderingArgs.RenderingTime == firstRenderTime)
+                {
+                    return;
+                }
             }
-            _lastTransitionRenderTime = renderingArgs.RenderingTime;
-        }
-        else
+
+            bool ready = incomingCanvas.IsArrangeValid && incomingCanvas.ActualWidth > 0 && elapsedMs >= 9.0;
+            if (!ready && primeTicks < 12)
+            {
+                return;
+            }
+
+            CancelPrimeCallback();
+            StartPrimedAnimations(animGen, outgoingCanvas, incomingCanvas, inTransform, direction, isInterrupt);
+        };
+
+        CompositionTarget.Rendering += _primeRenderHandler;
+    }
+
+    private void StartPrimedAnimations(
+        int animGen,
+        WorkspaceCanvasControl? outgoingCanvas,
+        WorkspaceCanvasControl incomingCanvas,
+        TranslateTransform inTransform,
+        double direction,
+        bool isInterrupt)
+    {
+        if (animGen != _transitionAnimGen || !_isTransitionAnimating) return;
+
+        bool hasOutgoing = outgoingCanvas != null
+            && outgoingCanvas != incomingCanvas
+            && outgoingCanvas.RenderTransform is TranslateTransform;
+
+        if (hasOutgoing && outgoingCanvas!.RenderTransform is TranslateTransform outTransform)
         {
-            long now = Stopwatch.GetTimestamp();
-            dt = (now - _lastTransitionTimestamp) / (double)Stopwatch.Frequency;
-            _lastTransitionTimestamp = now;
+            var exitDuration = TimeSpan.FromMilliseconds(isInterrupt ? 55 : 75);
+            double exitStartX = isInterrupt ? outTransform.X : 0.0;
+            double exitTargetX = exitStartX - (direction * TransitionExitOffsetDip);
+
+            var outXAnim = new DoubleAnimation
+            {
+                To = exitTargetX,
+                Duration = exitDuration,
+                EasingFunction = TransitionExitEasing,
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            var outOpAnim = new DoubleAnimation
+            {
+                To = 0.0,
+                Duration = exitDuration,
+                EasingFunction = TransitionExitEasing,
+                FillBehavior = FillBehavior.HoldEnd
+            };
+
+            outTransform.BeginAnimation(TranslateTransform.XProperty, outXAnim, HandoffBehavior.SnapshotAndReplace);
+            outgoingCanvas.BeginAnimation(UIElement.OpacityProperty, outOpAnim, HandoffBehavior.SnapshotAndReplace);
         }
 
-        dt = Math.Clamp(dt, 0.001, 0.05);
-
-        double displacement = _cameraX - _targetCameraX;
-        double exp = Math.Exp(-TransitionSpringOmega * dt);
-        double temp = (_cameraVelocity + TransitionSpringOmega * displacement) * dt;
-
-        _cameraX = _targetCameraX + (displacement + temp) * exp;
-        _cameraVelocity = (_cameraVelocity - TransitionSpringOmega * temp) * exp;
-
-        // Cutoff thresholds scaled to physical device pixels:
-        // Position threshold: 0.5 physical pixels (imperceptible snap)
-        // Velocity threshold: 5.0 physical pixels/sec (kinetic energy exhausted)
-        double posEpsilon = 0.5 / _transitionDpiScale;
-        double velEpsilon = 5.0 / _transitionDpiScale;
-
-        bool isAtRest = Math.Abs(_cameraX - _targetCameraX) <= posEpsilon
-                     && Math.Abs(_cameraVelocity) <= velEpsilon;
-
-        if (isAtRest)
+        // Sequential non-overlapping handoff: finish fading outgoing before incoming starts sliding over Acrylic.
+        var enterBegin = TimeSpan.FromMilliseconds(hasOutgoing ? (isInterrupt ? 55 : 75) : 0);
+        var inXAnim = new DoubleAnimation
         {
-            _cameraX = _targetCameraX;
-            _cameraVelocity = 0.0;
-        }
+            From = direction * TransitionEnterOffsetDip,
+            To = 0.0,
+            BeginTime = enterBegin,
+            Duration = TimeSpan.FromMilliseconds(230),
+            EasingFunction = TransitionEnterEasing,
+            FillBehavior = FillBehavior.HoldEnd
+        };
 
-        for (int i = 0; i < _activeStrip.Count; i++)
+        var inOpAnim = new DoubleAnimation
         {
-            var item = _activeStrip[i];
-            // Feed raw unrounded subpixel coordinates in flight so GPU hardware bilinear filtering
-            // smoothly interpolates the BitmapCache quad without square-wave stair-stepping.
-            // Snap to exact target position only on the final rest frame.
-            item.Transform.X = isAtRest ? (item.SlotX - _targetCameraX) : (item.SlotX - _cameraX);
-        }
+            From = TransitionPrimeOpacity,
+            To = 1.0,
+            BeginTime = enterBegin,
+            Duration = TimeSpan.FromMilliseconds(85),
+            EasingFunction = TransitionEnterFadeEasing,
+            FillBehavior = FillBehavior.HoldEnd
+        };
 
-        if (isAtRest)
+        inXAnim.Completed += (_, _) =>
         {
-            CompleteTransition();
-        }
+            if (animGen == _transitionAnimGen)
+            {
+                CompleteTransition();
+            }
+        };
+
+        inTransform.BeginAnimation(TranslateTransform.XProperty, inXAnim);
+        incomingCanvas.BeginAnimation(UIElement.OpacityProperty, inOpAnim);
     }
 
     private void CompleteTransition()
     {
         if (!_isTransitionAnimating) return;
         _isTransitionAnimating = false;
-        CompositionTarget.Rendering -= OnTransitionRendering;
+        CancelPrimeCallback();
+        _transitionAnimGen++;
 
         _transitionTeardownCts?.Cancel();
         _transitionTeardownCts = new CancellationTokenSource();
         var token = _transitionTeardownCts.Token;
 
+        var outgoingCanvas = _transitionOutgoingCanvas;
         var winnerCanvas = _transitionTargetCanvas;
         var winnerModel = _transitionTargetModel;
-        var stripSnapshot = _activeStrip.ToArray();
-        _activeStrip.Clear();
+        _transitionOutgoingCanvas = null;
+        if (winnerCanvas != null)
+        {
+            _activeCanvas = winnerCanvas;
+        }
         _transitionTargetCanvas = null;
         _transitionTargetModel = null;
 
@@ -434,23 +595,20 @@ public sealed partial class MainWindow
         {
             if (token.IsCancellationRequested) return;
 
-            for (int i = 0; i < stripSnapshot.Length; i++)
+            if (outgoingCanvas != null && outgoingCanvas != winnerCanvas)
             {
-                var item = stripSnapshot[i];
-                if (item.Canvas != winnerCanvas)
-                {
-                    item.Canvas.Visibility = Visibility.Collapsed;
-                    item.Canvas.CacheMode = null;
-                    item.Canvas.RenderTransform = null;
-                }
+                ParkCanvas(outgoingCanvas);
             }
 
             if (winnerCanvas != null && winnerModel != null)
             {
-                winnerCanvas.RenderTransform = null;
+                PrepareCanvasForEntry(winnerCanvas, 0.0, 0.0, 1.0);
+                ActivateCanvasVisual(winnerCanvas);
                 winnerCanvas.Visibility = Visibility.Visible;
                 Panel.SetZIndex(winnerCanvas, 0);
                 _activeCanvas = winnerCanvas;
+
+                ApplyWorkspaceData(winnerModel, skipCanvasVisibility: true);
 
                 double targetMaxBottom = CalculateWorkspaceMaxBottom(winnerModel);
                 if (MainCanvasGrid != null)
@@ -468,8 +626,8 @@ public sealed partial class MainWindow
 
             try
             {
-                // Phase 3: Grace window before dropping BitmapCache and waking widgets
-                await Task.Delay(100, token);
+                // Phase 3: Brief grace window before restoring hit-testing, waking widgets, reveal, and dropping active cache
+                await Task.Delay(50, token);
             }
             catch (TaskCanceledException ex)
             {
@@ -479,59 +637,110 @@ public sealed partial class MainWindow
 
             if (token.IsCancellationRequested) return;
 
-            await Dispatcher.InvokeAsync(() =>
+            if (!_isTransitionAnimating)
             {
-                if (token.IsCancellationRequested) return;
-                if (!_isTransitionAnimating && _activeCanvas == winnerCanvas && winnerCanvas != null)
+                if (WorkspaceTransitionShield != null) WorkspaceTransitionShield.Visibility = Visibility.Collapsed;
+                SidebarRail?.SetTransitionTooltipsSuppressed(false);
+                if (_activeCanvas == winnerCanvas)
                 {
-                    winnerCanvas.CacheMode = null;
                     if (winnerModel != null)
                     {
                         InvokeOnAwakened(winnerModel.Tiles);
                     }
+                    TileControl.SetRevealSuppressed(false);
+                    if (winnerCanvas != null && winnerCanvas.CacheMode != null)
+                    {
+                        winnerCanvas.CacheMode = null;
+                    }
                 }
-                TileControl.SetRevealSuppressed(false);
-            }, DispatcherPriority.ApplicationIdle);
+            }
+
+            if (!_isTransitionAnimating && IsVisible)
+            {
+                ScheduleIdleWorkspacePrewarm();
+            }
         }, DispatcherPriority.ContextIdle).FireAndForget("MainWindow.Workspaces.TeardownTransition");
     }
 
-    internal void CancelWorkspaceTransition()
+    internal void ReleaseWorkspaceCachesOnHide()
     {
-        if (!_isTransitionAnimating) return;
-        _isTransitionAnimating = false;
-        TileControl.SetRevealSuppressed(false);
-        CompositionTarget.Rendering -= OnTransitionRendering;
+        _idlePrewarmCts?.Cancel();
+        _idlePrewarmCts = null;
+
+        if (_isTransitionAnimating)
+        {
+            CancelWorkspaceTransition();
+        }
 
         _transitionTeardownCts?.Cancel();
         _transitionTeardownCts = null;
 
-        var fallback = _transitionTargetCanvas ?? _activeCanvas;
-        var fallbackModel = _transitionTargetModel ?? fallback?.Workspace;
-        if (fallback != null)
+        foreach (var canvas in _canvasPool.Values)
         {
-            fallback.RenderTransform = null;
-            fallback.CacheMode = null;
-            fallback.Visibility = Visibility.Visible;
-            _activeCanvas = fallback;
-        }
-
-        for (int i = 0; i < _activeStrip.Count; i++)
-        {
-            var item = _activeStrip[i];
-            if (item.Canvas != fallback)
+            if (canvas.CacheMode != null)
             {
-                item.Canvas.Visibility = Visibility.Collapsed;
-                item.Canvas.CacheMode = null;
-                item.Canvas.RenderTransform = null;
+                canvas.CacheMode = null;
+            }
+
+            PrepareCanvasForEntry(canvas, 0.0, 0.0);
+            if (canvas == _activeCanvas)
+            {
+                ActivateCanvasVisual(canvas);
+                canvas.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                canvas.Visibility = Visibility.Collapsed;
             }
         }
 
-        _activeStrip.Clear();
+        if (WorkspaceTransitionShield != null) WorkspaceTransitionShield.Visibility = Visibility.Collapsed;
+        SidebarRail?.SetTransitionTooltipsSuppressed(false);
+        TileControl.SetRevealSuppressed(false);
+    }
+
+    internal void CancelWorkspaceTransition()
+    {
+        bool wasAnimating = _isTransitionAnimating;
+        _isTransitionAnimating = false;
+        CancelPrimeCallback();
+        _transitionAnimGen++;
+
+        if (!wasAnimating) return;
+
+        if (WorkspaceTransitionShield != null) WorkspaceTransitionShield.Visibility = Visibility.Collapsed;
+        SidebarRail?.SetTransitionTooltipsSuppressed(false);
+        TileControl.SetRevealSuppressed(false);
+
+        _transitionTeardownCts?.Cancel();
+        _transitionTeardownCts = null;
+
+        var outgoing = _transitionOutgoingCanvas;
+        var fallback = _transitionTargetCanvas ?? _activeCanvas;
+        var fallbackModel = _transitionTargetModel ?? fallback?.Workspace;
+
+        if (outgoing != null && outgoing != fallback)
+        {
+            ParkCanvas(outgoing);
+        }
+
+        if (fallback != null)
+        {
+            PrepareCanvasForEntry(fallback, 0.0, 0.0, 1.0);
+            ActivateCanvasVisual(fallback);
+            fallback.CacheMode = null;
+            fallback.Visibility = Visibility.Visible;
+            Panel.SetZIndex(fallback, 0);
+            _activeCanvas = fallback;
+        }
+
+        _transitionOutgoingCanvas = null;
         _transitionTargetCanvas = null;
         _transitionTargetModel = null;
 
         if (fallbackModel != null)
         {
+            ApplyWorkspaceData(fallbackModel, skipCanvasVisibility: true);
             double targetMaxBottom = CalculateWorkspaceMaxBottom(fallbackModel);
             if (MainCanvasGrid != null)
             {
@@ -556,6 +765,9 @@ public sealed partial class MainWindow
             }
 
             var targetCanvas = GetOrCreateCanvas(target);
+            EnsureCanvasNaturalHeight(targetCanvas, target);
+            PrepareCanvasForEntry(targetCanvas, 0.0, 0.0);
+            ActivateCanvasVisual(targetCanvas);
             targetCanvas.Visibility = Visibility.Visible;
             _activeCanvas = targetCanvas;
         }
