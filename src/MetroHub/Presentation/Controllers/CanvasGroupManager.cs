@@ -496,10 +496,10 @@ public sealed class CanvasGroupManager
         var groups = _groupsProvider();
 
         var activeWs = WorkspaceManager.Instance.ActiveWorkspace;
-        if (activeWs != null)
+        if (activeWs != null && ReferenceEquals(tiles, activeWs.Tiles) && ReferenceEquals(groups, activeWs.Groups))
         {
-            StorageService.SaveWorkspaceLayout(activeWs.Id, tiles);
-            StorageService.SaveWorkspaceGroups(activeWs.Id, groups);
+            StorageService.SaveWorkspaceLayout(activeWs.Id, activeWs.Tiles);
+            StorageService.SaveWorkspaceGroups(activeWs.Id, activeWs.Groups);
         }
     }
 

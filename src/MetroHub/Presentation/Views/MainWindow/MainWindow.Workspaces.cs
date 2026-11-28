@@ -425,11 +425,7 @@ public sealed partial class MainWindow
         _transitionTeardownCts?.Cancel();
         _transitionTeardownCts = null;
 
-        ClearTileSelection();
-        if (target.IsLayoutDirty)
-        {
-            ApplyWorkspaceData(target, skipCanvasVisibility: true);
-        }
+        ApplyWorkspaceData(target, skipCanvasVisibility: true, deferTrackerUpdate: true);
 
         PrimeAndStartTransition(animGen, outgoingCanvas, incomingCanvas, inTransform, direction, wasAnimating);
     }
@@ -608,8 +604,6 @@ public sealed partial class MainWindow
                 Panel.SetZIndex(winnerCanvas, 0);
                 _activeCanvas = winnerCanvas;
 
-                ApplyWorkspaceData(winnerModel, skipCanvasVisibility: true);
-
                 double targetMaxBottom = CalculateWorkspaceMaxBottom(winnerModel);
                 if (MainCanvasGrid != null)
                 {
@@ -646,6 +640,7 @@ public sealed partial class MainWindow
                     if (winnerModel != null)
                     {
                         InvokeOnAwakened(winnerModel.Tiles);
+                        _runningAppTracker?.UpdateTiles(winnerModel.Tiles);
                     }
                     TileControl.SetRevealSuppressed(false);
                     if (winnerCanvas != null && winnerCanvas.CacheMode != null)
@@ -752,10 +747,11 @@ public sealed partial class MainWindow
                 SmoothPhysicsScrollBehavior.ResetOffset(ContentScrollViewer, fallbackModel.ScrollOffset);
             }
             InvokeOnAwakened(fallbackModel.Tiles);
+            _runningAppTracker?.UpdateTiles(fallbackModel.Tiles);
         }
     }
 
-    private void ApplyWorkspaceData(WorkspaceModel target, bool skipCanvasVisibility = false)
+    private void ApplyWorkspaceData(WorkspaceModel target, bool skipCanvasVisibility = false, bool deferTrackerUpdate = false)
     {
         if (!skipCanvasVisibility)
         {
@@ -772,7 +768,15 @@ public sealed partial class MainWindow
             _activeCanvas = targetCanvas;
         }
 
-        Tiles = target.Tiles;
+        DeferRunningAppTrackerUpdates = deferTrackerUpdate;
+        try
+        {
+            Tiles = target.Tiles;
+        }
+        finally
+        {
+            DeferRunningAppTrackerUpdates = false;
+        }
         Groups = target.Groups;
 
         GridPlacementService.SetActiveGroups(Groups);

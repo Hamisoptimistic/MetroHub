@@ -40,6 +40,8 @@ namespace MetroHub;
 public sealed partial class MainWindow : BorderlessFluentWindow, INotifyPropertyChanged
 {
     private RunningAppTrackerService? _runningAppTracker;
+    internal bool DeferRunningAppTrackerUpdates { get; set; }
+
     private ObservableCollection<TileModel> _tiles = new();
     public ObservableCollection<TileModel> Tiles
     {
@@ -58,7 +60,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
                     _tiles.CollectionChanged += OnTilesCollectionChanged;
                 }
                 NotifyPropertyChanged();
-                if (_tiles != null)
+                if (_tiles != null && !DeferRunningAppTrackerUpdates)
                 {
                     _runningAppTracker?.UpdateTiles(_tiles);
                 }
@@ -1551,9 +1553,9 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         Safe.Try(() =>
         {
             var activeWs = WorkspaceManager.Instance.ActiveWorkspace;
-            if (activeWs != null)
+            if (activeWs != null && ReferenceEquals(Tiles, activeWs.Tiles))
             {
-                StorageService.SaveWorkspaceLayout(activeWs.Id, Tiles);
+                StorageService.SaveWorkspaceLayout(activeWs.Id, activeWs.Tiles);
             }
         }, "MainWindow.FlushWidgetSettingsPersistence");
     }
