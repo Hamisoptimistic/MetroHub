@@ -36,7 +36,7 @@
         <StackPanel Grid.Row="0" VerticalAlignment="Center">
             <!-- Workspace Name Label -->
             <TextBlock Text="Workspace Name"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,0,0,6" />
@@ -55,7 +55,7 @@
 
             <!-- Icon Palette Section -->
             <TextBlock Text="Choose Icon"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,6,0,6" />

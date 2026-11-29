@@ -502,12 +502,12 @@
                                         Margin="0,0,0,10">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ui:SymbolIcon Symbol="ArrowLeft24"
-                                                       FontSize="13"
+                                                       FontSize="14"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        Margin="0,0,6,0"
                                                        VerticalAlignment="Center" />
                                         <TextBlock Text="Back to search results"
-                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                   FontSize="{DynamicResource TypeBodyFontSize}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                                    VerticalAlignment="Center" />
@@ -644,7 +644,7 @@
 
                                 <!-- Station Display Name Editor Section -->
                                 <TextBlock Text="Edit Station Name"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,0,6" />
@@ -808,12 +808,12 @@
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0"
                                                            Text="1."
-                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 <TextBlock Grid.Column="1"
                                                            Text="Copy a direct audio stream URL (MP3, AAC, or M3U8) or .pls playlist."
-                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                                            TextWrapping="Wrap" />
@@ -827,12 +827,12 @@
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0"
                                                            Text="2."
-                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 <TextBlock Grid.Column="1"
                                                            Text="Paste it above. The name and format are automatically detected."
-                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                                            TextWrapping="Wrap" />
@@ -848,7 +848,7 @@
                                             Padding="20,12">
                                         <ui:HyperlinkButton NavigateUri="https://fmstream.org/index.php"
                                                             Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                            FontSize="{DynamicResource TypeBodyFontSize}"
                                                             FontWeight="SemiBold"
                                                             Padding="8,4"
                                                             Margin="-8,-4"
@@ -869,7 +869,7 @@
                                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
                                                                Visibility="Visible" />
                                                 <TextBlock Text="FMStream"
-                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
                                                            VerticalAlignment="Center" />
@@ -1379,7 +1379,7 @@
                     <Grid Grid.Row="2" x:Name="DialogFooterPanel" Margin="0,14,0,0">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBlock Text="Category:"
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
                                        FontWeight="Normal"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center"

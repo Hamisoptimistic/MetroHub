@@ -477,7 +477,7 @@ public class MetroDialog : BorderlessFluentWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 8, 8)
         };
-        messageBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeBodyStrongFontSize");
+        messageBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeHeaderFontSize");
         messageBlock.FontWeight = FontWeights.SemiBold;
         messageBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         bodyStack.Children.Add(messageBlock);
@@ -488,9 +488,9 @@ public class MetroDialog : BorderlessFluentWindow
             {
                 Text = options.Detail,
                 TextWrapping = TextWrapping.Wrap,
-                LineHeight = 18
+                LineHeight = 20
             };
-            detailBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeCaptionFontSize");
+            detailBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeBodyFontSize");
             detailBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             bodyStack.Children.Add(detailBlock);
         }

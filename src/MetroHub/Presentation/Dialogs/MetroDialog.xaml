@@ -75,12 +75,12 @@
                                     <Grid Grid.Row="0" Margin="0,0,36,16">
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="{TemplateBinding Title}"
-                                                       FontSize="{DynamicResource TypeHeaderFontSize}"
+                                                       FontSize="{DynamicResource TypeSubtitleFontSize}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{TemplateBinding Subtitle}"
-                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       FontSize="{DynamicResource TypeBodyFontSize}"
                                                        FontWeight="Normal"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        Margin="0,3,0,0"

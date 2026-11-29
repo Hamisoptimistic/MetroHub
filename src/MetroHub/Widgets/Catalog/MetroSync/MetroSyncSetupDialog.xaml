@@ -265,7 +265,7 @@
             <!-- Row 0: Bot Token Input -->
             <StackPanel Grid.Row="0">
                 <TextBlock Text="Bot token"
-                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
                            FontWeight="Normal"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            Margin="0,0,0,6" />
@@ -374,17 +374,17 @@
                                     Margin="0,12,0,0">
                             <Button x:Name="OpenTelegramButton"
                                     Style="{DynamicResource DefaultButtonStyle}"
-                                    Height="30"
+                                    Height="32"
                                     Padding="12,0"
                                     Margin="0,0,14,0"
                                     Click="OnOpenTelegramClick">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Open in Telegram"
-                                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                                               FontSize="{DynamicResource TypeBodyFontSize}"
                                                FontWeight="Normal"
                                                VerticalAlignment="Center" />
                                     <ui:SymbolIcon Symbol="Open24"
-                                                   FontSize="13"
+                                                   FontSize="14"
                                                    Margin="6,0,0,0"
                                                    VerticalAlignment="Center" />
                                 </StackPanel>
@@ -409,7 +409,7 @@
                 <Grid x:Name="State4Panel" Visibility="Collapsed" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock Text="User ID"
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   FontSize="{DynamicResource TypeBodyFontSize}"
                                    FontWeight="Normal"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="0,0,0,6" />
@@ -471,7 +471,7 @@
                             Height="Auto"
                             Cursor="Hand"
                             Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                            FontSize="{DynamicResource TypeBodyFontSize}"
                             Visibility="Collapsed"
                             Click="OnClearWebhookClick" />
 
@@ -484,7 +484,7 @@
                             Height="Auto"
                             Cursor="Hand"
                             Foreground="{DynamicResource TextSecondaryBrush}"
-                            FontSize="{DynamicResource TypeCaptionFontSize}"
+                            FontSize="{DynamicResource TypeBodyFontSize}"
                             Click="OnManualIdToggleClick" />
                 </StackPanel>
 

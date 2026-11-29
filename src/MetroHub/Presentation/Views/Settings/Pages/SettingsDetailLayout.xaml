@@ -136,11 +136,11 @@
                         Margin="36,2,36,20"
                         VerticalAlignment="Top">
                 <TextBlock Text="{Binding SelectedCategory.Title}"
-                           FontSize="{DynamicResource TypeHeaderFontSize}"
+                           FontSize="{DynamicResource TypeSubtitleFontSize}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}" />
                 <TextBlock Text="{Binding SelectedCategory.Description}"
-                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            Margin="0,3,0,0"
                            TextWrapping="Wrap" />

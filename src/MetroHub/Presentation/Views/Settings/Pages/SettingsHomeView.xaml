@@ -31,7 +31,7 @@
                                     BorderBrush="Transparent"
                                     BorderThickness="1"
                                     CornerRadius="{DynamicResource TileCornerRadius}"
-                                    Padding="20,16">
+                                    Padding="20,14">
                                 <Grid VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -57,7 +57,7 @@
                                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding Description}"
-                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                   FontSize="{DynamicResource TypeBodyFontSize}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                                    Margin="0,3,0,0"

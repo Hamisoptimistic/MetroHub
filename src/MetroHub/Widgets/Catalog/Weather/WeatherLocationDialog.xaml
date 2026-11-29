@@ -102,7 +102,7 @@
         <!-- Body Inputs -->
         <StackPanel Grid.Row="0">
             <TextBlock Text="City Name"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,0,0,6" />
@@ -147,9 +147,9 @@
                     Style="{StaticResource SubtleActionButtonStyle}"
                     Click="OnWeatherAutoLocationClick">
                 <StackPanel Orientation="Horizontal">
-                    <ui:SymbolIcon Symbol="MyLocation24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <ui:SymbolIcon Symbol="MyLocation24" FontSize="14" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                     <TextBlock Text="Reset to automatic location (GPS / IP)"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />

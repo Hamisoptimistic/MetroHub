@@ -44,7 +44,7 @@
         <!-- Body Inputs -->
         <StackPanel Grid.Row="0">
             <TextBlock Text="Website URL"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,0,0,6" />
@@ -55,7 +55,7 @@
                      TextChanged="OnWebLinkUrlTextChanged" />
 
             <TextBlock Text="Shortcut Label (Optional)"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,14,0,6" />
@@ -70,7 +70,7 @@
                              IsChecked="True"
                              Margin="0,0,18,0">
                     <TextBlock Text="Both canvas &amp; sidebar"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center" />
@@ -80,7 +80,7 @@
                              GroupName="ShortcutDest"
                              Margin="0,0,18,0">
                     <TextBlock Text="Canvas only"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center" />
@@ -89,7 +89,7 @@
                              Style="{DynamicResource FluentGlassRadioButtonStyle}"
                              GroupName="ShortcutDest">
                     <TextBlock Text="Sidebar only"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center" />
