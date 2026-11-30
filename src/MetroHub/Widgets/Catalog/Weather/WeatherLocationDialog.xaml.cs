@@ -30,6 +30,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
     private bool _suppressSearch;
     private string? _activeKey;
     private GeoResult? _selectedLocation;
+    private string? _selectedDisplay;
 
     internal ObservableCollection<GeoResult> Suggestions { get; } = new();
 
@@ -53,13 +54,26 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         _weatherVm = weatherVm;
         _suppressSearch = true;
         _selectedLocation = null;
+        _selectedDisplay = null;
 
-        string currentCity = weatherVm?.CityName ?? string.Empty;
-        WeatherCityInput.Text = currentCity;
+        string initialCity = string.Empty;
+        if (weatherVm != null && !weatherVm.IsAutoLocation)
+        {
+            string candidate = !string.IsNullOrWhiteSpace(weatherVm.CustomCity)
+                ? weatherVm.CustomCity
+                : weatherVm.CityName;
+            if (!string.Equals(candidate, "My Location", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(candidate, "Locating...", StringComparison.OrdinalIgnoreCase))
+            {
+                initialCity = candidate;
+            }
+        }
+
+        WeatherCityInput.Text = initialCity;
+        WeatherCityInput.CaretIndex = initialCity.Length;
         _suppressSearch = false;
 
-        WeatherStatusMessage.Visibility = Visibility.Collapsed;
-        WeatherActionSpinner.Visibility = Visibility.Collapsed;
+        SetBusy(false);
     }
 
     private async void OnWeatherInputTextChanged(object sender, TextChangedEventArgs e)
@@ -68,6 +82,9 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         {
             WeatherStatusMessage.Visibility = Visibility.Collapsed;
             if (_suppressSearch) return;
+
+            _selectedLocation = null;
+            _selectedDisplay = null;
 
             var raw = WeatherCityInput.Text;
             string? normalized = WeatherLocationService.NormalizeQuery(raw);
@@ -119,8 +136,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             catch (Exception ex)
             {
                 Safe.Log(ex, "WeatherLocationDialog.SearchFailed");
-                WeatherStatusMessage.Text = $"Location search failed: {ex.Message}";
-                WeatherStatusMessage.Visibility = Visibility.Visible;
+                ShowStatus($"Location search failed: {ex.Message}", isError: true);
             }
         }
         catch (Exception ex)
@@ -241,6 +257,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         string display = !string.IsNullOrWhiteSpace(selected.DisplaySubtitle)
             ? $"{selected.Name}, {selected.DisplaySubtitle}"
             : selected.Name;
+        _selectedDisplay = display;
 
         WeatherCityInput.Text = display;
         WeatherCityInput.CaretIndex = display.Length;
@@ -248,17 +265,42 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         _suppressSearch = false;
     }
 
+    private void SetBusy(bool isBusy, string? statusText = null)
+    {
+        WeatherActionSpinner.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
+        UseCurrentLocationButton.IsEnabled = !isBusy;
+        SaveLocationButton.IsEnabled = !isBusy;
+
+        if (!string.IsNullOrWhiteSpace(statusText))
+        {
+            ShowStatus(statusText, isError: false);
+        }
+        else
+        {
+            WeatherStatusMessage.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShowStatus(string message, bool isError)
+    {
+        WeatherStatusMessage.Text = message;
+        string brushKey = isError ? "StatusErrorBrush" : "TextSecondaryBrush";
+        if (TryFindResource(brushKey) is Brush brush)
+        {
+            WeatherStatusMessage.Foreground = brush;
+        }
+        WeatherStatusMessage.Visibility = Visibility.Visible;
+    }
+
     private async void OnWeatherAutoLocationClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            if (_weatherVm == null) return;
+            if (_weatherVm == null || !UseCurrentLocationButton.IsEnabled) return;
 
             HideSuggestions();
             CancelPendingSearch();
-
-            WeatherActionSpinner.Visibility = Visibility.Visible;
-            WeatherStatusMessage.Visibility = Visibility.Collapsed;
+            SetBusy(true, "Detecting location...");
 
             try
             {
@@ -269,14 +311,14 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             catch (Exception ex)
             {
                 Safe.Log(ex, "WeatherLocationDialog.UseAutoLocationAsync");
-                WeatherActionSpinner.Visibility = Visibility.Collapsed;
-                WeatherStatusMessage.Text = $"Error: {ex.Message}";
-                WeatherStatusMessage.Visibility = Visibility.Visible;
+                SetBusy(false);
+                ShowStatus($"Error: {ex.Message}", isError: true);
             }
         }
         catch (Exception ex)
         {
             Safe.Log(ex, "WeatherLocationDialog.OnWeatherAutoLocationClick");
+            SetBusy(false);
         }
     }
 
@@ -284,38 +326,31 @@ public sealed partial class WeatherLocationDialog : MetroDialog
     {
         try
         {
-            if (_weatherVm == null) return;
+            if (_weatherVm == null || !SaveLocationButton.IsEnabled) return;
             string query = WeatherCityInput.Text.Trim();
             if (string.IsNullOrWhiteSpace(query))
             {
-                WeatherStatusMessage.Text = "Please enter a city or location name.";
-                WeatherStatusMessage.Visibility = Visibility.Visible;
+                ShowStatus("Please enter a city or location name.", isError: true);
                 WeatherCityInput.Focus();
                 return;
             }
 
             HideSuggestions();
             CancelPendingSearch();
-
-            WeatherActionSpinner.Visibility = Visibility.Visible;
-            WeatherStatusMessage.Visibility = Visibility.Collapsed;
+            SetBusy(true, "Finding location...");
 
             try
             {
-                bool success;
-                if (_selectedLocation != null &&
+                bool matchesSelected = _selectedLocation != null &&
                     _selectedLocation.Latitude.HasValue &&
                     _selectedLocation.Longitude.HasValue &&
-                    string.Equals(_selectedLocation.Name.Trim(), query, StringComparison.OrdinalIgnoreCase))
-                {
-                    success = await _weatherVm.SetCustomLocationAsync(_selectedLocation.Name, _selectedLocation.Latitude.Value, _selectedLocation.Longitude.Value);
-                }
-                else
-                {
-                    success = await _weatherVm.SetCustomCityAsync(query);
-                }
+                    (string.Equals(_selectedLocation.Name.Trim(), query, StringComparison.OrdinalIgnoreCase) ||
+                     (!string.IsNullOrEmpty(_selectedDisplay) &&
+                      string.Equals(_selectedDisplay, query, StringComparison.OrdinalIgnoreCase)));
 
-                WeatherActionSpinner.Visibility = Visibility.Collapsed;
+                bool success = matchesSelected
+                    ? await _weatherVm.SetCustomLocationAsync(_selectedLocation!.Name, _selectedLocation.Latitude!.Value, _selectedLocation.Longitude!.Value)
+                    : await _weatherVm.SetCustomCityAsync(query);
 
                 if (success)
                 {
@@ -324,21 +359,21 @@ public sealed partial class WeatherLocationDialog : MetroDialog
                 }
                 else
                 {
-                    WeatherStatusMessage.Text = $"City \"{query}\" not found. Try including region/country.";
-                    WeatherStatusMessage.Visibility = Visibility.Visible;
+                    SetBusy(false);
+                    ShowStatus($"City \"{query}\" not found. Try including region/country.", isError: true);
                 }
             }
             catch (Exception ex)
             {
                 Safe.Log(ex, "WeatherLocationDialog.SetCustomLocationAsync");
-                WeatherActionSpinner.Visibility = Visibility.Collapsed;
-                WeatherStatusMessage.Text = $"Search failed: {ex.Message}";
-                WeatherStatusMessage.Visibility = Visibility.Visible;
+                SetBusy(false);
+                ShowStatus($"Search failed: {ex.Message}", isError: true);
             }
         }
         catch (Exception ex)
         {
             Safe.Log(ex, "WeatherLocationDialog.OnSaveLocationClick");
+            SetBusy(false);
         }
     }
 

@@ -178,6 +178,11 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
             }
         }
 
+        if (BotTokenSection != null)
+        {
+            BotTokenSection.Visibility = state == SetupVisualState.PollingWait ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         BotTokenInput.IsEnabled = !_isBusy && state is SetupVisualState.TokenEntry or SetupVisualState.ManualEntry;
         ManualIdToggleButton.Visibility = state is not (SetupVisualState.ManualEntry or SetupVisualState.Intro) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -200,7 +205,23 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         if (ManualCancelButton != null) ManualCancelButton.IsEnabled = !isBusy;
         if (ManualIdToggleButton != null) ManualIdToggleButton.IsEnabled = !isBusy;
         if (ClearWebhookButton != null) ClearWebhookButton.IsEnabled = !isBusy;
+        if (State2ClearWebhookButton != null) State2ClearWebhookButton.IsEnabled = !isBusy;
         if (RegenerateCodeButton != null) RegenerateCodeButton.IsEnabled = !isBusy;
+
+        if (_currentState == SetupVisualState.PollingWait)
+        {
+            if (ValidationProgressRing != null) ValidationProgressRing.IsIndeterminate = false;
+            if (ValidationStatusPanel != null) ValidationStatusPanel.Visibility = Visibility.Collapsed;
+
+            if (isBusy && PollingProgressRing != null && PollingStatusText != null)
+            {
+                PollingStatusText.Text = statusText ?? "Working...";
+                PollingProgressRing.Visibility = Visibility.Visible;
+                PollingProgressRing.IsIndeterminate = false;
+                PollingProgressRing.IsIndeterminate = true;
+            }
+            return;
+        }
 
         if (ValidationStatusPanel != null && ValidationProgressRing != null && ValidationStatusText != null)
         {
@@ -225,19 +246,74 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         {
             InlineErrorText.Text = string.Empty;
             InlineErrorText.Visibility = Visibility.Collapsed;
+            if (PollingErrorText != null)
+            {
+                PollingErrorText.Text = string.Empty;
+                PollingErrorText.Visibility = Visibility.Collapsed;
+            }
+            if (ManualUserIdErrorText != null)
+            {
+                ManualUserIdErrorText.Text = string.Empty;
+                ManualUserIdErrorText.Visibility = Visibility.Collapsed;
+            }
             if (ClearWebhookButton != null)
             {
                 ClearWebhookButton.Visibility = Visibility.Collapsed;
             }
+            if (State2ClearWebhookButton != null)
+            {
+                State2ClearWebhookButton.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
+        if (_currentState == SetupVisualState.PollingWait && PollingErrorText != null)
+        {
+            InlineErrorText.Text = string.Empty;
+            InlineErrorText.Visibility = Visibility.Collapsed;
+            PollingErrorText.Text = message;
+            PollingErrorText.Visibility = Visibility.Visible;
+            if (ClearWebhookButton != null)
+            {
+                ClearWebhookButton.Visibility = Visibility.Collapsed;
+            }
+            if (State2ClearWebhookButton != null)
+            {
+                State2ClearWebhookButton.Visibility = isConflict ? Visibility.Visible : Visibility.Collapsed;
+            }
+            return;
+        }
+
+        if (PollingErrorText != null)
+        {
+            PollingErrorText.Text = string.Empty;
+            PollingErrorText.Visibility = Visibility.Collapsed;
+        }
+        if (State2ClearWebhookButton != null)
+        {
+            State2ClearWebhookButton.Visibility = Visibility.Collapsed;
+        }
+
+        InlineErrorText.Text = message;
+        InlineErrorText.Visibility = Visibility.Visible;
+        if (ClearWebhookButton != null)
+        {
+            ClearWebhookButton.Visibility = isConflict ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void ShowManualUserIdError(string? message)
+    {
+        if (ManualUserIdErrorText == null) return;
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            ManualUserIdErrorText.Text = string.Empty;
+            ManualUserIdErrorText.Visibility = Visibility.Collapsed;
         }
         else
         {
-            InlineErrorText.Text = message;
-            InlineErrorText.Visibility = Visibility.Visible;
-            if (ClearWebhookButton != null)
-            {
-                ClearWebhookButton.Visibility = isConflict ? Visibility.Visible : Visibility.Collapsed;
-            }
+            ManualUserIdErrorText.Text = message;
+            ManualUserIdErrorText.Visibility = Visibility.Visible;
         }
     }
 
@@ -478,8 +554,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.SaveAndConnect", token);
                             if (!_isClosed)
                             {
-                                ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
                                 SetVisualState(SetupVisualState.TokenEntry);
+                                ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
                             }
                         }
                     }
@@ -499,8 +575,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                                 : "Too many wrong codes.";
                         }
                         ShowError(result.Status == PairingStatus.Expired
-                            ? "Code expired. Generate a new code or enter your user ID manually."
-                            : "Too many wrong codes. Generate a new code to try again.");
+                            ? "Generate a new code or enter your user ID manually."
+                            : "Generate a new code to try again.");
                         if (RegenerateCodeButton != null)
                         {
                             RegenerateCodeButton.Visibility = Visibility.Visible;
@@ -521,10 +597,10 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                     }
                     else
                     {
+                        SetVisualState(SetupVisualState.TokenEntry);
                         ShowError(MetroSyncWidgetViewModel.RedactBotToken(
                             result.ErrorMessage ?? "Pairing failed.",
                             token));
-                        SetVisualState(SetupVisualState.TokenEntry);
                     }
                 }).Task.Unwrap().ConfigureAwait(false);
             }
@@ -539,8 +615,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                 {
                     if (_isClosed) return;
                     _expiryTimer?.Stop();
-                    ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, _currentBotToken));
                     SetVisualState(SetupVisualState.TokenEntry);
+                    ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, _currentBotToken));
                 });
             }
         }, ct).FireAndForget("MetroSyncSetupDialog.PollingTask");
@@ -598,8 +674,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         var token = _currentBotToken ?? BotTokenInput.Password?.Trim();
         if (string.IsNullOrWhiteSpace(token) || _transport == null)
         {
-            ShowError("Token not valid.");
             SetVisualState(SetupVisualState.TokenEntry);
+            ShowError("Token not valid.");
             return;
         }
 
@@ -774,6 +850,11 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
     }
 
+    private void OnManualUserIdTextChanged(object sender, TextChangedEventArgs e)
+    {
+        ShowManualUserIdError(null);
+    }
+
     private async Task ProcessManualConnectAsync()
     {
         if (_isClosed || _isBusy) return;
@@ -789,7 +870,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         var rawId = ManualUserIdInput.Text?.Trim();
         if (!long.TryParse(rawId, CultureInfo.InvariantCulture, out var userId) || userId <= 0)
         {
-            ShowError("User ID not valid.");
+            ShowManualUserIdError("User ID not valid.");
             return;
         }
 

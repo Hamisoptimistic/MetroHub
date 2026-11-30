@@ -5,7 +5,8 @@
                      xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
                      xmlns:dialogs="clr-namespace:MetroHub.Presentation.Dialogs"
                      Title="Edit Workspace"
-                     Subtitle="Customize workspace name and icon">
+                     Subtitle="Customize workspace name and icon"
+                     Height="380">
 
     <!-- Frosted Acrylic Left Sidebar: Live Dynamic Preview -->
     <dialogs:MetroDialog.SidebarContent>
@@ -33,7 +34,7 @@
         </Grid.RowDefinitions>
 
         <!-- Form Fields -->
-        <StackPanel Grid.Row="0" VerticalAlignment="Center">
+        <StackPanel Grid.Row="0" VerticalAlignment="Top">
             <!-- Workspace Name Label -->
             <TextBlock Text="Workspace Name"
                        FontSize="{DynamicResource TypeBodyFontSize}"
@@ -48,9 +49,9 @@
 
             <TextBlock x:Name="WorkspaceNameErrorMessage"
                        Text="Workspace name cannot be empty."
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        Foreground="{DynamicResource StatusErrorBrush}"
-                       Margin="0,4,0,8"
+                       Margin="0,6,0,0"
                        Visibility="Collapsed" />
 
             <!-- Icon Palette Section -->
@@ -58,7 +59,7 @@
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
-                       Margin="0,6,0,6" />
+                       Margin="0,14,0,6" />
 
             <!-- Universal Dual-Support Glyph Picker -->
             <controls:GlyphPickerControl x:Name="WorkspaceGlyphPicker"

@@ -7,7 +7,7 @@
                      xmlns:dialogs="clr-namespace:MetroHub.Presentation.Dialogs"
                      Title="Connect MetroSync"
                      Width="620"
-                     Height="360">
+                     Height="380">
 
     <dialogs:MetroDialog.Resources>
         <Style x:Key="TokenPasswordBoxStyle"
@@ -262,8 +262,8 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Row 0: Bot Token Input -->
-            <StackPanel Grid.Row="0">
+            <!-- Row 0: Bot Token Input & Token-Level Validation Feedback (TokenEntry & ManualEntry only) -->
+            <StackPanel x:Name="BotTokenSection" Grid.Row="0">
                 <TextBlock Text="Bot token"
                            FontSize="{DynamicResource TypeBodyFontSize}"
                            FontWeight="Normal"
@@ -275,24 +275,60 @@
                                 RevealButtonEnabled="True"
                                 PasswordChanged="OnBotTokenPasswordChanged"
                                 KeyDown="OnBotTokenInputKeyDown" />
+
+                <!-- Loading Status -->
+                <StackPanel x:Name="ValidationStatusPanel"
+                            Orientation="Horizontal"
+                            Visibility="Collapsed"
+                            Margin="0,6,0,0">
+                    <ui:ProgressRing x:Name="ValidationProgressRing"
+                                     Width="14"
+                                     Height="14"
+                                     IsIndeterminate="False"
+                                     VerticalAlignment="Center"
+                                     Margin="0,0,8,0" />
+                    <TextBlock x:Name="ValidationStatusText"
+                               Text="Validating bot token..."
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Inline Token / Connection Error -->
+                <TextBlock x:Name="InlineErrorText"
+                           Foreground="{DynamicResource StatusErrorBrush}"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
+                           Margin="0,6,0,0"
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed" />
+
+                <!-- 409 Conflict Webhook Recovery Action -->
+                <Button x:Name="ClearWebhookButton"
+                        Style="{DynamicResource TextLinkButtonStyle}"
+                        Content="Clear webhook and retry"
+                        HorizontalAlignment="Left"
+                        Margin="-8,2,0,0"
+                        Visibility="Collapsed"
+                        Click="OnClearWebhookClick" />
             </StackPanel>
 
             <!-- Row 1: State-Specific Content Slot -->
-            <Grid Grid.Row="1" Margin="0,8,0,0">
+            <Grid Grid.Row="1">
                 <!-- State 1: Token Entry -->
                 <Grid x:Name="State1Panel" />
 
-                <!-- State 2: Pairing Code Wait (Recessed Well Card) -->
+                <!-- State 2: Pairing Code Wait (Centered Full-Body Card) -->
                 <Border x:Name="State2Panel"
                         Visibility="Collapsed"
                         Background="{DynamicResource SurfaceInputWellBrush}"
                         BorderBrush="{DynamicResource SurfaceBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
-                        Padding="16,12"
+                        Padding="24,20"
                         VerticalAlignment="Center">
                     <Grid>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -311,7 +347,7 @@
                         <!-- Row 1: 6-Digit Code Boxes (Centered) + Copy Button -->
                         <Grid Grid.Row="1"
                               HorizontalAlignment="Center"
-                              Margin="0,10,0,0">
+                              Margin="0,14,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="38" />
                                 <ColumnDefinition Width="Auto" />
@@ -371,7 +407,7 @@
                                     Orientation="Horizontal"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
-                                    Margin="0,12,0,0">
+                                    Margin="0,16,0,0">
                             <Button x:Name="OpenTelegramButton"
                                     Style="{DynamicResource DefaultButtonStyle}"
                                     Height="32"
@@ -398,15 +434,34 @@
                                              Margin="0,0,8,0" />
                             <TextBlock x:Name="PollingStatusText"
                                        Text="Waiting for code..."
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- Row 3: Pairing Error & Recovery Action (Centered inside card) -->
+                        <StackPanel Grid.Row="3" HorizontalAlignment="Center">
+                            <TextBlock x:Name="PollingErrorText"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       Foreground="{DynamicResource StatusErrorBrush}"
+                                       Margin="0,12,0,0"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed" />
+                            <Button x:Name="State2ClearWebhookButton"
+                                    Style="{DynamicResource TextLinkButtonStyle}"
+                                    Content="Clear webhook and retry"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,4,0,0"
+                                    Visibility="Collapsed"
+                                    Click="OnClearWebhookClick" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- State 4: Manual User ID Entry -->
-                <Grid x:Name="State4Panel" Visibility="Collapsed" VerticalAlignment="Top">
+                <Grid x:Name="State4Panel" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,14,0,0">
                     <StackPanel>
                         <TextBlock Text="User ID"
                                    FontSize="{DynamicResource TypeBodyFontSize}"
@@ -415,8 +470,15 @@
                                    Margin="0,0,0,6" />
                         <TextBox x:Name="ManualUserIdInput"
                                  Height="36"
+                                 TextChanged="OnManualUserIdTextChanged"
                                  KeyDown="OnManualUserIdInputKeyDown" />
-                        <TextBlock FontSize="{DynamicResource TypeCaptionFontSize}"
+                        <TextBlock x:Name="ManualUserIdErrorText"
+                                   FontSize="{DynamicResource TypeBodyFontSize}"
+                                   Foreground="{DynamicResource StatusErrorBrush}"
+                                   Margin="0,6,0,0"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                        <TextBlock FontSize="{DynamicResource TypeBodyFontSize}"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="0,6,0,0"
                                    TextWrapping="Wrap">
@@ -426,67 +488,22 @@
                 </Grid>
             </Grid>
 
-            <!-- Row 2: Bottom Status, Manual Link & Footer Actions -->
-            <Grid Grid.Row="2" Margin="0,10,0,0">
+            <!-- Row 2: Fixed Action Footer (Never contains errors or status text) -->
+            <Grid Grid.Row="2" Margin="0,12,0,0" MinHeight="34">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Loading Status, Inline Error, Webhook Action & Manual User ID Link -->
-                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <!-- Loading Status -->
-                    <StackPanel x:Name="ValidationStatusPanel"
-                                Orientation="Horizontal"
-                                Visibility="Collapsed"
-                                Margin="0,0,0,4">
-                        <ui:ProgressRing x:Name="ValidationProgressRing"
-                                         Width="14"
-                                         Height="14"
-                                         IsIndeterminate="False"
-                                         VerticalAlignment="Center"
-                                         Margin="0,0,8,0" />
-                        <TextBlock x:Name="ValidationStatusText"
-                                   Text="Validating bot token..."
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-
-                    <!-- Inline Error -->
-                    <TextBlock x:Name="InlineErrorText"
-                               Foreground="{DynamicResource StatusErrorBrush}"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                               Margin="0,0,0,4"
-                               TextWrapping="Wrap"
-                               Visibility="Collapsed" />
-
-                    <!-- 409 Conflict Webhook Recovery Action -->
-                    <Button x:Name="ClearWebhookButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
-                            Content="Clear webhook and retry"
-                            HorizontalAlignment="Left"
-                            Padding="0"
-                            Margin="0,0,0,4"
-                            Height="Auto"
-                            Cursor="Hand"
-                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                            FontSize="{DynamicResource TypeBodyFontSize}"
-                            Visibility="Collapsed"
-                            Click="OnClearWebhookClick" />
-
-                    <!-- Manual User ID Link -->
-                    <Button x:Name="ManualIdToggleButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
-                            Content="Enter user ID manually"
-                            HorizontalAlignment="Left"
-                            Padding="0"
-                            Height="Auto"
-                            Cursor="Hand"
-                            Foreground="{DynamicResource TextSecondaryBrush}"
-                            FontSize="{DynamicResource TypeBodyFontSize}"
-                            Click="OnManualIdToggleClick" />
-                </StackPanel>
+                <!-- Left: Secondary Navigation Link -->
+                <Button x:Name="ManualIdToggleButton"
+                        Grid.Column="0"
+                        Style="{DynamicResource TextLinkButtonStyle}"
+                        Content="Enter user ID manually"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Margin="-8,0,0,0"
+                        Click="OnManualIdToggleClick" />
 
                 <!-- Right: Unified Footer Actions per State -->
                 <Grid Grid.Column="1" VerticalAlignment="Center">

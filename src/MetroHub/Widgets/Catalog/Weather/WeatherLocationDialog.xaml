@@ -17,29 +17,6 @@
     </dialogs:MetroDialog.SidebarContent>
 
     <Window.Resources>
-        <Style x:Key="SubtleActionButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}">
-                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Opacity" Value="1.0" />
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="False">
-                                <Setter Property="Opacity" Value="0.75" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
 
         <Style x:Key="SuggestionListBoxItemStyle" TargetType="ListBoxItem">
             <Setter Property="OverridesDefaultStyle" Value="True" />
@@ -100,7 +77,7 @@
         </Grid.RowDefinitions>
 
         <!-- Body Inputs -->
-        <StackPanel Grid.Row="0">
+        <StackPanel Grid.Row="0" VerticalAlignment="Top">
             <TextBlock Text="City Name"
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
@@ -143,20 +120,7 @@
                 </Popup>
             </Grid>
 
-            <Button Margin="0,12,0,0"
-                    Style="{StaticResource SubtleActionButtonStyle}"
-                    Click="OnWeatherAutoLocationClick">
-                <StackPanel Orientation="Horizontal">
-                    <ui:SymbolIcon Symbol="MyLocation24" FontSize="14" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                    <TextBlock Text="Reset to automatic location (GPS / IP)"
-                               FontSize="{DynamicResource TypeBodyFontSize}"
-                               FontWeight="Normal"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-
-            <Grid Margin="0,12,0,0">
+            <Grid Margin="0,6,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -170,7 +134,7 @@
                                  VerticalAlignment="Center" />
                 <TextBlock x:Name="WeatherStatusMessage"
                            Grid.Column="1"
-                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
                            FontWeight="Normal"
                            Foreground="{DynamicResource StatusErrorBrush}"
                            TextWrapping="Wrap"
@@ -179,11 +143,36 @@
             </Grid>
         </StackPanel>
 
-        <!-- Footer Action Buttons -->
-        <Grid Grid.Row="1" Margin="0,16,0,0">
-            <Button Content="Save Location"
+        <!-- Fixed Action Footer -->
+        <Grid Grid.Row="1" Margin="0,16,0,0" MinHeight="34">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="UseCurrentLocationButton"
+                    Grid.Column="0"
+                    Style="{DynamicResource TextLinkButtonStyle}"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    Margin="-8,0,0,0"
+                    Click="OnWeatherAutoLocationClick">
+                <StackPanel Orientation="Horizontal">
+                    <ui:SymbolIcon Symbol="MyLocation24"
+                                   FontSize="14"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center" />
+                    <TextBlock Text="Use current location"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="SaveLocationButton"
+                    Grid.Column="1"
+                    Content="Save Location"
                     Style="{DynamicResource AccentButtonStyle}"
-                    HorizontalAlignment="Right"
+                    IsDefault="True"
+                    VerticalAlignment="Center"
                     Click="OnSaveLocationClick" />
         </Grid>
     </Grid>

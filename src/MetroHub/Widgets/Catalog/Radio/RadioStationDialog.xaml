@@ -460,7 +460,7 @@
                                         <!-- Search Initial Hint / Empty Text -->
                                         <TextBlock x:Name="RadioSearchPlaceholderText"
                                                    Text="Type 2 or more characters to search 40,000+ online stations"
-                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                   FontSize="{DynamicResource TypeBodyFontSize}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                                    TextWrapping="Wrap"
@@ -478,7 +478,7 @@
                                 <!-- Search Status Message -->
                                 <TextBlock Grid.Row="2"
                                            x:Name="RadioSearchStatusMessage"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource StatusErrorBrush}"
                                            Margin="0,6,0,0"
@@ -657,7 +657,7 @@
 
                                 <!-- Validation Error Message -->
                                 <TextBlock x:Name="RadioSearchEditorStatusMessage"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource StatusErrorBrush}"
                                            Margin="0,4,0,0"
@@ -734,7 +734,7 @@
                                     </StackPanel>
                                     <TextBlock Grid.Column="1"
                                                x:Name="RadioProbeStatusText"
-                                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                                               FontSize="{DynamicResource TypeBodyFontSize}"
                                                FontWeight="Normal"
                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                TextWrapping="Wrap"
@@ -768,7 +768,7 @@
                                 </Grid>
 
                                 <TextBlock x:Name="RadioDirectStatusMessage"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource StatusErrorBrush}"
                                            Margin="0,6,0,0"
@@ -1014,7 +1014,7 @@
                                 <!-- Caption below: inline validation or helper message -->
                                 <TextBlock Grid.Row="1"
                                            Text="{Binding StatusOrValidationMessage}"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource StatusErrorBrush}"
                                            Margin="0,6,0,0"
@@ -1278,7 +1278,7 @@
                                                                                Margin="0,0,8,0"
                                                                                VerticalAlignment="Center" />
                                                                 <TextBlock VerticalAlignment="Center"
-                                                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                                                            TextTrimming="CharacterEllipsis"
                                                                            Text="{Binding DeleteConfirmationPrompt}" />

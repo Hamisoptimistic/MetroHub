@@ -9,7 +9,7 @@
         Width="540"
         MinWidth="540"
         MaxWidth="540"
-        MinHeight="380"
+        MinHeight="300"
         MaxHeight="640"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -37,9 +37,6 @@
     </dialogs:MetroDialog.Template>
 
     <Window.Resources>
-        <!-- Tier 2: Calibrated Obsidian Deck Tint matching Settings Window -->
-        <SolidColorBrush x:Key="SettingsTier2ObsidianBrush" Color="#280D0D11" po:Freeze="True" />
-
         <!-- Clean dialog action button without aggressive orange accent focus border -->
         <Style x:Key="NoteViewerActionButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="32" />
@@ -153,7 +150,7 @@
     </Window.Resources>
 
     <!-- Master Fluent Acrylic Card Shell with DialogCornerRadius and concentric clipping -->
-    <Border Background="{StaticResource SettingsTier2ObsidianBrush}"
+    <Border Background="{DynamicResource DialogPanelBackground}"
             BorderBrush="{DynamicResource SurfaceBorderBrush}"
             BorderThickness="1"
             CornerRadius="{DynamicResource DialogCornerRadius}"
@@ -163,9 +160,9 @@
               controls:ClipHelper.CornerRadius="{DynamicResource DialogCornerRadius}"
               controls:ClipHelper.BorderThickness="1">
             <Grid.RowDefinitions>
-                <!-- Row 0: Header & Drag Strip -->
-                <RowDefinition Height="Auto" />
-                <!-- Row 1: Note Body (Universal Scrollable Text) -->
+                <!-- Row 0: Quiet Drag Strip Chrome -->
+                <RowDefinition Height="42" />
+                <!-- Row 1: Note Body (Universal Scrollable Text Hero) -->
                 <RowDefinition Height="*" />
                 <!-- Row 2: Hairline Divider (1px) -->
                 <RowDefinition Height="Auto" />
@@ -174,21 +171,11 @@
             </Grid.RowDefinitions>
 
             <!-- ========================================================================= -->
-            <!-- ROW 0: CLEAN HEADER & DRAG STRIP                                          -->
+            <!-- ROW 0: QUIET CHROME DRAG STRIP (NO TITLE ECHO)                            -->
             <!-- ========================================================================= -->
-            <Grid Grid.Row="0"
-                  Background="Transparent"
-                  MouseLeftButtonDown="OnTitleBarMouseDown"
-                  Margin="20,14,46,4">
-                <!-- Note Title -->
-                <TextBlock x:Name="TitleTextBlock"
-                           Text="Note"
-                           FontSize="{DynamicResource TypeHeaderFontSize}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-            </Grid>
+            <Border Grid.Row="0"
+                    Background="Transparent"
+                    MouseLeftButtonDown="OnTitleBarMouseDown" />
 
             <!-- Universal Modal Close [X] Button (Top-Right Chrome Overlay) -->
             <Button x:Name="PART_CloseButton"
@@ -203,34 +190,69 @@
                     ToolTip="Close (Esc)" />
 
             <!-- ========================================================================= -->
-            <!-- ROW 1: TEXT CONTENT WITH UNIVERSAL FLOATING SCROLLBAR                     -->
+            <!-- ROW 1: SELECTABLE NOTE BODY WITH CLICKABLE LINKS & FLOATING SCROLLBAR     -->
             <!-- ========================================================================= -->
-            <ScrollViewer x:Name="ContentScrollViewer"
-                          Grid.Row="1"
-                          Style="{DynamicResource FloatingScrollViewerStyle}"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto"
-                          MinHeight="250"
-                          MaxHeight="480"
-                          Margin="20,8,20,16"
-                          Focusable="True"
-                          IsTabStop="True"
-                          TabIndex="0"
-                          FocusVisualStyle="{x:Null}">
-                <!-- Direct TextBlock with calibrated line-height and scrollbar clearance -->
-                <TextBlock x:Name="NoteContentBox"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           FontFamily="{DynamicResource AppFontFamily}"
-                           FontSize="{DynamicResource TypeBodyFontSize}"
-                           LineHeight="22"
-                           LineStackingStrategy="BlockLineHeight"
-                           Padding="0,0,14,0"
-                           VerticalAlignment="Top"
-                           HorizontalAlignment="Stretch"
-                           TextOptions.TextFormattingMode="Ideal"
-                           TextOptions.TextRenderingMode="ClearType" />
-            </ScrollViewer>
+            <RichTextBox x:Name="NoteContentBox"
+                         Grid.Row="1"
+                         IsReadOnly="True"
+                         IsReadOnlyCaretVisible="False"
+                         IsDocumentEnabled="True"
+                         IsUndoEnabled="False"
+                         AcceptsReturn="True"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="{DynamicResource TextPrimaryBrush}"
+                         SelectionBrush="#40FFFFFF"
+                         SelectionOpacity="0.6"
+                         FontFamily="{DynamicResource AppFontFamily}"
+                         FontSize="{DynamicResource TypeBodyFontSize}"
+                         VerticalScrollBarVisibility="Auto"
+                         HorizontalScrollBarVisibility="Disabled"
+                         controls:AutoHideScrollBehavior.IsEnabled="True"
+                         MinHeight="180"
+                         MaxHeight="500"
+                         Margin="20,4,20,20"
+                         Padding="0,0,12,0"
+                         VerticalAlignment="Top"
+                         HorizontalAlignment="Stretch"
+                         Cursor="IBeam"
+                         Focusable="True"
+                         IsTabStop="True"
+                         TabIndex="0"
+                         FocusVisualStyle="{x:Null}"
+                         RenderOptions.ClearTypeHint="Enabled"
+                         TextOptions.TextFormattingMode="Ideal"
+                         TextOptions.TextRenderingMode="ClearType">
+                <RichTextBox.Resources>
+                    <Style TargetType="{x:Type ScrollViewer}" BasedOn="{StaticResource FloatingScrollViewerStyle}" />
+                    <Style TargetType="{x:Type Hyperlink}">
+                        <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                        <Setter Property="TextDecorations" Value="{x:Null}" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="TextDecorations" Value="Underline" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </RichTextBox.Resources>
+                <RichTextBox.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Command="ApplicationCommands.Copy" Header="Copy" />
+                        <MenuItem Command="ApplicationCommands.SelectAll" Header="Select All" />
+                    </ContextMenu>
+                </RichTextBox.ContextMenu>
+                <FlowDocument x:Name="NoteDocument"
+                              PagePadding="0,0,0,4"
+                              TextAlignment="Left"
+                              Background="Transparent"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              FontFamily="{DynamicResource AppFontFamily}"
+                              FontSize="{DynamicResource TypeBodyFontSize}"
+                              RenderOptions.ClearTypeHint="Enabled"
+                              TextOptions.TextFormattingMode="Ideal"
+                              TextOptions.TextRenderingMode="ClearType" />
+            </RichTextBox>
 
             <!-- ========================================================================= -->
             <!-- ROW 2: HAIRLINE HORIZONTAL DIVIDER                                        -->
@@ -245,9 +267,9 @@
             <!-- ========================================================================= -->
             <Grid Grid.Row="3"
                   Height="48"
-                  Margin="18,0,18,0">
+                  Margin="20,0,20,0">
                 <Grid.ColumnDefinitions>
-                    <!-- Column 0: Reading Metadata (Words · Chars) -->
+                    <!-- Column 0: Character Count -->
                     <ColumnDefinition Width="Auto" />
                     <!-- Column 1: Spacer (*) -->
                     <ColumnDefinition Width="*" />
@@ -255,10 +277,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Slot: Subtle Reading Metadata (Token-based, >= 12px) -->
+                <!-- Left Slot: Subtle Character Count (Token-based, >= 12px) -->
                 <TextBlock x:Name="ReadingMetadataText"
                            Grid.Column="0"
-                           Text="0 words · 0 char"
+                           Text="0 characters"
                            FontSize="{DynamicResource TypeCaptionFontSize}"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            FontFamily="{DynamicResource AppFontFamily}"

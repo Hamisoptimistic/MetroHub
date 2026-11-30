@@ -1,10 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media.Imaging;
+using System.Windows.Media;
 using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
@@ -14,12 +15,17 @@ namespace MetroHub.Presentation.Dialogs;
 
 public sealed partial class NoteViewerDialog : MetroDialog
 {
-    private static readonly char[] WordSeparators = [' ', '\r', '\n', '\t'];
+    private static readonly char[] UrlPunctuationTrimChars = ['.', ',', ';', '!', '?', '"', '\''];
+
+    [GeneratedRegex(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlRegex();
+
     private readonly TileModel? _tile;
     private readonly string? _filePath;
     private readonly DispatcherTimer _copyTimer;
+    private string _noteText = string.Empty;
 
-    protected override IInputElement? InitialFocusedElement => null;
+    protected override IInputElement? InitialFocusedElement => NoteContentBox;
 
     public NoteViewerDialog(TileModel tile)
     {
@@ -28,7 +34,6 @@ public sealed partial class NoteViewerDialog : MetroDialog
         _filePath = tile.TargetPath;
 
         Title = !string.IsNullOrWhiteSpace(tile.Title) ? tile.Title : "Note";
-        TitleTextBlock.Text = Title;
 
         // Configure URL / Web Extension state
         ConfigureSourceUrl(tile.Arguments);
@@ -50,6 +55,7 @@ public sealed partial class NoteViewerDialog : MetroDialog
     protected override void OnClosed(EventArgs e)
     {
         _copyTimer.Stop();
+        NoteContentBox.Document?.Blocks.Clear();
         base.OnClosed(e);
     }
 
@@ -57,6 +63,16 @@ public sealed partial class NoteViewerDialog : MetroDialog
     {
         if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
+            if (NoteContentBox.Selection != null && !NoteContentBox.Selection.IsEmpty)
+            {
+                if (!NoteContentBox.IsKeyboardFocusWithin)
+                {
+                    Safe.Try(() => Clipboard.SetText(NoteContentBox.Selection.Text), "NoteViewerDialog.CopySelection");
+                    e.Handled = true;
+                }
+                return;
+            }
+
             OnCopyClick(CopyButton, new RoutedEventArgs());
             e.Handled = true;
             return;
@@ -153,37 +169,159 @@ public sealed partial class NoteViewerDialog : MetroDialog
             try
             {
                 string text = File.ReadAllText(_filePath);
-                NoteContentBox.Text = text;
+                _noteText = text;
+                RenderNoteDocument(text);
+                CopyButton.IsEnabled = !string.IsNullOrEmpty(text);
                 UpdateReadingMetadata(text);
             }
             catch (Exception ex)
             {
                 Safe.Log(ex, "NoteViewerDialog.LoadNoteContent");
-                NoteContentBox.Text = $"Error reading note: {ex.Message}";
+                _noteText = string.Empty;
+                RenderNoteDocument($"Error reading note: {ex.Message}");
+                CopyButton.IsEnabled = false;
                 UpdateReadingMetadata(string.Empty);
             }
         }
         else
         {
-            NoteContentBox.Text = "Note content unavailable.";
+            _noteText = string.Empty;
+            RenderNoteDocument("Note content unavailable.");
+            CopyButton.IsEnabled = false;
             UpdateReadingMetadata(string.Empty);
         }
     }
 
+    private void RenderNoteDocument(string text)
+    {
+        NoteDocument.Blocks.Clear();
+
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var paragraph = new Paragraph
+        {
+            Margin = new Thickness(0),
+            TextAlignment = TextAlignment.Left,
+            LineHeight = 22,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+        };
+
+        var matches = UrlRegex().Matches(text);
+        int lastIndex = 0;
+
+        foreach (Match match in matches)
+        {
+            if (match.Index > lastIndex)
+            {
+                paragraph.Inlines.Add(new Run(text[lastIndex..match.Index]));
+            }
+
+            string rawCandidate = match.Value;
+            string cleanUrl = TrimTrailingUrlPunctuation(rawCandidate);
+            string trailingJunk = rawCandidate[cleanUrl.Length..];
+
+            if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out Uri? uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                var hyperlink = new Hyperlink(new Run(cleanUrl))
+                {
+                    NavigateUri = uri,
+                    ToolTip = cleanUrl
+                };
+                hyperlink.Click += OnNoteHyperlinkClick;
+                paragraph.Inlines.Add(hyperlink);
+            }
+            else
+            {
+                paragraph.Inlines.Add(new Run(cleanUrl));
+            }
+
+            if (!string.IsNullOrEmpty(trailingJunk))
+            {
+                paragraph.Inlines.Add(new Run(trailingJunk));
+            }
+
+            lastIndex = match.Index + match.Length;
+        }
+
+        if (lastIndex < text.Length)
+        {
+            paragraph.Inlines.Add(new Run(text[lastIndex..]));
+        }
+
+        NoteDocument.Blocks.Add(paragraph);
+    }
+
+    private void OnNoteHyperlinkClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Hyperlink hyperlink) return;
+        e.Handled = true;
+
+        string? url = hyperlink.ToolTip as string ?? hyperlink.NavigateUri?.AbsoluteUri;
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        try
+        {
+            ProcessLauncherService.LaunchTargetAsync(url, null, false, _tile?.Title);
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "NoteViewerDialog: Failed to open inline note URL");
+        }
+    }
+
+    private static string TrimTrailingUrlPunctuation(string candidate)
+    {
+        while (candidate.Length > 0)
+        {
+            char lastChar = candidate[^1];
+            if (Array.IndexOf(UrlPunctuationTrimChars, lastChar) >= 0 || lastChar == '>' || lastChar == '<')
+            {
+                candidate = candidate[..^1];
+                continue;
+            }
+
+            if (lastChar == ')' && CountChar(candidate, ')') > CountChar(candidate, '('))
+            {
+                candidate = candidate[..^1];
+                continue;
+            }
+
+            if (lastChar == ']' && CountChar(candidate, ']') > CountChar(candidate, '['))
+            {
+                candidate = candidate[..^1];
+                continue;
+            }
+
+            break;
+        }
+
+        return candidate;
+    }
+
+    private static int CountChar(string text, char target)
+    {
+        int count = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == target) count++;
+        }
+        return count;
+    }
+
     private void UpdateReadingMetadata(string text)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrEmpty(text))
         {
-            ReadingMetadataText.Text = "0 words · 0 char";
+            ReadingMetadataText.Text = "0 characters";
             return;
         }
 
         int charCount = text.Length;
-        int wordCount = text.Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries).Length;
-
-        string wordPart = wordCount == 1 ? "1 word" : $"{wordCount:N0} words";
-        string charPart = $"{charCount:N0} char";
-        ReadingMetadataText.Text = $"{wordPart} · {charPart}";
+        ReadingMetadataText.Text = charCount == 1 ? "1 character" : $"{charCount:N0} characters";
     }
 
     private void OnTitleBarMouseDown(object sender, MouseButtonEventArgs e)
@@ -212,9 +350,11 @@ public sealed partial class NoteViewerDialog : MetroDialog
 
     private void OnCopyClick(object sender, RoutedEventArgs e)
     {
+        if (string.IsNullOrEmpty(_noteText)) return;
+
         try
         {
-            Clipboard.SetText(NoteContentBox.Text ?? string.Empty);
+            Clipboard.SetText(_noteText);
             CopyButtonText.Text = "Copied!";
             CopyButtonIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Checkmark24;
             _copyTimer.Stop();

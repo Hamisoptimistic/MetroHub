@@ -356,4 +356,43 @@ public class XamlViewSanityTests
             }
         });
     }
+
+    [Fact]
+    public void NoteViewerDialog_UsesReadOnlyRichTextBoxWithClickableLinksAndNoTitle()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            string tempFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"metrohub_note_{Guid.NewGuid():N}.txt");
+            System.IO.File.WriteAllText(tempFile, "Visit https://example.com/docs. End.");
+            try
+            {
+                var dlg = new NoteViewerDialog(new Core.Models.TileModel { Title = "Visit...", TargetPath = tempFile });
+
+                Assert.Null(dlg.FindName("TitleTextBlock"));
+                Assert.True(dlg.NoteContentBox.IsReadOnly);
+                Assert.True(dlg.NoteContentBox.IsDocumentEnabled);
+                Assert.True(dlg.NoteContentBox.ApplyTemplate());
+                Assert.Equal(TextAlignment.Left, dlg.NoteDocument.TextAlignment);
+                Assert.Equal(Application.Current.FindResource("AppFontFamily"), dlg.NoteDocument.FontFamily);
+                Assert.Equal(Application.Current.FindResource("TypeBodyFontSize"), dlg.NoteDocument.FontSize);
+
+                var paragraph = Assert.Single(dlg.NoteDocument.Blocks) as System.Windows.Documents.Paragraph;
+                Assert.NotNull(paragraph);
+                Assert.Equal(TextAlignment.Left, paragraph.TextAlignment);
+
+                var hyperlinks = paragraph.Inlines.OfType<System.Windows.Documents.Hyperlink>().ToList();
+                var link = Assert.Single(hyperlinks);
+                Assert.Equal(new Uri("https://example.com/docs"), link.NavigateUri);
+                Assert.True(dlg.CopyButton.IsEnabled);
+                Assert.Equal("36 characters", dlg.ReadingMetadataText.Text);
+            }
+            finally
+            {
+                if (System.IO.File.Exists(tempFile))
+                {
+                    System.IO.File.Delete(tempFile);
+                }
+            }
+        });
+    }
 }

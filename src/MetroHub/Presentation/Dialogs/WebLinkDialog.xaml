@@ -54,6 +54,14 @@
                      KeyDown="OnWebLinkInputKeyDown"
                      TextChanged="OnWebLinkUrlTextChanged" />
 
+            <TextBlock x:Name="WebLinkStatusMessage"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
+                       FontWeight="Normal"
+                       Foreground="{DynamicResource StatusErrorBrush}"
+                       Margin="0,6,0,0"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+
             <TextBlock Text="Shortcut Label (Optional)"
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
@@ -95,14 +103,6 @@
                                VerticalAlignment="Center" />
                 </RadioButton>
             </StackPanel>
-
-            <TextBlock x:Name="WebLinkStatusMessage"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                       FontWeight="Normal"
-                       Foreground="{DynamicResource StatusErrorBrush}"
-                       Margin="0,8,0,0"
-                       TextWrapping="Wrap"
-                       Visibility="Collapsed" />
         </StackPanel>
 
         <!-- Footer Action Buttons -->
