@@ -155,7 +155,7 @@
     <DataTemplate DataType="{x:Type models:TextPayloadItem}">
         <Grid HorizontalAlignment="Stretch" Margin="0,3,0,3" Tag="InteractiveControl">
             <Border BorderThickness="1"
-                    Padding="10,6,10,6"
+                    Padding="12,7,12,7"
                     MaxWidth="340"
                     Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
                 <Border.Style>
@@ -266,6 +266,8 @@
                                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   Margin="-5,0,-7,0"
+                                                                   HorizontalAlignment="Left"
                                                                    VerticalAlignment="Center"
                                                                    Tag="InteractiveControl" />
                         </Grid>
@@ -525,7 +527,7 @@
                     </Button>
 
                     <!-- Caption Section (Visible only when caption is present) -->
-                    <Border Padding="6,6,6,2"
+                    <Border Padding="8,6,8,3"
                             Visibility="{Binding HasCaption, Converter={StaticResource BoolToVis}}"
                             Tag="InteractiveControl">
                         <controls:MetroSyncBubblePanel Tag="InteractiveControl">
@@ -534,6 +536,7 @@
                                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   Margin="-5,0,-7,0"
                                                                    Tag="InteractiveControl" />
 
                             <TextBlock Text="{Binding TimeDisplay}"
@@ -550,7 +553,7 @@
                                FontSize="{DynamicResource TypeCaptionFontSize}"
                                Foreground="{DynamicResource StatusErrorBrush}"
                                TextWrapping="Wrap"
-                               Margin="6,2,6,2">
+                               Margin="8,2,8,3">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -569,13 +572,13 @@
                     <!-- Incoming Download Progress & Cancel -->
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource IncomingDownloadStatusTemplate}"
-                                    Margin="6,0,6,0"
+                                    Margin="8,0,8,3"
                                     Focusable="False" />
 
                     <!-- Outgoing Send Progress / Retry / Dismiss -->
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource OutgoingSendStatusTemplate}"
-                                    Margin="6,0,6,0"
+                                    Margin="8,0,8,3"
                                     Focusable="False" />
                 </StackPanel>
             </Border>
@@ -586,7 +589,7 @@
     <DataTemplate DataType="{x:Type models:FilePayloadItem}">
         <Grid HorizontalAlignment="Stretch" Margin="0,3,0,3" Tag="InteractiveControl">
             <Border BorderThickness="1"
-                    Padding="10,6,10,6"
+                    Padding="12,7,12,7"
                     MaxWidth="340"
                     Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}">
                 <Border.Style>
@@ -829,6 +832,7 @@
                                                                FontSize="{DynamicResource TypeBodyFontSize}"
                                                                FontFamily="{DynamicResource AppFontFamily}"
                                                                Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               Margin="-5,0,-7,0"
                                                                Tag="InteractiveControl" />
                     </Border>
 

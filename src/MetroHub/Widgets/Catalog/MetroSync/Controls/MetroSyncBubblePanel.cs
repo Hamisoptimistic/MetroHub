@@ -68,7 +68,7 @@ public sealed class MetroSyncBubblePanel : Panel
 
         // Case 3: Forced wrap (Last line is full, timestamp drops directly below)
         double wrapWidth = Math.Min(maxBubbleWidth, Math.Max(contentSize.Width, timeSize.Width));
-        double wrapHeight = contentSize.Height + timeSize.Height + 1.0;
+        double wrapHeight = contentSize.Height + timeSize.Height + 2.0;
         return new Size(wrapWidth, wrapHeight);
     }
 
@@ -98,7 +98,7 @@ public sealed class MetroSyncBubblePanel : Panel
         {
             content.Arrange(new Rect(0, 0, contentSize.Width, finalSize.Height));
             double timeX = contentSize.Width + Spacing;
-            double timeY = Math.Max(0, finalSize.Height - timeSize.Height);
+            double timeY = Math.Max(0, finalSize.Height - timeSize.Height - 1.5);
             time.Arrange(new Rect(timeX, timeY, timeSize.Width, timeSize.Height));
             return finalSize;
         }
@@ -109,7 +109,7 @@ public sealed class MetroSyncBubblePanel : Panel
             double arrangeWidth = content is Grid ? Math.Max(contentSize.Width, finalSize.Width) : contentSize.Width;
             content.Arrange(new Rect(0, 0, arrangeWidth, contentSize.Height));
             double timeX = finalSize.Width - timeSize.Width;
-            double timeY = Math.Max(0, contentSize.Height - timeSize.Height);
+            double timeY = Math.Max(0, contentSize.Height - timeSize.Height - 1.5);
             time.Arrange(new Rect(timeX, timeY, timeSize.Width, timeSize.Height));
             return finalSize;
         }
@@ -118,7 +118,7 @@ public sealed class MetroSyncBubblePanel : Panel
         double wrapContentWidth = content is Grid ? Math.Max(contentSize.Width, finalSize.Width) : contentSize.Width;
         content.Arrange(new Rect(0, 0, wrapContentWidth, contentSize.Height));
         double wrapTimeX = finalSize.Width - timeSize.Width;
-        double wrapTimeY = contentSize.Height + 1.0;
+        double wrapTimeY = contentSize.Height + 2.0;
         time.Arrange(new Rect(wrapTimeX, wrapTimeY, timeSize.Width, timeSize.Height));
 
         return finalSize;
@@ -128,7 +128,7 @@ public sealed class MetroSyncBubblePanel : Panel
     {
         if (content is MetroSyncSelectableTextBlock direct)
         {
-            return (direct.IsSingleLine, direct.LastLineWidth);
+            return (direct.IsSingleLine, Math.Max(0, direct.LastLineWidth + direct.Margin.Left + direct.Margin.Right));
         }
 
         if (content is Panel p)
@@ -140,6 +140,7 @@ public sealed class MetroSyncBubblePanel : Panel
                 if (child is MetroSyncSelectableTextBlock stb)
                 {
                     found = stb;
+                    extraWidth += stb.Margin.Left + stb.Margin.Right;
                 }
                 else if (child.Visibility == Visibility.Visible)
                 {
@@ -153,7 +154,7 @@ public sealed class MetroSyncBubblePanel : Panel
 
             if (found != null)
             {
-                return (found.IsSingleLine, extraWidth + found.LastLineWidth);
+                return (found.IsSingleLine, Math.Max(0, extraWidth + found.LastLineWidth));
             }
         }
 

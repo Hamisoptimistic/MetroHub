@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -20,6 +21,8 @@ namespace MetroHub.Widgets.Catalog.MetroSync.Controls;
 public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
 {
     private static readonly char[] PunctuationTrimChars = ['.', ',', ';', '!', '?', '"', '\''];
+    private const double CaretSlack = 12.0;
+    private static readonly ControlTemplate MinimalTemplate = CreateMinimalTemplate();
 
     [GeneratedRegex(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase)]
     private static partial Regex UrlRegex();
@@ -76,8 +79,8 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
             ? 340.0
             : constraint.Width;
 
-        // RichTextBox has an internal content margin and caret padding (~12px)
-        double textConstraintWidth = Math.Max(0, maxTextWidth - 12.0);
+        // Reserve minimal caret overhang so FlowDocument does not wrap or clip the final glyph
+        double textConstraintWidth = Math.Max(0, maxTextWidth - CaretSlack);
 
         var typeface = new Typeface(FontFamily, FontStyle, FontWeight, FontStretch);
         double dpi = 1.0;
@@ -93,14 +96,14 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
 
         if (IsSingleLine)
         {
-            LastLineWidth = formattedText.Width + 12.0;
+            LastLineWidth = formattedText.Width + CaretSlack;
         }
         else
         {
-            LastLineWidth = CalculateLastLineWidth(Text, textConstraintWidth, typeface, FontSize, dpi, formattedText.Height, lineHeight * 1.5) + 12.0;
+            LastLineWidth = CalculateLastLineWidth(Text, textConstraintWidth, typeface, FontSize, dpi, formattedText.Height, lineHeight * 1.5) + CaretSlack;
         }
 
-        double naturalWidth = Math.Min(maxTextWidth, Math.Ceiling(formattedText.Width) + 12.0);
+        double naturalWidth = Math.Min(maxTextWidth, Math.Ceiling(formattedText.Width) + CaretSlack);
 
         if (Document != null)
         {
@@ -129,6 +132,8 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
             typeface,
             fontSize,
             foreground ?? Brushes.White,
+            new NumberSubstitution(),
+            TextFormattingMode.Ideal,
             dpi)
         {
             MaxTextWidth = maxTextWidth
@@ -202,8 +207,36 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         return CreateFormattedText(text[wrapStart..], maxTextWidth, typeface, fontSize, dpi).Width;
     }
 
+    private static ControlTemplate CreateMinimalTemplate()
+    {
+        var presenter = new FrameworkElementFactory(typeof(ScrollContentPresenter));
+        presenter.SetValue(MarginProperty, new Thickness(0));
+
+        var svTemplate = new ControlTemplate(typeof(ScrollViewer))
+        {
+            VisualTree = presenter
+        };
+        svTemplate.Seal();
+
+        var scrollViewer = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost");
+        scrollViewer.SetValue(Control.MarginProperty, new Thickness(0));
+        scrollViewer.SetValue(Control.PaddingProperty, new Thickness(0));
+        scrollViewer.SetValue(Control.TemplateProperty, svTemplate);
+        scrollViewer.SetValue(FocusableProperty, false);
+        scrollViewer.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+        scrollViewer.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+
+        var template = new ControlTemplate(typeof(MetroSyncSelectableTextBlock))
+        {
+            VisualTree = scrollViewer
+        };
+        template.Seal();
+        return template;
+    }
+
     public MetroSyncSelectableTextBlock()
     {
+        Template = MinimalTemplate;
         IsReadOnly = true;
         IsDocumentEnabled = true;
         Focusable = true;
@@ -218,14 +251,25 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         Tag = "InteractiveControl";
         IsUndoEnabled = false;
         ContextMenu = null; // Allows right-click to bubble to the enclosing chat bubble's ContextMenu
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
-        Document = new FlowDocument
-        {
-            PagePadding = new Thickness(0),
-            Background = Brushes.Transparent
-        };
+        Document = CreateDocument();
 
         Loaded += OnLoaded;
+    }
+
+    private FlowDocument CreateDocument()
+    {
+        var doc = new FlowDocument
+        {
+            PagePadding = new Thickness(0),
+            Background = Brushes.Transparent,
+            TextAlignment = TextAlignment.Left
+        };
+        doc.SetBinding(TextElement.FontFamilyProperty, new Binding(nameof(FontFamily)) { Source = this });
+        doc.SetBinding(TextElement.FontSizeProperty, new Binding(nameof(FontSize)) { Source = this });
+        doc.SetBinding(TextElement.ForegroundProperty, new Binding(nameof(Foreground)) { Source = this });
+        return doc;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -244,11 +288,7 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
     private void RebuildDocument()
     {
         var rawText = Text;
-        var doc = new FlowDocument
-        {
-            PagePadding = new Thickness(0),
-            Background = Brushes.Transparent
-        };
+        var doc = CreateDocument();
 
         if (string.IsNullOrEmpty(rawText))
         {

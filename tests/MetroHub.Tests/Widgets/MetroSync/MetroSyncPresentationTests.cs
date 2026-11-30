@@ -761,4 +761,115 @@ public sealed class MetroSyncPresentationTests
             Assert.Equal("123456:ABC-DEF_token", input.Password);
         });
     }
+
+    [Fact]
+    public void MetroSyncSelectableTextBlock_MinimalTemplate_PreservesAppFontAndTightPadding()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var appFont = Application.Current.TryFindResource("AppFontFamily") as FontFamily
+                          ?? new FontFamily("Segoe UI");
+
+            var tb = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
+            {
+                Text = "This shit right here dude could be craz",
+                FontFamily = appFont,
+                FontSize = 14
+            };
+
+            tb.ApplyTemplate();
+            tb.Measure(new Size(314, 600));
+            tb.Arrange(new Rect(0, 0, tb.DesiredSize.Width, tb.DesiredSize.Height));
+            tb.UpdateLayout();
+
+            Assert.Equal(new Thickness(0), tb.Padding);
+            Assert.Equal(appFont, tb.Document.FontFamily);
+            Assert.Equal(TextAlignment.Left, tb.Document.TextAlignment);
+            Assert.True(tb.IsSingleLine);
+
+            var startRect = tb.Document.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward);
+            var endRect = tb.Document.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
+
+            Assert.True(startRect.X >= 0 && startRect.X <= 6.0, $"Expected left inset <= 6px, was {startRect.X}");
+            Assert.Equal(startRect.Y, endRect.Y, precision: 1);
+            Assert.True(tb.DesiredSize.Width - endRect.X <= 12.0,
+                $"Expected right slack <= 12px, was {tb.DesiredSize.Width - endRect.X} (desired={tb.DesiredSize.Width}, endX={endRect.X}, startY={startRect.Y}, bottom={endRect.Bottom}, h={tb.DesiredSize.Height})");
+        });
+    }
+
+    [Fact]
+    public void MetroSyncTemplates_TextPayload_HasSymmetricLeftAndRightBubblePadding()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dict = new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/MetroHub;component/Widgets/Catalog/MetroSync/MetroSyncTemplates.xaml", UriKind.Absolute)
+            };
+
+            var template = Assert.IsType<DataTemplate>(dict[new DataTemplateKey(typeof(TextPayloadItem))]);
+            var root = Assert.IsType<Grid>(template.LoadContent());
+            root.DataContext = new TextPayloadItem { Text = "asdasd", Timestamp = DateTimeOffset.Now };
+
+            root.Measure(new Size(360, 600));
+            root.Arrange(new Rect(0, 0, 360, root.DesiredSize.Height));
+            root.UpdateLayout();
+
+            var border = Assert.IsType<Border>(root.Children[0]);
+            var stack = Assert.IsType<StackPanel>(border.Child);
+            var bubblePanel = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel>(stack.Children[0]);
+            var contentGrid = Assert.IsType<Grid>(bubblePanel.Children[0]);
+            var tb = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock>(contentGrid.Children[1]);
+            var timeBlock = Assert.IsType<TextBlock>(bubblePanel.Children[1]);
+
+            var firstChar = tb.Document.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward);
+            var lastChar = tb.Document.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
+
+            var textStartInBorder = tb.TranslatePoint(new Point(firstChar.X, 0), border).X;
+            var textEndInBorder = tb.TranslatePoint(new Point(lastChar.X, 0), border).X;
+            var timeStartInBorder = timeBlock.TranslatePoint(new Point(0, 0), border).X;
+            var timeRightGap = border.ActualWidth - (timeStartInBorder + timeBlock.ActualWidth);
+            var textToTimeGap = timeStartInBorder - textEndInBorder;
+
+            Assert.InRange(textStartInBorder, 12.0, 14.0);
+            Assert.InRange(timeRightGap, 12.0, 14.0);
+            Assert.InRange(textToTimeGap, 6.0, 10.5);
+        });
+    }
+
+    [Fact]
+    public void MetroSyncTemplates_UrlPayload_HasExact8PxFaviconToTextGap()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dict = new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/MetroHub;component/Widgets/Catalog/MetroSync/MetroSyncTemplates.xaml", UriKind.Absolute)
+            };
+
+            var template = Assert.IsType<DataTemplate>(dict[new DataTemplateKey(typeof(TextPayloadItem))]);
+            var root = Assert.IsType<Grid>(template.LoadContent());
+            root.DataContext = new TextPayloadItem { Text = "https://x.com/home", Timestamp = DateTimeOffset.Now };
+
+            root.Measure(new Size(360, 600));
+            root.Arrange(new Rect(0, 0, 360, root.DesiredSize.Height));
+            root.UpdateLayout();
+
+            var border = Assert.IsType<Border>(root.Children[0]);
+            var stack = Assert.IsType<StackPanel>(border.Child);
+            var bubblePanel = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel>(stack.Children[0]);
+            var contentGrid = Assert.IsType<Grid>(bubblePanel.Children[0]);
+            var faviconBorder = Assert.IsType<Border>(contentGrid.Children[0]);
+            var tb = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock>(contentGrid.Children[1]);
+
+            var firstChar = tb.Document.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward);
+            var iconLeftInBorder = faviconBorder.TranslatePoint(new Point(0, 0), border).X;
+            var iconRightInBorder = iconLeftInBorder + faviconBorder.ActualWidth;
+            var textStartInBorder = tb.TranslatePoint(new Point(firstChar.X, 0), border).X;
+            var iconToTextGap = textStartInBorder - iconRightInBorder;
+
+            Assert.InRange(iconLeftInBorder, 12.5, 13.5);
+            Assert.InRange(iconToTextGap, 7.5, 8.5);
+        });
+    }
 }
