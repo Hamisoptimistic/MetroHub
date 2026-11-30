@@ -167,7 +167,7 @@
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            Margin="12,0,0,0"
                            TextWrapping="Wrap">
-                    <Run Text="Enter a unique " /><Run Text="username" FontWeight="SemiBold" /><Run Text=" (follow Telegram steps)." />
+                    <Run Text="Choose a " /><Run Text="name and username" FontWeight="SemiBold" /><Run Text=" for your bot." />
                 </TextBlock>
 
                 <!-- ================= Step 3 ================= -->
@@ -233,7 +233,7 @@
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            Margin="12,0,0,0"
                            TextWrapping="Wrap">
-                    <Run Text="Your device is " /><Run Text="securely connected" FontWeight="SemiBold" /><Run Text=" and ready to sync." />
+                    <Run Text="Your devices are " /><Run Text="linked and ready to sync" FontWeight="SemiBold" /><Run Text="." />
                 </TextBlock>
             </Grid>
 
@@ -528,13 +528,13 @@
                                 Click="OnContinueClick" />
                     </StackPanel>
 
-                    <!-- State 2 Actions: Cancel + New code -->
+                    <!-- State 2 Actions: Back + New code -->
                     <StackPanel x:Name="State2Actions"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 Visibility="Collapsed">
                         <Button x:Name="PollingCancelButton"
-                                Content="Cancel"
+                                Content="Back"
                                 Style="{DynamicResource DefaultButtonStyle}"
                                 Height="34"
                                 Padding="20,0"
@@ -549,14 +549,14 @@
                                 Click="OnRegenerateCodeClick" />
                     </StackPanel>
 
-                    <!-- State 4 Actions: Cancel + Connect -->
+                    <!-- State 4 Actions: Back + Connect -->
                     <StackPanel x:Name="State4Actions"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 Visibility="Collapsed">
                         <Button x:Name="ManualCancelButton"
                                 Style="{DynamicResource DefaultButtonStyle}"
-                                Content="Cancel"
+                                Content="Back"
                                 Height="34"
                                 Padding="16,0"
                                 Margin="0,0,8,0"

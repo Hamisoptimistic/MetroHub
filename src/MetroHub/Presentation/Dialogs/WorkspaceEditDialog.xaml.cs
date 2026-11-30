@@ -19,9 +19,6 @@ public sealed partial class WorkspaceEditDialog : MetroDialog
     public void Setup(string currentName, string? currentIconSymbol = null, bool isCreating = false)
     {
         Title = isCreating ? "New Workspace" : "Edit Workspace";
-        Subtitle = isCreating
-            ? "Choose a name and icon for your new workspace"
-            : "Customize workspace display name and icon";
 
         WorkspaceNameInput.Text = currentName;
         WorkspaceNameInput.SelectAll();

@@ -149,4 +149,205 @@
         </DrawingImage.Drawing>
     </DrawingImage>
 
+    <!-- Recycle Bin Hero Icon (Delete Workspace) -->
+    <DrawingImage x:Key="RecycleBinVectorImage" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <!-- Isometric Bin Body -->
+                <DrawingGroup ClipGeometry="F1 M 42.378,75.889 L 142,100.5 L 213.622,74.222 L 198.58,204.0 Q 198,209 193.34,210.82 L 143.66,230.18 Q 139,232 134.16,230.75 L 62.84,212.25 Q 58,211 57.42,206.0 Z">
+                    <GeometryDrawing>
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#D2D0CE" Offset="0" />
+                                <GradientStop Color="#B8B6B4" Offset="0.5" />
+                                <GradientStop Color="#8A8886" Offset="1" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="36,70,184,168" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+
+                    <GeometryDrawing Geometry="F1 M 36,70 L 142.04,98.5 L 138.87,236 L 52,216 Z">
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
+                                <GradientStop Color="#FAF9F8" Offset="0" />
+                                <GradientStop Color="#E1DFDD" Offset="0.48" />
+                                <GradientStop Color="#C4C2C0" Offset="1" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                    </GeometryDrawing>
+
+                    <GeometryDrawing Geometry="F1 M 36,70 L 142.04,98.5 L 138.87,236 L 52,216 Z">
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#59FFFFFF" Offset="0" />
+                                <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                                <GradientStop Color="#24797775" Offset="1" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                    </GeometryDrawing>
+                </DrawingGroup>
+
+                <!-- Rim -->
+                <GeometryDrawing Geometry="F1 M 44.8,77.2 Q 40,76 44.7,74.2 L 109.3,49.8 Q 114,48 118.8,49.2 L 211.2,72.8 Q 216,74 211.3,75.8 L 146.7,100.2 Q 142,102 137.2,100.8 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush MappingMode="Absolute" StartPoint="40,48" EndPoint="216,102">
+                            <GradientStop Color="#FFFFFF" Offset="0" />
+                            <GradientStop Color="#ECEBE9" Offset="0.55" />
+                            <GradientStop Color="#D2D0CE" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+
+                <!-- Inner Cavity -->
+                <GeometryDrawing Geometry="F1 M 55,76 L 115,54 L 201,74 L 141,96 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
+                            <GradientStop Color="#8A8886" Offset="0" />
+                            <GradientStop Color="#605E5C" Offset="0.55" />
+                            <GradientStop Color="#484644" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+
+                <!-- Discarded Cards Clipped at Mouth -->
+                <DrawingGroup ClipGeometry="F1 M 55,76 L 55,0 L 201,0 L 201,74 L 141,96 Z">
+                    <DrawingGroup>
+                        <DrawingGroup.Transform>
+                            <RotateTransform Angle="-10" CenterX="104" CenterY="70" />
+                        </DrawingGroup.Transform>
+                        <GeometryDrawing>
+                            <GeometryDrawing.Brush>
+                                <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1">
+                                    <GradientStop Color="#FFD34E" Offset="0" />
+                                    <GradientStop Color="#FFB900" Offset="0.38" />
+                                    <GradientStop Color="#FF8C00" Offset="0.72" />
+                                    <GradientStop Color="#E65100" Offset="1" />
+                                </LinearGradientBrush>
+                            </GeometryDrawing.Brush>
+                            <GeometryDrawing.Geometry>
+                                <RectangleGeometry Rect="74,38,66,72" RadiusX="3.56" RadiusY="3.56" />
+                            </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                        <GeometryDrawing>
+                            <GeometryDrawing.Brush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#59FFFFFF" Offset="0" />
+                                    <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                                </LinearGradientBrush>
+                            </GeometryDrawing.Brush>
+                            <GeometryDrawing.Geometry>
+                                <RectangleGeometry Rect="74,38,66,72" RadiusX="3.56" RadiusY="3.56" />
+                            </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                    </DrawingGroup>
+
+                    <DrawingGroup>
+                        <DrawingGroup.Transform>
+                            <RotateTransform Angle="11" CenterX="152" CenterY="70" />
+                        </DrawingGroup.Transform>
+                        <GeometryDrawing>
+                            <GeometryDrawing.Brush>
+                                <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1">
+                                    <GradientStop Color="#4CE0D2" Offset="0" />
+                                    <GradientStop Color="#00B7C3" Offset="0.5" />
+                                    <GradientStop Color="#00786C" Offset="1" />
+                                </LinearGradientBrush>
+                            </GeometryDrawing.Brush>
+                            <GeometryDrawing.Geometry>
+                                <RectangleGeometry Rect="118,44,64,70" RadiusX="3.56" RadiusY="3.56" />
+                            </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                        <GeometryDrawing>
+                            <GeometryDrawing.Brush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#59FFFFFF" Offset="0" />
+                                    <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                                </LinearGradientBrush>
+                            </GeometryDrawing.Brush>
+                            <GeometryDrawing.Geometry>
+                                <RectangleGeometry Rect="118,44,64,70" RadiusX="3.56" RadiusY="3.56" />
+                            </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                    </DrawingGroup>
+                </DrawingGroup>
+
+                <!-- Red Recycle Emblem -->
+                <DrawingGroup>
+                    <DrawingGroup.Transform>
+                        <MatrixTransform Matrix="0.72,0.183,0.044,0.78,96,160" />
+                    </DrawingGroup.Transform>
+                    <GeometryDrawing Geometry="F1 M -13.71,-21.26 L -4.50,-37.21 Q 0,-45 4.50,-37.21 L 15.26,-18.56 L 20.46,-21.56 L 17.50,-3.69 L 0.54,-10.06 L 5.74,-13.06 L 2.00,-19.54 Q 0,-23 -2.00,-19.54 L -4.19,-15.76 Z M 25.27,-1.24 L 34.47,14.71 Q 38.97,22.50 29.97,22.50 L 8.44,22.50 L 8.44,28.50 L -5.55,17.00 L 8.44,5.50 L 8.44,11.50 L 15.92,11.50 Q 19.92,11.50 17.92,8.04 L 15.74,4.25 Z M -11.56,22.50 L -29.97,22.50 Q -38.97,22.50 -34.47,14.71 L -23.70,-3.94 L -28.90,-6.94 L -11.95,-13.31 L -8.98,4.56 L -14.18,1.56 L -17.92,8.04 Q -19.92,11.50 -15.92,11.50 L -11.55,11.51 Z">
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0.21,0.14" EndPoint="0.76,0.94">
+                                <GradientStop Color="#F83F54" Offset="0" />
+                                <GradientStop Color="#E12E42" Offset="0.5" />
+                                <GradientStop Color="#CA2134" Offset="1" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                    </GeometryDrawing>
+                    <GeometryDrawing Geometry="F1 M -13.71,-21.26 L -4.50,-37.21 Q 0,-45 4.50,-37.21 L 15.26,-18.56 L 20.46,-21.56 L 17.50,-3.69 L 0.54,-10.06 L 5.74,-13.06 L 2.00,-19.54 Q 0,-23 -2.00,-19.54 L -4.19,-15.76 Z M 25.27,-1.24 L 34.47,14.71 Q 38.97,22.50 29.97,22.50 L 8.44,22.50 L 8.44,28.50 L -5.55,17.00 L 8.44,5.50 L 8.44,11.50 L 15.92,11.50 Q 19.92,11.50 17.92,8.04 L 15.74,4.25 Z M -11.56,22.50 L -29.97,22.50 Q -38.97,22.50 -34.47,14.71 L -23.70,-3.94 L -28.90,-6.94 L -11.95,-13.31 L -8.98,4.56 L -14.18,1.56 L -17.92,8.04 Q -19.92,11.50 -15.92,11.50 L -11.55,11.51 Z">
+                        <GeometryDrawing.Brush>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#59FFFFFF" Offset="0" />
+                                <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                                <GradientStop Color="#2E9E1626" Offset="1" />
+                            </LinearGradientBrush>
+                        </GeometryDrawing.Brush>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- Reset Hero Icon (Reset Habit Data) -->
+    <DrawingImage x:Key="ResetVectorImage" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <!-- Azure Disc -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1">
+                            <GradientStop Color="#4CC2FF" Offset="0" />
+                            <GradientStop Color="#168BFF" Offset="0.48" />
+                            <GradientStop Color="#0A4EA8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="128,128" RadiusX="112" RadiusY="112" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Top Glass Sheen Overlay -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#59FFFFFF" Offset="0" />
+                            <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                            <GradientStop Color="#2E0A4EA8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="128,128" RadiusX="112" RadiusY="112" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- White Reset Arrow Arc -->
+                <GeometryDrawing Geometry="M 79,93 H 127.29 C 133.42,93 143.33,93 154,99.16 A 46,46 0 1 1 85,139">
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="#FFFFFF" Thickness="18" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" />
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+
+                <!-- White Reset Arrowhead -->
+                <GeometryDrawing Geometry="M 100,72 L 79,93 L 100,114">
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="#FFFFFF" Thickness="18" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" />
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
 </ResourceDictionary>

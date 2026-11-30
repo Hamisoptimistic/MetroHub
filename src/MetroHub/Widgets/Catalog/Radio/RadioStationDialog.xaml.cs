@@ -178,7 +178,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         RadioSearchInput.Text = string.Empty;
         RadioSearchWatermark.Visibility = Visibility.Visible;
         RadioSearchResults.Clear();
-        RadioSearchPlaceholderText.Text = "Type 2 or more characters to search 40,000+ online stations";
+        RadioSearchPlaceholderText.Text = "Start typing to find a station";
         RadioSearchPlaceholderText.Visibility = Visibility.Visible;
         RadioSearchStatusMessage.Visibility = Visibility.Collapsed;
         RadioSearchBrowseView.Visibility = Visibility.Visible;
@@ -353,7 +353,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         {
             RadioSearchSpinner.Visibility = Visibility.Collapsed;
             RadioSearchResults.Clear();
-            RadioSearchPlaceholderText.Text = "Type 2 or more characters to search 40,000+ online stations";
+            RadioSearchPlaceholderText.Text = "Start typing to find a station";
             RadioSearchPlaceholderText.Visibility = Visibility.Visible;
             _selectedRadioSearchResult = null;
             PrimaryActionButton.IsEnabled = false;

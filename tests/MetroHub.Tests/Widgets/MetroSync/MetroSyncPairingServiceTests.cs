@@ -747,4 +747,80 @@ public sealed class MetroSyncPairingServiceTests
         Assert.NotNull(result.ErrorMessage);
         Assert.Contains("webhook", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task WaitForPairingAsync_SmallUnmatchedBacklog_AdvancesOffsetOnNextPoll()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        var transport = new ScriptedTransport()
+            .ThenReturn(UpdateBuilder.ToRaw(100, UpdateBuilder.Text(555111, "old message")))
+            .ThenReturn(UpdateBuilder.ToRaw(101, UpdateBuilder.Text(555111, "654321")));
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.Zero
+        };
+        var service = new MetroSyncPairingService(security, TimeProvider.System, options);
+
+        var result = await service.WaitForPairingAsync(transport, FakeTelegramServer.Token, "654321", CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(555111L, result.UserId);
+        Assert.Equal([0L, 101L], transport.Offsets);
+    }
+
+    [Fact]
+    public async Task WaitForPairingAsync_OverlappingCancelledRun_DoesNotClearNewerActivePin()
+    {
+        using var sandbox = new WidgetTestSandbox();
+        var security = new MetroSyncSecurity(sandbox.Root);
+        var oldPollEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOldPoll = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var transport1 = new ScriptedTransport()
+            .Then(async _ =>
+            {
+                oldPollEntered.TrySetResult();
+                await releaseOldPoll.Task.ConfigureAwait(false);
+                return [];
+            });
+
+        var options = new MetroSyncPairingOptions
+        {
+            PollTimeoutSeconds = 1,
+            PollDelay = TimeSpan.Zero
+        };
+        var service = new MetroSyncPairingService(security, TimeProvider.System, options);
+
+        using var cts1 = new CancellationTokenSource();
+        var run1 = service.WaitForPairingAsync(transport1, FakeTelegramServer.Token, "111111", cts1.Token);
+        await oldPollEntered.Task;
+
+        cts1.Cancel();
+
+        // Start a second pairing run before the first run's finally block executes.
+        var releaseRun2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gatedTransport2 = new ScriptedTransport()
+            .Then(async _ =>
+            {
+                await releaseRun2.Task.ConfigureAwait(false);
+                return [UpdateBuilder.ToRaw(200, UpdateBuilder.Text(555666, "222222"))];
+            });
+
+        var run2 = service.WaitForPairingAsync(gatedTransport2, FakeTelegramServer.Token, "222222", CancellationToken.None);
+
+        // Let run1 finish unwinding its finally block while run2 is active.
+        releaseOldPoll.TrySetResult();
+        var result1 = await run1;
+        Assert.Equal(PairingStatus.Cancelled, result1.Status);
+        Assert.Equal("222222", service.ActivePin);
+
+        releaseRun2.TrySetResult();
+        var result2 = await run2;
+        Assert.True(result2.IsSuccess);
+        Assert.Equal(555666L, result2.UserId);
+        Assert.Null(service.ActivePin);
+    }
 }

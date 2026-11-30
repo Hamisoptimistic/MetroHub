@@ -19,7 +19,7 @@ namespace MetroHub.Presentation.Dialogs;
 /// Unified base window for MetroHub modal dialogs (Add Web Link, Weather Location, Radio Station, Settings).
 /// Encapsulates the standard two-column Metro layout:
 /// - Left Column (155px): Frosted DWM Mica sidebar with hero icon or custom sidebar content.
-/// - Right Column (*): Dark Obsidian form panel with Title, Subtitle, Close [X] button, and content slot.
+/// - Right Column (*): Dark Obsidian form panel with Title, Close [X] button, and content slot.
 /// Inherits directly from BorderlessFluentWindow to leverage native Windows 11 DWM Mica composition without frame disruption.
 /// </summary>
 public class MetroDialog : BorderlessFluentWindow
@@ -30,20 +30,6 @@ public class MetroDialog : BorderlessFluentWindow
             typeof(MetroDialog),
             new FrameworkPropertyMetadata(typeof(MetroDialog)));
     }
-
-    public static readonly DependencyProperty SubtitleProperty =
-        DependencyProperty.Register(
-            nameof(Subtitle),
-            typeof(string),
-            typeof(MetroDialog),
-            new PropertyMetadata(null, OnSubtitleChanged));
-
-    public static readonly DependencyProperty SubtitleVisibilityProperty =
-        DependencyProperty.Register(
-            nameof(SubtitleVisibility),
-            typeof(Visibility),
-            typeof(MetroDialog),
-            new PropertyMetadata(Visibility.Collapsed));
 
     public static readonly DependencyProperty SidebarIconProperty =
         DependencyProperty.Register(
@@ -66,18 +52,6 @@ public class MetroDialog : BorderlessFluentWindow
             typeof(MetroDialog),
             new PropertyMetadata(null));
 
-    public string? Subtitle
-    {
-        get => (string?)GetValue(SubtitleProperty);
-        set => SetValue(SubtitleProperty, value);
-    }
-
-    public Visibility SubtitleVisibility
-    {
-        get => (Visibility)GetValue(SubtitleVisibilityProperty);
-        private set => SetValue(SubtitleVisibilityProperty, value);
-    }
-
     public ImageSource? SidebarIcon
     {
         get => (ImageSource?)GetValue(SidebarIconProperty);
@@ -94,16 +68,6 @@ public class MetroDialog : BorderlessFluentWindow
     {
         get => GetValue(SidebarContentProperty);
         set => SetValue(SidebarContentProperty, value);
-    }
-
-    private static void OnSubtitleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-    {
-        if (d is MetroDialog dlg)
-        {
-            dlg.SubtitleVisibility = string.IsNullOrWhiteSpace(e.NewValue as string)
-                ? Visibility.Collapsed
-                : Visibility.Visible;
-        }
     }
 
     private static void OnSidebarIconChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -393,7 +357,7 @@ public class MetroDialog : BorderlessFluentWindow
     }
 
     /// <summary>
-    /// Displays a standardized modal confirmation dialog (Title, Subtitle, Message, Detail, Cancel, Confirm)
+    /// Displays a standardized modal confirmation dialog (Title, Message, Detail, Confirm)
     /// rendered inside the standard 620x360 MetroDialog frame with Mica/Obsidian composition.
     /// </summary>
     public static bool Confirm(
@@ -403,20 +367,14 @@ public class MetroDialog : BorderlessFluentWindow
         string? detail = null,
         string confirmText = "Confirm",
         bool isDestructive = false,
-        SymbolRegular? symbol = null,
-        string? subtitle = null,
-        string cancelText = "Cancel",
-        bool showCancelButton = true)
+        SymbolRegular? symbol = null)
     {
         return Confirm(owner, new MetroConfirmOptions
         {
             Title = title,
-            Subtitle = subtitle,
             Message = message,
             Detail = detail,
             ConfirmText = confirmText,
-            CancelText = cancelText,
-            ShowCancelButton = showCancelButton,
             IsDestructive = isDestructive,
             Symbol = symbol
         });
@@ -433,7 +391,6 @@ public class MetroDialog : BorderlessFluentWindow
         {
             Owner = owner ?? Application.Current?.MainWindow,
             Title = options.Title,
-            Subtitle = options.Subtitle,
         };
 
         if (options.Symbol.HasValue)
@@ -471,16 +428,21 @@ public class MetroDialog : BorderlessFluentWindow
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var messageBlock = new TextBlock
+        if (!string.IsNullOrWhiteSpace(options.Message))
         {
-            Text = options.Message,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 8, 8)
-        };
-        messageBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeHeaderFontSize");
-        messageBlock.FontWeight = FontWeights.SemiBold;
-        messageBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        bodyStack.Children.Add(messageBlock);
+            var messageBlock = new TextBlock
+            {
+                Text = options.Message,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = !string.IsNullOrWhiteSpace(options.Detail)
+                    ? new Thickness(0, 0, 8, 8)
+                    : new Thickness(0, 0, 8, 0)
+            };
+            messageBlock.SetResourceReference(TextBlock.FontSizeProperty, "TypeHeaderFontSize");
+            messageBlock.FontWeight = FontWeights.SemiBold;
+            messageBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            bodyStack.Children.Add(messageBlock);
+        }
 
         if (!string.IsNullOrWhiteSpace(options.Detail))
         {
@@ -502,32 +464,11 @@ public class MetroDialog : BorderlessFluentWindow
         {
             Margin = new Thickness(0, 16, 0, 0)
         };
-        var buttonPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-
-        if (options.ShowCancelButton)
-        {
-            var cancelButton = new Button
-            {
-                Content = options.CancelText,
-                Margin = new Thickness(0, 0, 10, 0),
-                IsCancel = true
-            };
-            cancelButton.SetResourceReference(FrameworkElement.StyleProperty, "DefaultButtonStyle");
-            cancelButton.Click += (_, _) =>
-            {
-                dlg.DialogResult = false;
-                dlg.Close();
-            };
-            buttonPanel.Children.Add(cancelButton);
-        }
 
         var confirmButton = new Button
         {
             Content = options.ConfirmText,
+            HorizontalAlignment = HorizontalAlignment.Right,
             IsDefault = true
         };
 
@@ -554,9 +495,8 @@ public class MetroDialog : BorderlessFluentWindow
             dlg.DialogResult = true;
             dlg.Close();
         };
-        buttonPanel.Children.Add(confirmButton);
 
-        footerGrid.Children.Add(buttonPanel);
+        footerGrid.Children.Add(confirmButton);
         Grid.SetRow(footerGrid, 1);
         contentGrid.Children.Add(footerGrid);
 
@@ -571,12 +511,9 @@ public class MetroDialog : BorderlessFluentWindow
 public sealed record MetroConfirmOptions
 {
     public string Title { get; init; } = "Confirm";
-    public string? Subtitle { get; init; }
-    public string Message { get; init; } = "Are you sure you want to proceed?";
+    public string Message { get; init; } = string.Empty;
     public string? Detail { get; init; }
     public string ConfirmText { get; init; } = "Confirm";
-    public string CancelText { get; init; } = "Cancel";
-    public bool ShowCancelButton { get; init; } = true;
     public bool IsDestructive { get; init; }
     public SymbolRegular? Symbol { get; init; }
     public ImageSource? SidebarIcon { get; init; }

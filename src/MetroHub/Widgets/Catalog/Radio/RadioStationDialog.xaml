@@ -459,7 +459,7 @@
 
                                         <!-- Search Initial Hint / Empty Text -->
                                         <TextBlock x:Name="RadioSearchPlaceholderText"
-                                                   Text="Type 2 or more characters to search 40,000+ online stations"
+                                                   Text="Start typing to find a station"
                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"

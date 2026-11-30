@@ -73,20 +73,12 @@
 
                                     <!-- Header (36px right clearance for Close [X] button) -->
                                     <Grid Grid.Row="0" Margin="0,0,36,16">
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="{TemplateBinding Title}"
-                                                       FontSize="{DynamicResource TypeSubtitleFontSize}"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{TemplateBinding Subtitle}"
-                                                       FontSize="{DynamicResource TypeBodyFontSize}"
-                                                       FontWeight="Normal"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Margin="0,3,0,0"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Visibility="{TemplateBinding SubtitleVisibility}" />
-                                        </StackPanel>
+                                        <TextBlock Text="{TemplateBinding Title}"
+                                                   FontSize="{DynamicResource TypeSubtitleFontSize}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
                                     </Grid>
 
                                     <!-- Body Content Slot -->

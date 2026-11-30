@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -660,15 +661,15 @@ public sealed partial class HabitWidgetViewModel : WidgetViewModelBase, IWidgetC
         yield return WidgetMenu.Divider();
         yield return WidgetMenu.Item("Reset Habit Data...", SymbolRegular.Delete24, () =>
         {
-            bool confirmed = MetroDialog.Confirm(
-                owner: Application.Current?.MainWindow,
-                title: "Reset Habit Data",
-                subtitle: "Confirm reset",
-                message: $"Are you sure you want to reset all tracking data for '{HabitName}'?",
-                detail: "This action cannot be undone. All streak and tracking history will be cleared.",
-                confirmText: "Reset Habit",
-                isDestructive: true,
-                symbol: Wpf.Ui.Controls.SymbolRegular.Warning24);
+            bool confirmed = MetroDialog.Confirm(Application.Current?.MainWindow, new MetroConfirmOptions
+            {
+                Title = "Reset Habit Data",
+                Message = $"Reset \"{HabitName}\"?",
+                Detail = "All streak and tracking history will be cleared.",
+                ConfirmText = "Reset Habit",
+                IsDestructive = true,
+                SidebarIcon = Application.Current?.TryFindResource("ResetVectorImage") as ImageSource
+            });
 
             if (confirmed)
             {

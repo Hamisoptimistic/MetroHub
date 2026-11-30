@@ -135,6 +135,7 @@ public sealed class MetroSyncPairingService
     private readonly MetroSyncSecurity _security;
     private readonly TimeProvider _timeProvider;
     private readonly MetroSyncPairingOptions _options;
+    private long _pairingRunId;
 
     public string? ActivePin { get; private set; }
     public DateTimeOffset? PinCreatedAt { get; private set; }
@@ -392,6 +393,7 @@ public sealed class MetroSyncPairingService
         ArgumentNullException.ThrowIfNull(transport);
         ArgumentException.ThrowIfNullOrWhiteSpace(botToken);
 
+        var runId = Interlocked.Increment(ref _pairingRunId);
         ActivePin = pin ?? GeneratePin();
         PinCreatedAt = _timeProvider.GetUtcNow();
         ExpiresAt = PinCreatedAt.Value + _options.ExpiryTimeout;
@@ -417,12 +419,16 @@ public sealed class MetroSyncPairingService
                 IReadOnlyList<RawUpdate> updates;
                 try
                 {
-                    // Pairing mode starts at offset = 0 and only advances if Telegram returns a full 100-update page.
                     updates = await transport.GetUpdatesAsync(pollOffset, _options.PollTimeoutSeconds, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
                 {
                     Safe.Ignore(ex, "MetroSyncPairingService.PairingCanceled");
+                    return PairingResult.CancelledResult();
+                }
+                catch (ObjectDisposedException ex) when (ct.IsCancellationRequested)
+                {
+                    Safe.Ignore(ex, "MetroSyncPairingService.PairingDisposed");
                     return PairingResult.CancelledResult();
                 }
                 catch (TelegramApiException ex) when (ex.ErrorCode == 409)
@@ -463,6 +469,11 @@ public sealed class MetroSyncPairingService
 
                 foreach (var update in updates)
                 {
+                    if (ct.IsCancellationRequested)
+                    {
+                        return PairingResult.CancelledResult();
+                    }
+
                     if (!seenUpdates.Add(update.UpdateId))
                     {
                         continue;
@@ -486,6 +497,11 @@ public sealed class MetroSyncPairingService
                             Safe.Ignore(ex, "MetroSyncPairingService.ConfirmationCanceled");
                             return PairingResult.CancelledResult();
                         }
+                        catch (ObjectDisposedException ex) when (ct.IsCancellationRequested)
+                        {
+                            Safe.Ignore(ex, "MetroSyncPairingService.ConfirmationDisposed");
+                            return PairingResult.CancelledResult();
+                        }
                         catch (Exception ex)
                         {
                             // Best-effort confirmation: if Telegram fails to acknowledge outbound confirmation,
@@ -505,7 +521,8 @@ public sealed class MetroSyncPairingService
                     }
                 }
 
-                if (updates.Count >= 100)
+                // Acknowledge seen updates so Telegram stops returning the same backlog and resumes long-polling.
+                if (updates.Count > 0)
                 {
                     pollOffset = updates[^1].UpdateId + 1;
                 }
@@ -521,9 +538,17 @@ public sealed class MetroSyncPairingService
             Safe.Ignore(ex, "MetroSyncPairingService.RunPairingLoopCanceled");
             return PairingResult.CancelledResult();
         }
+        catch (ObjectDisposedException ex) when (ct.IsCancellationRequested)
+        {
+            Safe.Ignore(ex, "MetroSyncPairingService.RunPairingLoopDisposed");
+            return PairingResult.CancelledResult();
+        }
         finally
         {
-            ActivePin = null;
+            if (Volatile.Read(ref _pairingRunId) == runId)
+            {
+                ActivePin = null;
+            }
         }
 
         return PairingResult.CancelledResult();

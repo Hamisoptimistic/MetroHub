@@ -1,0 +1,27 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    
+    <linearGradient id="fluentAzure" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#4CC2FF" />
+      <stop offset="48%" stop-color="#168BFF" />
+      <stop offset="100%" stop-color="#0A4EA8" />
+    </linearGradient>
+
+    
+    <linearGradient id="fluentSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#0A4EA8" stop-opacity="0.18" />
+    </linearGradient>
+  </defs>
+
+  
+  <circle cx="128" cy="128" r="112" fill="url(#fluentAzure)" />
+  <circle cx="128" cy="128" r="112" fill="url(#fluentSheen)" />
+
+  
+  <g fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="none" d="M 79 93 H 127.29 C 133.42 93 143.33 93 154 99.16 A 46 46 0 1 1 85 139" />
+    <path fill="none" d="M 100 72 L 79 93 L 100 114" />
+  </g>
+</svg>

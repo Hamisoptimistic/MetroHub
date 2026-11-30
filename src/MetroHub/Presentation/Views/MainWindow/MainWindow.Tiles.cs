@@ -753,8 +753,7 @@ public sealed partial class MainWindow
             {
                 if (StorageService.ExportLayout(Tiles, sfd.FileName))
                 {
-                    System.Windows.MessageBox.Show(this, "Layout exported successfully!", "MetroHub",
-                        System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowToast("Layout exported.");
                 }
                 else
                 {

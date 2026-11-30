@@ -73,6 +73,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         _expiryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _expiryTimer.Tick += OnExpiryTimerTick;
 
+        DataObject.AddPastingHandler(BotTokenInput, OnBotTokenPasting);
+
         PollingProgressRing.IsVisibleChanged += (s, e) =>
         {
             if (PollingProgressRing.IsVisible &&
@@ -102,6 +104,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
     {
         base.OnClosed(e);
         _isClosed = true;
+        DataObject.RemovePastingHandler(BotTokenInput, OnBotTokenPasting);
         _pairingService.AttemptFailed -= OnPairingAttemptFailed;
         if (_expiryTimer != null)
         {
@@ -129,9 +132,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
     {
         _currentState = state;
 
-        Title = state == SetupVisualState.Intro
-            ? "Follow these steps to connect your device"
-            : "Connect MetroSync";
+        Title = "Connect MetroSync";
 
         if (IntroPanel != null)
         {
@@ -328,23 +329,20 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
     private void CancelPolling()
     {
         _expiryTimer?.Stop();
+        var cts = _pollingCts;
+        _pollingCts = null;
         try
         {
             if (PollingProgressRing != null)
             {
                 PollingProgressRing.IsIndeterminate = false;
             }
-            _pollingCts?.Cancel();
-            _pollingCts?.Dispose();
+            cts?.Cancel();
         }
         catch (Exception ex)
         {
             // Ignored on cleanup
             Safe.Ignore(ex, "MetroSyncSetupDialog.CancelPolling");
-        }
-        finally
-        {
-            _pollingCts = null;
         }
     }
 
@@ -386,6 +384,27 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.OnBotTokenInputKeyDown", _currentBotToken);
         }
+    }
+
+    private void OnBotTokenPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        // Wpf.Ui.Controls.PasswordBox can throw ArgumentOutOfRangeException on multi-character paste;
+        // apply clipboard text directly to Password instead.
+        if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText) ||
+            e.DataObject.GetData(DataFormats.UnicodeText) is not string raw)
+        {
+            return;
+        }
+
+        e.CancelCommand();
+        var pasted = raw.Replace("\r", string.Empty, StringComparison.Ordinal)
+                        .Replace("\n", string.Empty, StringComparison.Ordinal);
+        var current = BotTokenInput.Password ?? string.Empty;
+        int start = Math.Clamp(BotTokenInput.SelectionStart, 0, current.Length);
+        int length = Math.Clamp(BotTokenInput.SelectionLength, 0, current.Length - start);
+        string updated = string.Concat(current.AsSpan(0, start), pasted, current.AsSpan(start + length));
+        BotTokenInput.Password = updated;
+        BotTokenInput.Select(Math.Min(start + pasted.Length, updated.Length), 0);
     }
 
     private void OnBotTokenPasswordChanged(object sender, RoutedEventArgs e)
@@ -520,8 +539,9 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         UpdateExpiryCountdownText();
         _expiryTimer?.Start();
 
-        _pollingCts = new CancellationTokenSource();
-        var ct = _pollingCts.Token;
+        var cts = new CancellationTokenSource();
+        _pollingCts = cts;
+        var ct = cts.Token;
 
         Task.Run(async () =>
         {
@@ -619,7 +639,11 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                     ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, _currentBotToken));
                 });
             }
-        }, ct).FireAndForget("MetroSyncSetupDialog.PollingTask");
+            finally
+            {
+                cts.Dispose();
+            }
+        }, CancellationToken.None).FireAndForget("MetroSyncSetupDialog.PollingTask");
     }
 
     private void OnPairingAttemptFailed(object? sender, PairingAttemptFailedEventArgs e)
@@ -758,19 +782,22 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
 
     private async void OnCopyCodeClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_activePin)) return;
+        if (_isClosed || string.IsNullOrEmpty(_activePin)) return;
 
         Safe.Try(() => Clipboard.SetText(_activePin), "MetroSyncSetupDialog.CopyCode");
         CopyCodeIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Checkmark24;
         CopyCodeIcon.SetResourceReference(Control.ForegroundProperty, "StatusSuccessBrush");
 
-        var ct = _pollingCts?.Token ?? CancellationToken.None;
+        var ct = _dialogCts.Token;
         try
         {
             await Task.Delay(1500, ct).ConfigureAwait(true);
-            ResetCopyIcon();
+            if (!_isClosed)
+            {
+                ResetCopyIcon();
+            }
         }
-        catch (OperationCanceledException ex)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             Safe.Ignore(ex, "MetroSyncSetupDialog.CopyFeedbackCanceled");
         }

@@ -153,7 +153,7 @@ public sealed class MetroSyncPresentationTests
             Assert.NotNull(dialog);
             Assert.IsAssignableFrom<Window>(dialog);
             Assert.IsAssignableFrom<MetroDialog>(dialog);
-            Assert.Equal("Follow these steps to connect your device", dialog.Title);
+            Assert.Equal("Connect MetroSync", dialog.Title);
 
             // Verify ProgressRing IsIndeterminate is false by default (never hardcoded to true)
             var ring = dialog.FindName("PollingProgressRing") as Wpf.Ui.Controls.ProgressRing;
@@ -739,6 +739,26 @@ public sealed class MetroSyncPresentationTests
         {
             var dialog = new MetroSyncSetupDialog();
             Assert.IsType<Button>(dialog.FindName("ManualConnectButton"));
+        });
+    }
+
+    [Fact]
+    public void MetroSyncSetupDialog_PastingBotToken_ReplacesSelectionWithoutCrashing()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dialog = new MetroSyncSetupDialog();
+            var input = Assert.IsType<Wpf.Ui.Controls.PasswordBox>(dialog.FindName("BotTokenInput"));
+
+            input.Password = "old-value";
+            input.Select(0, input.Password.Length);
+
+            var data = new DataObject(DataFormats.UnicodeText, "123456:ABC-DEF_token\r\n");
+            var args = new DataObjectPastingEventArgs(data, isDragDrop: false, DataFormats.UnicodeText);
+            input.RaiseEvent(args);
+
+            Assert.True(args.CommandCancelled);
+            Assert.Equal("123456:ABC-DEF_token", input.Password);
         });
     }
 }

@@ -1,0 +1,106 @@
+<svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="isoMouthClip">
+      <path d="M 55 76 L 55 0 L 201 0 L 201 74 L 141 96 Z" />
+    </clipPath>
+
+    <clipPath id="isoBodyClip">
+      <path d="M 42.378 75.889 L 142 100.5 L 213.622 74.222 L 198.58 204.0 Q 198 209 193.34 210.82 L 143.66 230.18 Q 139 232 134.16 230.75 L 62.84 212.25 Q 58 211 57.42 206.0 Z" />
+    </clipPath>
+
+    <linearGradient id="isoRimGrad" gradientUnits="userSpaceOnUse" x1="40" y1="48" x2="216" y2="102">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="55%" stop-color="#ECEBE9" />
+      <stop offset="100%" stop-color="#D2D0CE" />
+    </linearGradient>
+
+    <linearGradient id="isoCavityGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#8A8886" />
+      <stop offset="55%" stop-color="#605E5C" />
+      <stop offset="100%" stop-color="#484644" />
+    </linearGradient>
+
+    <linearGradient id="amberCard2" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFD34E" />
+      <stop offset="38%" stop-color="#FFB900" />
+      <stop offset="72%" stop-color="#FF8C00" />
+      <stop offset="100%" stop-color="#E65100" />
+    </linearGradient>
+
+    <linearGradient id="tealCard2" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#4CE0D2" />
+      <stop offset="50%" stop-color="#00B7C3" />
+      <stop offset="100%" stop-color="#00786C" />
+    </linearGradient>
+
+    <linearGradient id="isoSideGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D2D0CE" />
+      <stop offset="50%" stop-color="#B8B6B4" />
+      <stop offset="100%" stop-color="#8A8886" />
+    </linearGradient>
+
+    <linearGradient id="isoFrontGrad" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FAF9F8" />
+      <stop offset="48%" stop-color="#E1DFDD" />
+      <stop offset="100%" stop-color="#C4C2C0" />
+    </linearGradient>
+
+    <linearGradient id="redEmblem2" x1="21%" y1="14%" x2="76%" y2="94%">
+      <stop offset="0%" stop-color="#F83F54" />
+      <stop offset="50%" stop-color="#E12E42" />
+      <stop offset="100%" stop-color="#CA2134" />
+    </linearGradient>
+
+    <linearGradient id="cardSheen2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="frontSheen2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#797775" stop-opacity="0.14" />
+    </linearGradient>
+
+    <linearGradient id="emblemSheen2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#9E1626" stop-opacity="0.18" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#isoBodyClip)">
+    <rect x="36" y="70" width="184" height="168" fill="url(#isoSideGrad)" />
+    <path d="M 36 70 L 142.04 98.5 L 138.87 236 L 52 216 Z" fill="url(#isoFrontGrad)" />
+    <path d="M 36 70 L 142.04 98.5 L 138.87 236 L 52 216 Z" fill="url(#frontSheen2)" />
+  </g>
+
+  <path d="M 44.8 77.2 Q 40 76 44.7 74.2 L 109.3 49.8 Q 114 48 118.8 49.2 L 211.2 72.8 Q 216 74 211.3 75.8 L 146.7 100.2 Q 142 102 137.2 100.8 Z" fill="url(#isoRimGrad)" />
+
+  <path d="M 55 76 L 115 54 L 201 74 L 141 96 Z" fill="url(#isoCavityGrad)" />
+
+  <g clip-path="url(#isoMouthClip)">
+    <g transform="rotate(-10 104 70)">
+      <rect x="74" y="38" width="66" height="72" rx="3.56" fill="url(#amberCard2)" />
+      <rect x="74" y="38" width="66" height="72" rx="3.56" fill="url(#cardSheen2)" />
+    </g>
+
+    <g transform="rotate(11 152 70)">
+      <rect x="118" y="44" width="64" height="70" rx="3.56" fill="url(#tealCard2)" />
+      <rect x="118" y="44" width="64" height="70" rx="3.56" fill="url(#cardSheen2)" />
+    </g>
+  </g>
+
+  <g transform="translate(96, 160) matrix(0.72, 0.183, 0.044, 0.78, 0, 0)">
+    <path d="
+      M -13.71 -21.26 L -4.50 -37.21 Q 0 -45 4.50 -37.21 L 15.26 -18.56 L 20.46 -21.56 L 17.50 -3.69 L 0.54 -10.06 L 5.74 -13.06 L 2.00 -19.54 Q 0 -23 -2.00 -19.54 L -4.19 -15.76 Z
+      M 25.27 -1.24 L 34.47 14.71 Q 38.97 22.50 29.97 22.50 L 8.44 22.50 L 8.44 28.50 L -5.55 17.00 L 8.44 5.50 L 8.44 11.50 L 15.92 11.50 Q 19.92 11.50 17.92 8.04 L 15.74 4.25 Z
+      M -11.56 22.50 L -29.97 22.50 Q -38.97 22.50 -34.47 14.71 L -23.70 -3.94 L -28.90 -6.94 L -11.95 -13.31 L -8.98 4.56 L -14.18 1.56 L -17.92 8.04 Q -19.92 11.50 -15.92 11.50 L -11.55 11.51 Z
+    " fill="url(#redEmblem2)" />
+    <path d="
+      M -13.71 -21.26 L -4.50 -37.21 Q 0 -45 4.50 -37.21 L 15.26 -18.56 L 20.46 -21.56 L 17.50 -3.69 L 0.54 -10.06 L 5.74 -13.06 L 2.00 -19.54 Q 0 -23 -2.00 -19.54 L -4.19 -15.76 Z
+      M 25.27 -1.24 L 34.47 14.71 Q 38.97 22.50 29.97 22.50 L 8.44 22.50 L 8.44 28.50 L -5.55 17.00 L 8.44 5.50 L 8.44 11.50 L 15.92 11.50 Q 19.92 11.50 17.92 8.04 L 15.74 4.25 Z
+      M -11.56 22.50 L -29.97 22.50 Q -38.97 22.50 -34.47 14.71 L -23.70 -3.94 L -28.90 -6.94 L -11.95 -13.31 L -8.98 4.56 L -14.18 1.56 L -17.92 8.04 Q -19.92 11.50 -15.92 11.50 L -11.55 11.51 Z
+    " fill="url(#emblemSheen2)" />
+  </g>
+</svg>

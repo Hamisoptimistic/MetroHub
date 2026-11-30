@@ -240,16 +240,15 @@ public sealed partial class MainWindow
     private void OnWorkspaceRequestDelete(WorkspaceModel ws)
     {
         if (ws == null) return;
-        bool confirmed = MetroDialog.Confirm(
-            owner: this,
-            title: "Delete Workspace",
-            subtitle: "Confirm workspace removal",
-            message: "Are you sure you want to delete this workspace?",
-            detail: $"All tiles in \"{ws.Name}\" will be archived to the workspace trash folder. The active canvas will switch to an available workspace.",
-            confirmText: "Delete Workspace",
-            isDestructive: true,
-            symbol: Wpf.Ui.Controls.SymbolRegular.Delete24,
-            showCancelButton: false);
+        bool confirmed = MetroDialog.Confirm(this, new MetroConfirmOptions
+        {
+            Title = "Delete Workspace",
+            Message = $"Delete \"{ws.Name}\"?",
+            Detail = "All tiles in it will move to the trash folder.",
+            ConfirmText = "Delete Workspace",
+            IsDestructive = true,
+            SidebarIcon = TryFindResource("RecycleBinVectorImage") as ImageSource
+        });
 
         if (confirmed)
         {

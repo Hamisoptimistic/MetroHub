@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using MetroHub.Presentation.Controls;
 using Xunit;
 
@@ -194,6 +195,70 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 Assert.Equal(0.0, sv.VerticalOffset);
 
                 SmoothPhysicsScrollBehavior.SetIsEnabled(sv, false);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void NestedScrollBarThumbDrag_DoesNotDisableParentContentHitTesting_OnSta()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var parentSv = new ScrollViewer
+            {
+                Width = 300,
+                Height = 300,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Visible
+            };
+            var childSv = new ScrollViewer
+            {
+                Width = 150,
+                Height = 150,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
+                Content = new Border { Width = 150, Height = 500 }
+            };
+            var host = new Grid { Width = 300, Height = 800 };
+            host.Children.Add(childSv);
+            parentSv.Content = host;
+
+            var window = new Window
+            {
+                Width = 300,
+                Height = 300,
+                ShowInTaskbar = false,
+                Content = parentSv
+            };
+            window.Show();
+            window.UpdateLayout();
+
+            try
+            {
+                SmoothPhysicsScrollBehavior.SetIsEnabled(parentSv, true);
+
+                var childScrollBar = childSv.Template.FindName("PART_VerticalScrollBar", childSv) as ScrollBar;
+                var childThumb = AutoHideScrollBehavior.FindChild<Thumb>(childScrollBar!);
+                Assert.NotNull(childThumb);
+
+                childThumb!.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+
+                Assert.True(host.IsHitTestVisible);
+                Assert.Null(host.CacheMode);
+
+                var parentScrollBar = parentSv.Template.FindName("PART_VerticalScrollBar", parentSv) as ScrollBar;
+                var parentThumb = AutoHideScrollBehavior.FindChild<Thumb>(parentScrollBar!);
+                Assert.NotNull(parentThumb);
+
+                parentThumb!.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                Assert.False(host.IsHitTestVisible);
+
+                parentThumb.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                Assert.True(host.IsHitTestVisible);
+
+                SmoothPhysicsScrollBehavior.SetIsEnabled(parentSv, false);
             }
             finally
             {

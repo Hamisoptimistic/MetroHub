@@ -397,6 +397,7 @@ public static class SmoothPhysicsScrollBehavior
 
             DependencyObject? content = _scrollViewer.Content as DependencyObject;
             bool sawThumb = false;
+            bool sawScrollBar = false;
 
             while (current != null && !ReferenceEquals(current, _scrollViewer))
             {
@@ -406,9 +407,9 @@ public static class SmoothPhysicsScrollBehavior
                 {
                     sawThumb = true;
                 }
-                else if (current is ScrollBar)
+                else if (current is ScrollBar && sawThumb)
                 {
-                    return sawThumb;
+                    sawScrollBar = true;
                 }
 
                 current = current is Visual or System.Windows.Media.Media3D.Visual3D
@@ -418,7 +419,7 @@ public static class SmoothPhysicsScrollBehavior
                         : LogicalTreeHelper.GetParent(current));
             }
 
-            return false;
+            return sawScrollBar;
         }
 
         private void OnExternalScrollChanged(object sender, ScrollChangedEventArgs e)
