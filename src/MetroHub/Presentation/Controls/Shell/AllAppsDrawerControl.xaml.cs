@@ -943,12 +943,12 @@ namespace MetroHub.Presentation.Controls
             string trimmed = query?.Trim() ?? string.Empty;
             if (string.IsNullOrEmpty(trimmed))
             {
-                NoResultsDetailTextBlock.Text = "Check your spelling or try another search term.";
+                NoResultsDetailTextBlock.Text = "No results found";
             }
             else
             {
                 string displayQuery = trimmed.Length > 24 ? $"{trimmed[..24]}..." : trimmed;
-                NoResultsDetailTextBlock.Text = $"No matches found for \"{displayQuery}\". Check your spelling or try another keyword.";
+                NoResultsDetailTextBlock.Text = $"No results found for \"{displayQuery}\"";
             }
         }
 

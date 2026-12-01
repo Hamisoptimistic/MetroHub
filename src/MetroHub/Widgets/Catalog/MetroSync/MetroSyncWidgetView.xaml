@@ -233,16 +233,16 @@
                             Margin="0,0,0,12">
                         <Grid VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="32" />
+                                <ColumnDefinition Width="42" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ui:SymbolIcon Grid.Column="0"
                                            Symbol="ArrowSync24"
-                                           FontSize="20"
+                                           FontSize="30"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                 <TextBlock Text="Two-Way Sharing"
                                            FontSize="{DynamicResource TypeBodyStrongFontSize}"
                                            FontWeight="SemiBold"
@@ -266,16 +266,16 @@
                             Margin="0,0,0,12">
                         <Grid VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="32" />
+                                <ColumnDefinition Width="42" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ui:SymbolIcon Grid.Column="0"
                                            Symbol="Bot24"
-                                           FontSize="20"
+                                           FontSize="30"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                 <TextBlock Text="Your Personal Bot"
                                            FontSize="{DynamicResource TypeBodyStrongFontSize}"
                                            FontWeight="SemiBold"
@@ -299,16 +299,16 @@
                             Margin="0,0,0,28">
                         <Grid VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="32" />
+                                <ColumnDefinition Width="42" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ui:SymbolIcon Grid.Column="0"
                                            Symbol="Phone24"
-                                           FontSize="20"
+                                           FontSize="30"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                 <TextBlock Text="No Companion App Needed"
                                            FontSize="{DynamicResource TypeBodyStrongFontSize}"
                                            FontWeight="SemiBold"

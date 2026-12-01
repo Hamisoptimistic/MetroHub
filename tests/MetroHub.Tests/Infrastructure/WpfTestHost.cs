@@ -22,7 +22,7 @@ internal static class WpfTestHost
 
             if (Application.Current == null)
             {
-                try { _ = new Application(); } catch { }
+                try { _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; } catch { }
             }
 
             if (Application.Current != null)

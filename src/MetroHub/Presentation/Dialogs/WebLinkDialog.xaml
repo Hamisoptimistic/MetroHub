@@ -62,12 +62,13 @@
                        TextWrapping="Wrap"
                        Visibility="Collapsed" />
 
-            <TextBlock Text="Shortcut Label (Optional)"
+            <TextBlock Text="Name"
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,14,0,6" />
             <TextBox x:Name="WebLinkTitleInput"
+                     controls:InputHelper.Icon="Rename20"
                      KeyDown="OnWebLinkInputKeyDown"
                      TextChanged="OnWebLinkTitleTextChanged" />
 

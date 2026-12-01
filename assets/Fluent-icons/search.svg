@@ -13,13 +13,14 @@
       <stop offset="100%" stop-color="#0078D4" stop-opacity="0.08" />
     </linearGradient>
 
-    <!-- Anodized Charcoal Handle -->
-    <linearGradient id="fluentHandle" gradientUnits="userSpaceOnUse" x1="15" y1="15" x2="21" y2="21">
-      <stop offset="0%" stop-color="#605E5C" />
-      <stop offset="100%" stop-color="#201F1E" />
+    <!-- Brushed Silver Handle (Cross-section 3D cylinder, uniform to tip) -->
+    <linearGradient id="fluentHandle" gradientUnits="userSpaceOnUse" x1="19.5" y1="16.5" x2="16.5" y2="19.5">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#E1DFDD" />
+      <stop offset="100%" stop-color="#B8B6B4" />
     </linearGradient>
   </defs>
 
-  <path d="M15 15L21 21" stroke="url(#fluentHandle)" stroke-width="2.2" stroke-linecap="round" />
+  <path d="M15 15L21 21" stroke="url(#fluentHandle)" stroke-width="2.4" stroke-linecap="round" />
   <circle cx="10" cy="09" r="7" fill="url(#fluentGlass)" stroke="url(#fluentRing)" stroke-width="2" />
 </svg>

@@ -350,4 +350,73 @@
         </DrawingImage.Drawing>
     </DrawingImage>
 
+    <!-- Fluent Search Icon (from assets/Fluent-icons/search.svg) -->
+    <DrawingImage x:Key="SearchVectorImage" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <!-- 24x24 ViewBox Canvas -->
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,24,24" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Brushed Silver Handle (Cross-section 3D cylinder, uniform to tip) -->
+                <GeometryDrawing Geometry="M 15,15 L 21,21">
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="2.4" StartLineCap="Round" EndLineCap="Round">
+                            <Pen.Brush>
+                                <LinearGradientBrush MappingMode="Absolute" StartPoint="19.5,16.5" EndPoint="16.5,19.5">
+                                    <GradientStop Color="#FFFFFF" Offset="0" />
+                                    <GradientStop Color="#E1DFDD" Offset="0.5" />
+                                    <GradientStop Color="#B8B6B4" Offset="1" />
+                                </LinearGradientBrush>
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+
+                <!-- Soft Tinted Glass Fill & Fluent Azure Lens Ring -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush MappingMode="Absolute" StartPoint="4,4" EndPoint="16,16">
+                            <GradientStop Color="#3D4CC2FF" Offset="0" />
+                            <GradientStop Color="#140078D4" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="2">
+                            <Pen.Brush>
+                                <LinearGradientBrush MappingMode="Absolute" StartPoint="3,3" EndPoint="17,17">
+                                    <GradientStop Color="#4CC2FF" Offset="0" />
+                                    <GradientStop Color="#168BFF" Offset="0.5" />
+                                    <GradientStop Color="#0A4EA8" Offset="1" />
+                                </LinearGradientBrush>
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="10,9" RadiusX="7" RadiusY="7" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- Zune Geometric Vector Logo -->
+    <DrawingImage x:Key="ZuneVectorImage" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <GeometryDrawing Geometry="M 158.423,60.824 C 160.525,57.116 162.501,52.667 155.829,48.837 C 149.155,45.004 102.569,17.695 96.142,13.743 L 95.895,13.866 C 92.928,12.382 86.873,9.538 81.191,13.246 C 75.505,16.955 32.131,42.41 24.346,46.983 C 16.562,51.557 18.908,57.609 22.862,59.958 C 26.819,62.305 37.816,68.98 41.276,71.325 C 44.734,73.675 47.824,76.516 44.859,81.584 C 41.892,86.652 22.616,120.26 18.662,126.688 C 14.706,133.114 16.686,138.303 21.505,141.269 C 26.322,144.235 73.036,171.173 78.596,174.388 C 84.157,177.601 89.592,178.834 94.907,175.991 C 100.221,173.149 147.921,144.977 153.852,141.391 C 159.783,137.808 156.941,131.877 154.345,130.269 C 151.75,128.664 138.527,120.014 133.461,116.802 C 128.396,113.588 128.89,111.486 131.607,106.668 C 134.222,102.032 156.322,64.531 158.423,60.824 Z M 45.861,66.106 C 43.409,64.796 34.372,59.512 32.068,58.078 C 27.744,55.39 29.114,51.237 32.091,49.723 C 35.068,48.21 65.55,30.792 69.14,29.133 C 72.176,27.731 75.106,30.2 73.003,34.056 C 71.675,36.494 58.124,59.429 55.65,63.632 C 53.182,67.833 49.881,68.252 45.861,66.106 Z M 33.688,115.346 C 34.987,112.891 48.251,89.789 50.671,85.556 C 53.089,81.326 56.384,80.865 60.432,82.96 C 62.899,84.242 72.001,89.415 74.321,90.82 C 78.678,93.454 77.36,97.621 74.404,99.174 C 71.447,100.721 41.18,118.516 37.613,120.219 C 34.593,121.661 31.635,119.225 33.688,115.346 Z M 84.63,161.988 C 84.367,166.436 80.848,168.493 74.449,164.652 C 68.049,160.805 35.951,142.642 31.929,140.415 C 27.906,138.187 25.783,134.561 31.286,131.485 C 36.788,128.411 71.474,108.41 76.426,105.372 C 81.377,102.331 84.926,103.832 84.871,110.022 C 84.803,118.225 84.891,157.541 84.63,161.988 Z M 84.853,80.729 C 84.98,84.065 82.019,87.281 77.568,84.815 C 75.193,83.499 66.176,78.177 63.843,76.675 C 60.008,74.208 58.767,71.119 61.235,66.916 C 63.702,62.711 77.139,39.709 78.622,37.361 C 80.966,33.651 84.552,35.004 84.804,38.34 C 85.1,42.283 84.726,77.392 84.853,80.729 Z M 91.818,28.199 C 91.694,22.393 94.781,20.085 100.096,23.256 C 107.14,27.46 141.12,47.23 144.828,49.701 C 148.535,52.174 148.535,56.251 141.986,59.834 C 135.436,63.419 103.554,81.954 99.602,84.302 C 95.647,86.651 91.445,86.651 91.569,80.347 C 91.693,74.043 91.941,34.006 91.818,28.199 Z M 91.818,151.278 C 91.525,147.334 91.941,112.228 91.818,108.892 C 91.694,105.554 94.66,102.343 99.109,104.813 C 101.478,106.131 110.491,111.464 112.825,112.97 C 116.654,115.442 117.89,118.532 115.421,122.733 C 112.948,126.935 99.483,149.921 97.996,152.266 C 95.648,155.974 92.065,154.614 91.818,151.278 Z M 130.793,123.562 C 133.242,124.873 142.274,130.17 144.574,131.607 C 148.896,134.301 147.522,138.452 144.543,139.962 C 141.562,141.471 111.059,158.849 107.469,160.505 C 104.431,161.904 101.503,159.429 103.609,155.577 C 104.94,153.139 118.518,130.223 120.996,126.022 C 123.473,121.825 126.774,121.41 130.793,123.562 Z M 126.008,104.104 C 123.583,108.333 120.287,108.79 116.241,106.688 C 113.778,105.403 104.681,100.221 102.36,98.813 C 98.009,96.175 99.33,92.007 102.289,90.461 C 105.25,88.915 135.538,71.157 139.106,69.456 C 142.126,68.02 145.085,70.458 143.028,74.335 C 141.724,76.789 128.433,99.875 126.008,104.104 Z">
+                <GeometryDrawing.Brush>
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#E64E8D" Offset="0.0" />
+                        <GradientStop Color="#EA6C76" Offset="0.35" />
+                        <GradientStop Color="#EC7D63" Offset="0.65" />
+                        <GradientStop Color="#EE9037" Offset="1.0" />
+                    </LinearGradientBrush>
+                </GeometryDrawing.Brush>
+            </GeometryDrawing>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
 </ResourceDictionary>

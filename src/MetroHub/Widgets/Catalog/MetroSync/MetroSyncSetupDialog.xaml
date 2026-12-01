@@ -34,18 +34,28 @@
                                 CornerRadius="{DynamicResource ControlCornerRadius}">
                             <Grid Margin="10,0,4,0">
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="PrefixIcon"
+                                           Grid.Column="0"
+                                           Text="&#xE8D7;"
+                                           FontFamily="{DynamicResource AppIconFontFamily}"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,8,0"
+                                           IsHitTestVisible="False" />
                                 <ui:PassiveScrollViewer x:Name="PART_ContentHost"
-                                                        Grid.Column="0"
+                                                        Grid.Column="1"
                                                         VerticalAlignment="Center"
                                                         Focusable="False"
                                                         Margin="{TemplateBinding Padding}"
                                                         HorizontalScrollBarVisibility="Hidden"
                                                         VerticalScrollBarVisibility="Hidden" />
                                 <Button x:Name="RevealButton"
-                                        Grid.Column="1"
+                                        Grid.Column="2"
                                         Style="{DynamicResource SubtleButtonStyle}"
                                         Width="28"
                                         Height="28"
@@ -72,10 +82,12 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="BoxBorder" Property="Background" Value="#1CFFFFFF" />
                                 <Setter TargetName="BoxBorder" Property="BorderBrush" Value="#45FFFFFF" />
+                                <Setter TargetName="PrefixIcon" Property="Foreground" Value="#B0FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="BoxBorder" Property="Background" Value="#22FFFFFF" />
                                 <Setter TargetName="BoxBorder" Property="BorderBrush" Value="#65FFFFFF" />
+                                <Setter TargetName="PrefixIcon" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="BoxBorder" Property="Opacity" Value="0.35" />

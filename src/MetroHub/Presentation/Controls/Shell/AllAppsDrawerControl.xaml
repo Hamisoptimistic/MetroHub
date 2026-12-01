@@ -708,42 +708,24 @@
                         </Style>
                     </Grid.Style>
                     <StackPanel HorizontalAlignment="Center">
-                        <!-- Ambient Icon Badge with SearchInfo24 -->
-                        <Border Width="52"
-                                Height="52"
-                                CornerRadius="26"
-                                HorizontalAlignment="Center"
-                                Background="{DynamicResource WidgetDividerBrush}"
-                                BorderBrush="{DynamicResource WidgetBorderBrush}"
-                                BorderThickness="1">
-                            <ui:SymbolIcon Symbol="SearchInfo24"
-                                           FontSize="22"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                        </Border>
+                        <Image Source="{StaticResource SearchVectorImage}"
+                               Width="44"
+                               Height="44"
+                               Stretch="Uniform"
+                               HorizontalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
 
-                        <!-- Title: 16px SemiBold -->
-                        <TextBlock Text="No results found"
+                        <TextBlock x:Name="NoResultsDetailTextBlock"
+                                   Text="No results found"
                                    FontSize="{DynamicResource TypeHeaderFontSize}"
                                    FontWeight="SemiBold"
                                    FontFamily="{DynamicResource AppFontFamily}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
-                                   HorizontalAlignment="Center"
-                                   Margin="0,14,0,6" />
-
-                        <!-- Query-aware Detail / Hint: 14px Regular -->
-                        <TextBlock x:Name="NoResultsDetailTextBlock"
-                                   Text="Check your spelling or try another search term."
-                                   FontSize="{DynamicResource TypeBodyFontSize}"
-                                   FontWeight="Normal"
-                                   FontFamily="{DynamicResource AppFontFamily}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextWrapping="Wrap"
                                    TextAlignment="Center"
                                    HorizontalAlignment="Center"
-                                   MaxWidth="250"
-                                   LineHeight="18" />
+                                   MaxWidth="260"
+                                   Margin="0,12,0,0" />
                     </StackPanel>
                 </Grid>
             </Grid>
