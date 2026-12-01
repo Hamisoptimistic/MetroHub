@@ -29,6 +29,8 @@ public sealed class WeatherService
     }
 
     private string? _lastSavedCurrentTime;
+    private string? _lastSavedCity;
+    private string? _lastSavedSubtitle;
 
     public WeatherCacheEntry? GetCachedWeather()
     {
@@ -39,6 +41,8 @@ public sealed class WeatherService
                 string json = File.ReadAllText(WeatherCachePath);
                 var entry = JsonSerializer.Deserialize<WeatherCacheEntry>(json, JsonOptions);
                 _lastSavedCurrentTime = entry?.Forecast?.Current?.Time;
+                _lastSavedCity = entry?.City;
+                _lastSavedSubtitle = entry?.LocationSubtitle;
                 return entry;
             }
         }
@@ -51,10 +55,18 @@ public sealed class WeatherService
         return null;
     }
 
+    public Task<WeatherCacheEntry?> FetchWeatherAsync(
+        double latitude,
+        double longitude,
+        string cityName,
+        CancellationToken cancellationToken = default)
+        => FetchWeatherAsync(latitude, longitude, cityName, string.Empty, cancellationToken);
+
     public async Task<WeatherCacheEntry?> FetchWeatherAsync(
         double latitude,
         double longitude,
         string cityName,
+        string locationSubtitle,
         CancellationToken cancellationToken = default)
     {
         try
@@ -90,6 +102,7 @@ public sealed class WeatherService
                 Latitude = latitude,
                 Longitude = longitude,
                 City = cityName,
+                LocationSubtitle = locationSubtitle,
                 Forecast = forecast,
                 AirQuality = airQuality
             };
@@ -148,9 +161,12 @@ public sealed class WeatherService
     private async Task SaveWeatherCacheAsync(WeatherCacheEntry entry, CancellationToken cancellationToken)
     {
         var currentTime = entry.Forecast?.Current?.Time;
-        if (currentTime != null && string.Equals(currentTime, _lastSavedCurrentTime, StringComparison.Ordinal))
+        if (currentTime != null &&
+            string.Equals(currentTime, _lastSavedCurrentTime, StringComparison.Ordinal) &&
+            string.Equals(entry.City, _lastSavedCity, StringComparison.Ordinal) &&
+            string.Equals(entry.LocationSubtitle, _lastSavedSubtitle, StringComparison.Ordinal))
         {
-            return; // Identical forecast timeframe; avoid redundant disk rewrite
+            return; // Identical forecast timeframe and location; avoid redundant disk rewrite
         }
 
         try
@@ -160,6 +176,8 @@ public sealed class WeatherService
             string json = JsonSerializer.Serialize(entry, JsonOptions);
             await File.WriteAllTextAsync(WeatherCachePath, json, cancellationToken).ConfigureAwait(false);
             _lastSavedCurrentTime = currentTime;
+            _lastSavedCity = entry.City;
+            _lastSavedSubtitle = entry.LocationSubtitle;
         }
         catch (Exception ex)
         {

@@ -93,14 +93,27 @@
             <!-- 2. LARGE 4x4 LAYOUT (Image 1 Modern Claymorphic Card)   -->
             <!-- ======================================================= -->
             <Grid Visibility="{Binding IsSquareLarge, Converter={StaticResource BoolToVis}}"
-                  Margin="22,20,22,18">
+                  Margin="20,16,20,18">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
+                <!-- Header: Active City -->
+                <TextBlock Grid.Row="0"
+                           Text="{Binding CityName}"
+                           Visibility="{Binding HasCityName, Converter={StaticResource BoolToVis}}"
+                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                           FontWeight="SemiBold"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           HorizontalAlignment="Left"
+                           Margin="0,0,0,4" />
+
                 <!-- Top Row: Large Hero Icon (Left) + Large Temp & Condition (Right) -->
-                <Grid Grid.Row="0" VerticalAlignment="Center">
+                <Grid Grid.Row="1" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -143,7 +156,7 @@
                 </Grid>
 
                 <!-- Bottom Row: 3 Neat Metric Columns (AQI, Humidity, Precip) - Razor-sharp text, zero shadow blur -->
-                <UniformGrid Grid.Row="1" Columns="3" VerticalAlignment="Center" Margin="0,16,0,6">
+                <UniformGrid Grid.Row="2" Columns="3" VerticalAlignment="Center" Margin="0,10,0,4">
                     <!-- Column 1: AQI -->
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="AQI"
@@ -211,15 +224,23 @@
 
                 <!-- Left: Details (Labels crisp & muted, Values Bold pure white) -->
                 <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding CityName}"
+                               Visibility="{Binding HasCityName, Converter={StaticResource BoolToVis}}"
+                               FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                               FontWeight="SemiBold"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,0,6" />
                     <TextBlock FontFamily="{DynamicResource AppFontFamily}">
                         <Run Text="AQI&#x20;" FontSize="{DynamicResource TypeCaptionFontSize}" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}" /><Run Text="{Binding AqiText}" FontSize="{DynamicResource TypeBodyStrongFontSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </TextBlock>
                     <TextBlock FontFamily="{DynamicResource AppFontFamily}"
-                               Margin="0,6,0,0">
+                               Margin="0,4,0,0">
                         <Run Text="Feels like&#x20;" FontSize="{DynamicResource TypeCaptionFontSize}" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}" /><Run Text="{Binding FeelsLikeShortText}" FontSize="{DynamicResource TypeBodyStrongFontSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </TextBlock>
                     <TextBlock FontFamily="{DynamicResource AppFontFamily}"
-                               Margin="0,6,0,0">
+                               Margin="0,4,0,0">
                         <Run Text="Humidity&#x20;" FontSize="{DynamicResource TypeCaptionFontSize}" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}" /><Run Text="{Binding HumidityText}" FontSize="{DynamicResource TypeBodyStrongFontSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </TextBlock>
                 </StackPanel>

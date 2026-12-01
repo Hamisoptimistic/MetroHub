@@ -13,12 +13,11 @@ using MetroHub.Core.Services;
 using MetroHub.Presentation.Dialogs;
 using MetroHub.Widgets.Catalog.Weather;
 using MetroHub.Widgets.Catalog.Weather.Services;
-using Wpf.Ui.Controls;
 
 namespace MetroHub.Presentation.Controls;
 
 /// <summary>
-/// Dedicated dialog for searching, previewing, and setting weather location coordinates.
+/// Dedicated dialog for searching and setting weather location coordinates.
 /// Inherits from MetroDialog for automatic acrylic backdrop, window dragging, and styling.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Window lifecycle manages disposable fields via OnClosed.")]
@@ -30,7 +29,6 @@ public sealed partial class WeatherLocationDialog : MetroDialog
     private bool _suppressSearch;
     private string? _activeKey;
     private GeoResult? _selectedLocation;
-    private string? _selectedDisplay;
 
     internal ObservableCollection<GeoResult> Suggestions { get; } = new();
 
@@ -38,12 +36,13 @@ public sealed partial class WeatherLocationDialog : MetroDialog
     {
         InitializeComponent();
         WeatherSuggestionsList.ItemsSource = Suggestions;
-        IsVisibleChanged += (s, e) =>
+        WeatherPlaceholderText.Text = GetIdlePlaceholderText();
+        IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
             {
                 CancelPendingSearch();
-                HideSuggestions();
+                ResetResults(GetIdlePlaceholderText());
                 WeatherLocationService.Instance.ClearCache();
             }
         };
@@ -54,46 +53,45 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         _weatherVm = weatherVm;
         _suppressSearch = true;
         _selectedLocation = null;
-        _selectedDisplay = null;
 
-        string initialCity = string.Empty;
-        if (weatherVm != null && !weatherVm.IsAutoLocation)
-        {
-            string candidate = !string.IsNullOrWhiteSpace(weatherVm.CustomCity)
-                ? weatherVm.CustomCity
-                : weatherVm.CityName;
-            if (!string.Equals(candidate, "My Location", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(candidate, "Locating...", StringComparison.OrdinalIgnoreCase))
-            {
-                initialCity = candidate;
-            }
-        }
-
-        WeatherCityInput.Text = initialCity;
-        WeatherCityInput.CaretIndex = initialCity.Length;
+        WeatherCityInput.Text = string.Empty;
+        WeatherSearchWatermark.Visibility = Visibility.Visible;
+        ResetResults(GetIdlePlaceholderText());
         _suppressSearch = false;
 
         SetBusy(false);
+    }
+
+    private string GetIdlePlaceholderText()
+    {
+        string? active = _weatherVm?.FullLocationDisplay;
+        return !string.IsNullOrWhiteSpace(active)
+            ? $"Current Location: {active}"
+            : "No location selected";
+    }
+
+    private void UpdateSaveButtonState()
+    {
+        SaveLocationButton.IsEnabled = !string.IsNullOrWhiteSpace(WeatherCityInput.Text) || _selectedLocation != null;
     }
 
     private async void OnWeatherInputTextChanged(object sender, TextChangedEventArgs e)
     {
         try
         {
+            var raw = WeatherCityInput.Text;
+            WeatherSearchWatermark.Visibility = string.IsNullOrEmpty(raw) ? Visibility.Visible : Visibility.Collapsed;
             WeatherStatusMessage.Visibility = Visibility.Collapsed;
             if (_suppressSearch) return;
 
             _selectedLocation = null;
-            _selectedDisplay = null;
+            UpdateSaveButtonState();
 
-            var raw = WeatherCityInput.Text;
             string? normalized = WeatherLocationService.NormalizeQuery(raw);
-
             if (string.IsNullOrEmpty(normalized))
             {
                 CancelPendingSearch();
-                HideSuggestions();
-                _selectedLocation = null;
+                ResetResults(GetIdlePlaceholderText());
                 return;
             }
 
@@ -101,8 +99,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             if (!WeatherLocationService.LongEnough(location))
             {
                 CancelPendingSearch();
-                HideSuggestions();
-                _selectedLocation = null;
+                ResetResults(GetIdlePlaceholderText());
                 return;
             }
 
@@ -112,12 +109,13 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             }
 
             CancelPendingSearch();
-            _selectedLocation = null;
-
             _searchCts = new CancellationTokenSource();
             var token = _searchCts.Token;
             int generation = ++_searchGeneration;
             _activeKey = normalized;
+
+            WeatherPlaceholderText.Visibility = Visibility.Collapsed;
+            WeatherActionSpinner.Visibility = Visibility.Visible;
 
             try
             {
@@ -127,7 +125,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
                 var results = await WeatherLocationService.Instance.SearchLocationsAsync(normalized, token);
                 if (generation != _searchGeneration || token.IsCancellationRequested) return;
 
-                ShowSuggestions(results);
+                ApplyResults(results, normalized);
             }
             catch (OperationCanceledException ex)
             {
@@ -136,7 +134,15 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             catch (Exception ex)
             {
                 Safe.Log(ex, "WeatherLocationDialog.SearchFailed");
+                ResetResults(GetIdlePlaceholderText());
                 ShowStatus($"Location search failed: {ex.Message}", isError: true);
+            }
+            finally
+            {
+                if (generation == _searchGeneration)
+                {
+                    WeatherActionSpinner.Visibility = Visibility.Collapsed;
+                }
             }
         }
         catch (Exception ex)
@@ -145,7 +151,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         }
     }
 
-    private void ShowSuggestions(IReadOnlyList<GeoResult> results)
+    private void ApplyResults(IReadOnlyList<GeoResult> results, string query)
     {
         Suggestions.Clear();
         foreach (var r in results)
@@ -155,25 +161,29 @@ public sealed partial class WeatherLocationDialog : MetroDialog
 
         if (Suggestions.Count > 0)
         {
-            WeatherSuggestionsPopup.IsOpen = true;
+            WeatherPlaceholderText.Visibility = Visibility.Collapsed;
             WeatherSuggestionsList.SelectedIndex = 0;
         }
         else
         {
-            HideSuggestions();
+            string displayQuery = query.Length > 36 ? query[..36] + "..." : query;
+            ResetResults($"No locations found matching \"{displayQuery}\".");
         }
     }
 
-    private void HideSuggestions()
+    private void ResetResults(string placeholder)
     {
-        WeatherSuggestionsPopup.IsOpen = false;
         Suggestions.Clear();
+        _selectedLocation = null;
+        WeatherPlaceholderText.Text = placeholder;
+        WeatherPlaceholderText.Visibility = Visibility.Visible;
     }
 
     private void CancelPendingSearch()
     {
         _activeKey = null;
         _searchGeneration++;
+        WeatherActionSpinner.Visibility = Visibility.Collapsed;
         var cts = _searchCts;
         _searchCts = null;
         try
@@ -189,87 +199,66 @@ public sealed partial class WeatherLocationDialog : MetroDialog
 
     private void OnWeatherInputPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Down && WeatherSuggestionsPopup.IsOpen)
+        if (e.Key == Key.Down && Suggestions.Count > 0)
         {
-            WeatherSuggestionsList.Focus();
-            if (WeatherSuggestionsList.SelectedIndex < 0)
-            {
-                WeatherSuggestionsList.SelectedIndex = 0;
-            }
+            WeatherSuggestionsList.SelectedIndex = WeatherSuggestionsList.SelectedIndex < Suggestions.Count - 1
+                ? WeatherSuggestionsList.SelectedIndex + 1
+                : 0;
+            WeatherSuggestionsList.ScrollIntoView(WeatherSuggestionsList.SelectedItem);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && Suggestions.Count > 0)
+        {
+            WeatherSuggestionsList.SelectedIndex = WeatherSuggestionsList.SelectedIndex > 0
+                ? WeatherSuggestionsList.SelectedIndex - 1
+                : Suggestions.Count - 1;
+            WeatherSuggestionsList.ScrollIntoView(WeatherSuggestionsList.SelectedItem);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)
         {
-            if (WeatherSuggestionsPopup.IsOpen && WeatherSuggestionsList.SelectedItem is GeoResult selected)
-            {
-                SelectSuggestion(selected);
-                e.Handled = true;
-            }
-            else
-            {
-                OnSaveLocationClick(sender, e);
-                e.Handled = true;
-            }
+            OnSaveLocationClick(sender, e);
+            e.Handled = true;
         }
-        else if (e.Key == Key.Escape)
+    }
+
+    private void OnSuggestionsSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedLocation = WeatherSuggestionsList.SelectedItem as GeoResult;
+        UpdateSaveButtonState();
+    }
+
+    private void OnSuggestionListDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (WeatherSuggestionsList.SelectedItem is GeoResult)
         {
-            if (WeatherSuggestionsPopup.IsOpen)
-            {
-                HideSuggestions();
-                e.Handled = true;
-            }
-            else
-            {
-                DialogResult = false;
-                Close();
-            }
+            OnSaveLocationClick(sender, e);
         }
     }
 
     private void OnSuggestionsListPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && WeatherSuggestionsList.SelectedItem is GeoResult selected)
+        if (e.Key == Key.Enter && WeatherSuggestionsList.SelectedItem is GeoResult)
         {
-            SelectSuggestion(selected);
+            OnSaveLocationClick(sender, e);
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape)
-        {
-            HideSuggestions();
-            WeatherCityInput.Focus();
-            e.Handled = true;
-        }
-    }
-
-    private void OnSuggestionListMouseUp(object sender, MouseButtonEventArgs e)
-    {
-        if (WeatherSuggestionsList.SelectedItem is GeoResult selected)
-        {
-            SelectSuggestion(selected);
-        }
-    }
-
-    private void SelectSuggestion(GeoResult selected)
-    {
-        _suppressSearch = true;
-        _selectedLocation = selected;
-
-        string display = !string.IsNullOrWhiteSpace(selected.DisplaySubtitle)
-            ? $"{selected.Name}, {selected.DisplaySubtitle}"
-            : selected.Name;
-        _selectedDisplay = display;
-
-        WeatherCityInput.Text = display;
-        WeatherCityInput.CaretIndex = display.Length;
-        HideSuggestions();
-        _suppressSearch = false;
     }
 
     private void SetBusy(bool isBusy, string? statusText = null)
     {
         WeatherActionSpinner.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
         UseCurrentLocationButton.IsEnabled = !isBusy;
-        SaveLocationButton.IsEnabled = !isBusy;
+        WeatherCityInput.IsEnabled = !isBusy;
+        WeatherSuggestionsList.IsEnabled = !isBusy;
+        if (isBusy)
+        {
+            SaveLocationButton.IsEnabled = false;
+        }
+        else
+        {
+            UpdateSaveButtonState();
+        }
 
         if (!string.IsNullOrWhiteSpace(statusText))
         {
@@ -298,7 +287,6 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         {
             if (_weatherVm == null || !UseCurrentLocationButton.IsEnabled) return;
 
-            HideSuggestions();
             CancelPendingSearch();
             SetBusy(true, "Detecting location...");
 
@@ -327,29 +315,25 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         try
         {
             if (_weatherVm == null || !SaveLocationButton.IsEnabled) return;
+
             string query = WeatherCityInput.Text.Trim();
-            if (string.IsNullOrWhiteSpace(query))
+            GeoResult? selected = _selectedLocation;
+            bool hasSelectedCoords = selected?.Latitude is not null && selected.Longitude is not null;
+
+            if (!hasSelectedCoords && string.IsNullOrWhiteSpace(query))
             {
                 ShowStatus("Please enter a city or location name.", isError: true);
                 WeatherCityInput.Focus();
                 return;
             }
 
-            HideSuggestions();
             CancelPendingSearch();
             SetBusy(true, "Finding location...");
 
             try
             {
-                bool matchesSelected = _selectedLocation != null &&
-                    _selectedLocation.Latitude.HasValue &&
-                    _selectedLocation.Longitude.HasValue &&
-                    (string.Equals(_selectedLocation.Name.Trim(), query, StringComparison.OrdinalIgnoreCase) ||
-                     (!string.IsNullOrEmpty(_selectedDisplay) &&
-                      string.Equals(_selectedDisplay, query, StringComparison.OrdinalIgnoreCase)));
-
-                bool success = matchesSelected
-                    ? await _weatherVm.SetCustomLocationAsync(_selectedLocation!.Name, _selectedLocation.Latitude!.Value, _selectedLocation.Longitude!.Value)
+                bool success = hasSelectedCoords
+                    ? await _weatherVm.SetCustomLocationAsync(selected!.Name, selected.Latitude!.Value, selected.Longitude!.Value, selected.DisplaySubtitle)
                     : await _weatherVm.SetCustomCityAsync(query);
 
                 if (success)
@@ -375,12 +359,6 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             Safe.Log(ex, "WeatherLocationDialog.OnSaveLocationClick");
             SetBusy(false);
         }
-    }
-
-    private void OnCloseButtonClick(object sender, RoutedEventArgs e)
-    {
-        DialogResult = false;
-        Close();
     }
 
     public static bool Show(Window? owner, WeatherWidgetViewModel weatherVm)

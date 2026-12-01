@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -6,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using MetroHub.Core;
+using MetroHub.Core.Models.Geocoding;
 using MetroHub.Core.Services;
 
 namespace MetroHub.Widgets.Catalog.Weather.Services;
@@ -25,23 +28,76 @@ public sealed class LocationService
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     }
 
+    internal static bool IsPlaceholderCity(string? city)
+    {
+        if (string.IsNullOrWhiteSpace(city)) return true;
+        string trimmed = city.Trim();
+        return string.Equals(trimmed, "My Location", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Locating...", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Custom", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string FormatLocationSubtitle(string? region, string? country, string? city = null)
+    {
+        var parts = new List<string>(2);
+        string? reg = string.IsNullOrWhiteSpace(region) ? null : region.Trim();
+        string? ctry = string.IsNullOrWhiteSpace(country) ? null : country.Trim();
+        string? cty = string.IsNullOrWhiteSpace(city) ? null : city.Trim();
+
+        if (reg != null && !string.Equals(reg, cty, StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(reg);
+        }
+        if (ctry != null && !string.Equals(ctry, reg, StringComparison.OrdinalIgnoreCase) && !string.Equals(ctry, cty, StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(ctry);
+        }
+
+        return string.Join(", ", parts);
+    }
+
+    internal static string FormatFullLocation(string? city, string? subtitle)
+    {
+        if (IsPlaceholderCity(city)) return string.Empty;
+        string cleanCity = city!.Trim();
+        if (string.IsNullOrWhiteSpace(subtitle)) return cleanCity;
+
+        string cleanSub = subtitle.Trim();
+        if (string.Equals(cleanCity, cleanSub, StringComparison.OrdinalIgnoreCase) ||
+            cleanSub.StartsWith(cleanCity + ",", StringComparison.OrdinalIgnoreCase))
+        {
+            return cleanCity.Length >= cleanSub.Length ? cleanCity : cleanSub;
+        }
+
+        return $"{cleanCity}, {cleanSub}";
+    }
+
     public async Task<LocationCacheEntry> ResolveLocationAsync(CancellationToken cancellationToken = default)
     {
         // 1. Check in-memory cache first (avoids disk I/O completely on recurring 30-min timer)
-        if (_memoryCachedLocation != null && (DateTime.UtcNow - _memoryCachedLocation.TimestampUtc) < LocationTtl)
+        if (_memoryCachedLocation != null &&
+            !IsPlaceholderCity(_memoryCachedLocation.City) &&
+            (DateTime.UtcNow - _memoryCachedLocation.TimestampUtc) < LocationTtl)
         {
             return _memoryCachedLocation;
         }
 
         // 2. Check disk cache if in-memory cache is cold (7-day TTL)
         var cached = LoadLocationFromCache();
-        if (cached != null && (DateTime.UtcNow - cached.TimestampUtc) < LocationTtl)
+        if (cached != null &&
+            !IsPlaceholderCity(cached.City) &&
+            (DateTime.UtcNow - cached.TimestampUtc) < LocationTtl)
         {
+            if (string.IsNullOrWhiteSpace(cached.Subtitle) && !string.IsNullOrWhiteSpace(cached.Country))
+            {
+                cached.Subtitle = cached.Country;
+            }
             _memoryCachedLocation = cached;
             return cached;
         }
 
-        // 2. Try Windows WinRT Geolocator (graceful fall-through)
+        // 3. Try Windows WinRT Geolocator + reverse geocode (graceful fall-through)
         var winRtLocation = await TryGetWinRtLocationAsync(cancellationToken).ConfigureAwait(false);
         if (winRtLocation != null)
         {
@@ -49,7 +105,7 @@ public sealed class LocationService
             return winRtLocation;
         }
 
-        // 3. Try IP Geolocation (ip-api.com with explicit status check)
+        // 4. Try IP Geolocation (ip-api.com with explicit status check)
         var ipLocation = await TryGetIpLocationAsync(cancellationToken).ConfigureAwait(false);
         if (ipLocation != null)
         {
@@ -57,8 +113,8 @@ public sealed class LocationService
             return ipLocation;
         }
 
-        // 4. Fallback if offline or all fail: return cached if available, or default
-        if (cached != null)
+        // 5. Fallback if offline or all fail: return cached if usable, or default
+        if (cached != null && !IsPlaceholderCity(cached.City))
         {
             return cached;
         }
@@ -69,11 +125,12 @@ public sealed class LocationService
             Longitude = -0.1278,
             City = "London",
             Country = "United Kingdom",
+            Subtitle = "England, United Kingdom",
             TimestampUtc = DateTime.UtcNow
         };
     }
 
-    private static async Task<LocationCacheEntry?> TryGetWinRtLocationAsync(CancellationToken cancellationToken)
+    private async Task<LocationCacheEntry?> TryGetWinRtLocationAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -96,16 +153,11 @@ public sealed class LocationService
                 timeout: TimeSpan.FromSeconds(3)
             ).AsTask(linkedCts.Token).ConfigureAwait(false);
 
-            if (geoposition?.Coordinate?.Point?.Position != null)
+            if (geoposition?.Coordinate?.Point?.Position is { } pos)
             {
-                return new LocationCacheEntry
-                {
-                    Latitude = Math.Round(geoposition.Coordinate.Point.Position.Latitude, 4),
-                    Longitude = Math.Round(geoposition.Coordinate.Point.Position.Longitude, 4),
-                    City = "My Location",
-                    Country = string.Empty,
-                    TimestampUtc = DateTime.UtcNow
-                };
+                double lat = Math.Round(pos.Latitude, 4);
+                double lon = Math.Round(pos.Longitude, 4);
+                return await ReverseGeocodeAsync(lat, lon, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -118,12 +170,68 @@ public sealed class LocationService
         return null;
     }
 
+    private async Task<LocationCacheEntry?> ReverseGeocodeAsync(double latitude, double longitude, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string latStr = latitude.ToString("F4", CultureInfo.InvariantCulture);
+            string lonStr = longitude.ToString("F4", CultureInfo.InvariantCulture);
+            string url = $"https://photon.komoot.io/reverse?lat={latStr}&lon={lonStr}&lang=en";
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(4));
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("MetroHub/1.0");
+
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            var body = await JsonSerializer.DeserializeAsync<PhotonResponse>(stream, JsonOptions, timeoutCts.Token).ConfigureAwait(false);
+            var props = body?.Features is { Count: > 0 } ? body.Features[0].Properties : null;
+            if (props == null) return null;
+
+            string? city = FirstNonBlank(props.City, props.County, props.State, props.Name);
+            if (IsPlaceholderCity(city)) return null;
+
+            string subtitle = FormatLocationSubtitle(props.State, props.Country, city);
+            return new LocationCacheEntry
+            {
+                Latitude = latitude,
+                Longitude = longitude,
+                City = city!,
+                Country = props.Country?.Trim() ?? string.Empty,
+                Subtitle = subtitle,
+                TimestampUtc = DateTime.UtcNow
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Safe.LogThrottled(ex, "LocationService.ReverseGeocode");
+            return null;
+        }
+    }
+
+    private static string? FirstNonBlank(params string?[] candidates)
+    {
+        foreach (var c in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(c)) return c.Trim();
+        }
+        return null;
+    }
+
     private async Task<LocationCacheEntry?> TryGetIpLocationAsync(CancellationToken cancellationToken)
     {
         try
         {
             using var response = await _httpClient.GetAsync(
-                "http://ip-api.com/json/?fields=status,message,lat,lon,city,country",
+                "http://ip-api.com/json/?fields=status,message,lat,lon,city,regionName,country",
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken
             ).ConfigureAwait(false);
@@ -141,14 +249,17 @@ public sealed class LocationService
                 return null;
             }
 
-            if (ipData.Lat.HasValue && ipData.Lon.HasValue)
+            if (ipData.Lat.HasValue && ipData.Lon.HasValue && !IsPlaceholderCity(ipData.City))
             {
+                string city = ipData.City!.Trim();
+                string country = ipData.Country?.Trim() ?? string.Empty;
                 return new LocationCacheEntry
                 {
                     Latitude = Math.Round(ipData.Lat.Value, 4),
                     Longitude = Math.Round(ipData.Lon.Value, 4),
-                    City = ipData.City ?? "Local",
-                    Country = ipData.Country ?? string.Empty,
+                    City = city,
+                    Country = country,
+                    Subtitle = FormatLocationSubtitle(ipData.RegionName, country, city),
                     TimestampUtc = DateTime.UtcNow
                 };
             }
@@ -178,12 +289,14 @@ public sealed class LocationService
             if (geocoding?.Results != null && geocoding.Results.Count > 0)
             {
                 var first = geocoding.Results[0];
+                string country = first.Country?.Trim() ?? string.Empty;
                 return new LocationCacheEntry
                 {
                     Latitude = Math.Round(first.Latitude, 4),
                     Longitude = Math.Round(first.Longitude, 4),
                     City = first.Name,
-                    Country = first.Country ?? string.Empty,
+                    Country = country,
+                    Subtitle = FormatLocationSubtitle(first.Admin1, country, first.Name),
                     TimestampUtc = DateTime.UtcNow
                 };
             }

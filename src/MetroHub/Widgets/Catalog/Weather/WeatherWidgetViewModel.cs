@@ -36,7 +36,13 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
 
     // Observable UI properties
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCityName))]
+    [NotifyPropertyChangedFor(nameof(FullLocationDisplay))]
     private string _cityName = "Locating...";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FullLocationDisplay))]
+    private string _locationSubtitle = string.Empty;
 
     [ObservableProperty]
     private string _conditionText = "Updating...";
@@ -111,8 +117,24 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
     public bool IsFahrenheit => _settings.IsFahrenheit;
     public bool IsAutoLocation => _settings.IsAutoLocation;
     public string? CustomCity => _settings.CustomCity;
+    public string? CustomLocationSubtitle => _settings.CustomLocationSubtitle;
     public WeatherBackgroundStyle BackgroundStyle => _settings.BackgroundStyle;
     public bool IsAmbientGlowEnabled => _settings.BackgroundStyle == WeatherBackgroundStyle.AmbientGlow;
+    public bool HasCityName => !LocationService.IsPlaceholderCity(CityName);
+
+    public string FullLocationDisplay
+    {
+        get
+        {
+            string? city = !LocationService.IsPlaceholderCity(CityName)
+                ? CityName
+                : (!_settings.IsAutoLocation ? _settings.CustomCity : null);
+            string? sub = !string.IsNullOrWhiteSpace(LocationSubtitle)
+                ? LocationSubtitle
+                : (!_settings.IsAutoLocation ? _settings.CustomLocationSubtitle : null);
+            return LocationService.FormatFullLocation(city, sub);
+        }
+    }
 
     // Responsive sizing flags
     public bool IsWide => Model.SpanX <= 4 && Model.SpanY <= 2;
@@ -179,6 +201,10 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
                 }
 
                 OnPropertyChanged(nameof(IsFahrenheit));
+                OnPropertyChanged(nameof(IsAutoLocation));
+                OnPropertyChanged(nameof(CustomCity));
+                OnPropertyChanged(nameof(CustomLocationSubtitle));
+                OnPropertyChanged(nameof(FullLocationDisplay));
                 OnPropertyChanged(nameof(BackgroundStyle));
                 OnPropertyChanged(nameof(IsAmbientGlowEnabled));
                 if (!IsAmbientGlowEnabled)
@@ -274,29 +300,35 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
 
         _settings.IsAutoLocation = false;
         _settings.CustomCity = location.City;
+        _settings.CustomLocationSubtitle = string.IsNullOrWhiteSpace(location.Subtitle) ? null : location.Subtitle;
         _settings.CustomLatitude = location.Latitude;
         _settings.CustomLongitude = location.Longitude;
         SaveSettings();
 
         OnPropertyChanged(nameof(IsAutoLocation));
         OnPropertyChanged(nameof(CustomCity));
+        OnPropertyChanged(nameof(CustomLocationSubtitle));
+        OnPropertyChanged(nameof(FullLocationDisplay));
 
         await FetchWeatherCoreAsync(forceRefresh: true, token).ConfigureAwait(false);
         return true;
     }
 
-    public async Task<bool> SetCustomLocationAsync(string cityName, double latitude, double longitude, CancellationToken cancellationToken = default)
+    public async Task<bool> SetCustomLocationAsync(string cityName, double latitude, double longitude, string? subtitle = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(cityName)) return false;
 
         _settings.IsAutoLocation = false;
         _settings.CustomCity = cityName.Trim();
+        _settings.CustomLocationSubtitle = string.IsNullOrWhiteSpace(subtitle) ? null : subtitle.Trim();
         _settings.CustomLatitude = Math.Round(latitude, 4);
         _settings.CustomLongitude = Math.Round(longitude, 4);
         SaveSettings();
 
         OnPropertyChanged(nameof(IsAutoLocation));
         OnPropertyChanged(nameof(CustomCity));
+        OnPropertyChanged(nameof(CustomLocationSubtitle));
+        OnPropertyChanged(nameof(FullLocationDisplay));
 
         var token = _cts?.Token ?? cancellationToken;
         await FetchWeatherCoreAsync(forceRefresh: true, token).ConfigureAwait(false);
@@ -307,12 +339,15 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
     {
         _settings.IsAutoLocation = true;
         _settings.CustomCity = null;
+        _settings.CustomLocationSubtitle = null;
         _settings.CustomLatitude = null;
         _settings.CustomLongitude = null;
         SaveSettings();
 
         OnPropertyChanged(nameof(IsAutoLocation));
         OnPropertyChanged(nameof(CustomCity));
+        OnPropertyChanged(nameof(CustomLocationSubtitle));
+        OnPropertyChanged(nameof(FullLocationDisplay));
 
         var token = _cts?.Token ?? cancellationToken;
         await FetchWeatherCoreAsync(forceRefresh: true, token).ConfigureAwait(false);
@@ -325,8 +360,10 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
 
-        // If resume occurs after threshold (15 minutes), refresh immediately
-        if (_latestData == null || (DateTime.UtcNow - _lastFetchTime) >= ResumeThreshold)
+        // If resume occurs after threshold (15 minutes) or cached city was a placeholder, refresh immediately
+        if (_latestData == null ||
+            (DateTime.UtcNow - _lastFetchTime) >= ResumeThreshold ||
+            LocationService.IsPlaceholderCity(CityName))
         {
             FetchWeatherCoreAsync(forceRefresh: false, token).FireAndForget("WeatherWidgetViewModel.ResumeFetch");
         }
@@ -397,12 +434,14 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
             double lat;
             double lon;
             string city;
+            string subtitle;
 
             if (!_settings.IsAutoLocation && _settings.CustomLatitude.HasValue && _settings.CustomLongitude.HasValue)
             {
                 lat = _settings.CustomLatitude.Value;
                 lon = _settings.CustomLongitude.Value;
                 city = _settings.CustomCity ?? "Custom";
+                subtitle = _settings.CustomLocationSubtitle ?? string.Empty;
             }
             else
             {
@@ -410,10 +449,11 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
                 lat = loc.Latitude;
                 lon = loc.Longitude;
                 city = string.IsNullOrWhiteSpace(loc.City) ? "Local" : loc.City;
+                subtitle = !string.IsNullOrWhiteSpace(loc.Subtitle) ? loc.Subtitle : loc.Country;
             }
 
             // 2. Fetch Open-Meteo Data
-            var data = await _weatherService.FetchWeatherAsync(lat, lon, city, token).ConfigureAwait(false);
+            var data = await _weatherService.FetchWeatherAsync(lat, lon, city, subtitle, token).ConfigureAwait(false);
             if (token.IsCancellationRequested) return;
 
             if (data != null)
@@ -484,8 +524,24 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
         var hourly = entry.Forecast?.Hourly;
         var aqi = entry.AirQuality?.Current;
 
-        // City
-        CityName = entry.City;
+        // City & Region
+        if (!LocationService.IsPlaceholderCity(entry.City))
+        {
+            CityName = entry.City;
+            LocationSubtitle = !string.IsNullOrWhiteSpace(entry.LocationSubtitle)
+                ? entry.LocationSubtitle
+                : (!_settings.IsAutoLocation ? _settings.CustomLocationSubtitle ?? string.Empty : string.Empty);
+        }
+        else if (!_settings.IsAutoLocation && !string.IsNullOrWhiteSpace(_settings.CustomCity))
+        {
+            CityName = _settings.CustomCity!;
+            LocationSubtitle = _settings.CustomLocationSubtitle ?? string.Empty;
+        }
+        else
+        {
+            CityName = "Locating...";
+            LocationSubtitle = string.Empty;
+        }
 
         if (current != null)
         {

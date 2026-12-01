@@ -34,5 +34,7 @@ internal sealed record PhotonGeometry(
 
 internal sealed record PhotonProperties(
     [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("city")] string? City,
+    [property: JsonPropertyName("county")] string? County,
     [property: JsonPropertyName("state")] string? State,
     [property: JsonPropertyName("country")] string? Country);

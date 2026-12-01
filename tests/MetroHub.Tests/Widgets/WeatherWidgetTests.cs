@@ -135,4 +135,43 @@ public class WeatherWidgetTests
             Assert.Equal("85%", vm.PrecipitationProbabilityText);
         });
     }
+
+    [Fact]
+    public void WeatherWidget_CachedLocation_ExposesFullLocationAndHidesLegacyPlaceholders()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var cachePath = MetroHub.Core.Services.AppPaths.ResolveCacheFile("v1_weather_cache.json");
+            MetroHub.Core.Services.AppPaths.EnsureDirectory(cachePath);
+
+            var validEntry = new MetroHub.Widgets.Catalog.Weather.Services.WeatherCacheEntry
+            {
+                City = "Dallas",
+                LocationSubtitle = "Texas, United States",
+                Latitude = 32.78,
+                Longitude = -96.80,
+                TimestampUtc = System.DateTime.UtcNow
+            };
+            System.IO.File.WriteAllText(cachePath, System.Text.Json.JsonSerializer.Serialize(validEntry));
+
+            var tile = CreateTestTile();
+            using var vm = new WeatherWidgetViewModel(tile);
+            Assert.True(vm.HasCityName);
+            Assert.Equal("Dallas", vm.CityName);
+            Assert.Equal("Dallas, Texas, United States", vm.FullLocationDisplay);
+
+            var legacyEntry = new MetroHub.Widgets.Catalog.Weather.Services.WeatherCacheEntry
+            {
+                City = "My Location",
+                Latitude = 32.78,
+                Longitude = -96.80,
+                TimestampUtc = System.DateTime.UtcNow
+            };
+            System.IO.File.WriteAllText(cachePath, System.Text.Json.JsonSerializer.Serialize(legacyEntry));
+
+            using var legacyVm = new WeatherWidgetViewModel(tile);
+            Assert.False(legacyVm.HasCityName);
+            Assert.Equal(string.Empty, legacyVm.FullLocationDisplay);
+        });
+    }
 }

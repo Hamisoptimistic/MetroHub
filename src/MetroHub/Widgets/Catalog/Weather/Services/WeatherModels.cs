@@ -11,6 +11,7 @@ public sealed class LocationCacheEntry
     public double Longitude { get; set; }
     public string City { get; set; } = string.Empty;
     public string Country { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
 }
 
 public sealed class WeatherCacheEntry
@@ -19,6 +20,7 @@ public sealed class WeatherCacheEntry
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public string City { get; set; } = string.Empty;
+    public string LocationSubtitle { get; set; } = string.Empty;
     public OpenMeteoForecastResponse? Forecast { get; set; }
     public OpenMeteoAirQualityResponse? AirQuality { get; set; }
 }
@@ -39,6 +41,9 @@ public sealed class IpApiResponse
 
     [JsonPropertyName("city")]
     public string? City { get; set; }
+
+    [JsonPropertyName("regionName")]
+    public string? RegionName { get; set; }
 
     [JsonPropertyName("country")]
     public string? Country { get; set; }

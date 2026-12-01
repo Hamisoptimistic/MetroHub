@@ -187,5 +187,23 @@ public class WeatherLocationServiceTests
         Assert.NotNull(matchingResult);
         Assert.Equal("London", matchingResult.City);
     }
+
+    [Theory]
+    [InlineData("Dallas", "Texas, United States", "Dallas, Texas, United States")]
+    [InlineData("Singapore", "Singapore", "Singapore")]
+    [InlineData("My Location", "United States", "")]
+    [InlineData("Locating...", "", "")]
+    public void FormatFullLocation_FormatsAndFiltersPlaceholders(string city, string subtitle, string expected)
+    {
+        Assert.Equal(expected, LocationService.FormatFullLocation(city, subtitle));
+    }
+
+    [Fact]
+    public void FormatLocationSubtitle_DeduplicatesRegionAndCountry()
+    {
+        Assert.Equal("Texas, United States", LocationService.FormatLocationSubtitle("Texas", "United States", "Dallas"));
+        Assert.Equal("Singapore", LocationService.FormatLocationSubtitle("Singapore", "Singapore", "Singapore City"));
+        Assert.Equal("Japan", LocationService.FormatLocationSubtitle("Tokyo", "Japan", "Tokyo"));
+    }
 }
 

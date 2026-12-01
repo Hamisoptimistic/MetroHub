@@ -4,7 +4,9 @@
                      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                      xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
                      xmlns:dialogs="clr-namespace:MetroHub.Presentation.Dialogs"
-                     Title="Change Location">
+                     Title="Change Location"
+                     Width="620"
+                     Height="420">
 
     <dialogs:MetroDialog.SidebarContent>
         <Image Source="/Assets/Weather/Glassmorphic/cloudy-and-rainny.png"
@@ -17,27 +19,25 @@
     </dialogs:MetroDialog.SidebarContent>
 
     <Window.Resources>
-
         <Style x:Key="SuggestionListBoxItemStyle" TargetType="ListBoxItem">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Padding" Value="10,6,10,6" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
                         <Border x:Name="ItemBorder"
                                 Background="Transparent"
-                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                Margin="2,1,2,1"
                                 Padding="{TemplateBinding Padding}">
-                            <ContentPresenter />
+                            <ContentPresenter HorizontalAlignment="Stretch" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#1CFFFFFF" />
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource FluentHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#2AFFFFFF" />
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -46,105 +46,119 @@
         </Style>
 
         <DataTemplate x:Key="SuggestionItemTemplate">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Name}"
-                           FontSize="{DynamicResource TypeBodyFontSize}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="1"
-                           Text="{Binding DisplaySubtitle}"
-                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                           FontWeight="Normal"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           VerticalAlignment="Center"
-                           Margin="8,0,0,0"
-                           TextTrimming="CharacterEllipsis" />
-            </Grid>
+            <Border BorderThickness="0,0,0,1"
+                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                    Background="Transparent"
+                    Padding="12,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Name}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding DisplaySubtitle}"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontWeight="Normal"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               MaxWidth="260"
+                               Margin="12,0,0,0"
+                               TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </Border>
         </DataTemplate>
     </Window.Resources>
 
     <!-- Dark Obsidian Form Content Slot -->
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Body Inputs -->
-        <StackPanel Grid.Row="0" VerticalAlignment="Top">
-            <TextBlock Text="City Name"
+        <!-- Search Input Box with Inline Watermark & Spinner -->
+        <Grid Grid.Row="0">
+            <TextBox x:Name="WeatherCityInput"
+                     controls:InputHelper.Icon="Search24"
+                     Padding="0,0,28,0"
+                     PreviewKeyDown="OnWeatherInputPreviewKeyDown"
+                     TextChanged="OnWeatherInputTextChanged" />
+            <TextBlock x:Name="WeatherSearchWatermark"
+                       Text="City, region, or country"
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        FontWeight="Normal"
                        Foreground="{DynamicResource TextSecondaryBrush}"
-                       Margin="0,0,0,6" />
+                       IsHitTestVisible="False"
+                       VerticalAlignment="Center"
+                       Margin="34,0,28,0" />
+            <ui:ProgressRing x:Name="WeatherActionSpinner"
+                             Width="14"
+                             Height="14"
+                             IsIndeterminate="True"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Center"
+                             Margin="0,0,10,0"
+                             Visibility="Collapsed" />
+        </Grid>
 
+        <!-- Inline Embedded Results List -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource WidgetDividerBrush}"
+                BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource ControlCornerRadius}"
+                ClipToBounds="True"
+                Margin="0,8,0,0">
             <Grid>
-                <TextBox x:Name="WeatherCityInput"
-                         controls:InputHelper.Icon="Search24"
-                         PreviewKeyDown="OnWeatherInputPreviewKeyDown"
-                         TextChanged="OnWeatherInputTextChanged" />
+                <ListBox x:Name="WeatherSuggestionsList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         controls:AutoHideScrollBehavior.IsEnabled="True"
+                         ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
+                         ItemTemplate="{StaticResource SuggestionItemTemplate}"
+                         SelectionChanged="OnSuggestionsSelectionChanged"
+                         MouseDoubleClick="OnSuggestionListDoubleClick"
+                         PreviewKeyDown="OnSuggestionsListPreviewKeyDown" />
 
-                <Popup x:Name="WeatherSuggestionsPopup"
-                       PlacementTarget="{Binding ElementName=WeatherCityInput}"
-                       Placement="Bottom"
-                       VerticalOffset="-1"
-                       HorizontalOffset="0"
-                       StaysOpen="False"
-                       IsOpen="False"
-                       AllowsTransparency="True"
-                       PopupAnimation="Fade">
-                    <Border Width="{Binding ActualWidth, ElementName=WeatherCityInput}"
-                            Background="#232323"
-                            BorderBrush="#40FFFFFF"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource ContextMenuCornerRadius}">
-                        <ListBox x:Name="WeatherSuggestionsList"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Padding="0,2,0,2"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 controls:AutoHideScrollBehavior.IsEnabled="True"
-                                 MaxHeight="172"
-                                 ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
-                                 ItemTemplate="{StaticResource SuggestionItemTemplate}"
-                                 PreviewMouseLeftButtonUp="OnSuggestionListMouseUp"
-                                 PreviewKeyDown="OnSuggestionsListPreviewKeyDown" />
-                    </Border>
-                </Popup>
-            </Grid>
-
-            <Grid Margin="0,6,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <ui:ProgressRing x:Name="WeatherActionSpinner"
-                                 Grid.Column="0"
-                                 Width="14" Height="14"
-                                 IsIndeterminate="True"
-                                 Visibility="Collapsed"
-                                 Margin="0,0,6,0"
-                                 VerticalAlignment="Center" />
-                <TextBlock x:Name="WeatherStatusMessage"
-                           Grid.Column="1"
+                <TextBlock x:Name="WeatherPlaceholderText"
+                           Text=""
                            FontSize="{DynamicResource TypeBodyFontSize}"
                            FontWeight="Normal"
-                           Foreground="{DynamicResource StatusErrorBrush}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
                            TextWrapping="Wrap"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="24,16"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Visibility="Collapsed" />
+                           IsHitTestVisible="False"
+                           Visibility="Visible" />
             </Grid>
-        </StackPanel>
+        </Border>
+
+        <!-- Inline Status / Validation Message -->
+        <TextBlock x:Name="WeatherStatusMessage"
+                   Grid.Row="2"
+                   FontSize="{DynamicResource TypeBodyFontSize}"
+                   FontWeight="Normal"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Margin="0,6,0,0"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed" />
 
         <!-- Fixed Action Footer -->
-        <Grid Grid.Row="1" Margin="0,16,0,0" MinHeight="34">
+        <Grid Grid.Row="3" Margin="0,14,0,0" MinHeight="34">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
