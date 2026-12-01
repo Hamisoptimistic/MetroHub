@@ -55,7 +55,6 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         _selectedLocation = null;
 
         WeatherCityInput.Text = string.Empty;
-        WeatherSearchWatermark.Visibility = Visibility.Visible;
         ResetResults(GetIdlePlaceholderText());
         _suppressSearch = false;
 
@@ -80,7 +79,6 @@ public sealed partial class WeatherLocationDialog : MetroDialog
         try
         {
             var raw = WeatherCityInput.Text;
-            WeatherSearchWatermark.Visibility = string.IsNullOrEmpty(raw) ? Visibility.Visible : Visibility.Collapsed;
             WeatherStatusMessage.Visibility = Visibility.Collapsed;
             if (_suppressSearch) return;
 

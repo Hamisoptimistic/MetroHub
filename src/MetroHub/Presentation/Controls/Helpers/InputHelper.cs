@@ -22,6 +22,27 @@ public static class InputHelper
             typeof(InputHelper),
             new FrameworkPropertyMetadata(false));
 
+    public static readonly DependencyProperty PlaceholderProperty =
+        DependencyProperty.RegisterAttached(
+            "Placeholder",
+            typeof(string),
+            typeof(InputHelper),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnPlaceholderChanged));
+
+    public static readonly DependencyProperty HasPlaceholderProperty =
+        DependencyProperty.RegisterAttached(
+            "HasPlaceholder",
+            typeof(bool),
+            typeof(InputHelper),
+            new FrameworkPropertyMetadata(false));
+
+    public static readonly DependencyProperty IsBorderlessProperty =
+        DependencyProperty.RegisterAttached(
+            "IsBorderless",
+            typeof(bool),
+            typeof(InputHelper),
+            new FrameworkPropertyMetadata(false));
+
     public static SymbolRegular? GetIcon(DependencyObject obj) =>
         (SymbolRegular?)obj.GetValue(IconProperty);
 
@@ -34,8 +55,31 @@ public static class InputHelper
     public static void SetHasIcon(DependencyObject obj, bool value) =>
         obj.SetValue(HasIconProperty, value);
 
+    public static string? GetPlaceholder(DependencyObject obj) =>
+        (string?)obj.GetValue(PlaceholderProperty);
+
+    public static void SetPlaceholder(DependencyObject obj, string? value) =>
+        obj.SetValue(PlaceholderProperty, value);
+
+    public static bool GetHasPlaceholder(DependencyObject obj) =>
+        (bool)obj.GetValue(HasPlaceholderProperty);
+
+    public static void SetHasPlaceholder(DependencyObject obj, bool value) =>
+        obj.SetValue(HasPlaceholderProperty, value);
+
+    public static bool GetIsBorderless(DependencyObject obj) =>
+        (bool)obj.GetValue(IsBorderlessProperty);
+
+    public static void SetIsBorderless(DependencyObject obj, bool value) =>
+        obj.SetValue(IsBorderlessProperty, value);
+
     private static void OnIconChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         SetHasIcon(d, e.NewValue is SymbolRegular);
+    }
+
+    private static void OnPlaceholderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        SetHasPlaceholder(d, !string.IsNullOrEmpty(e.NewValue as string));
     }
 }

@@ -395,4 +395,84 @@ public class XamlViewSanityTests
             }
         });
     }
+
+    [Fact]
+    public void MetroInputStyle_PlaceholderAlignsCleanlyPastCaret_WithoutOverlap()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            static TextBox MakeInput(bool withIcon, bool borderless)
+            {
+                var tb = new TextBox
+                {
+                    Width = 260,
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Padding = borderless ? new Thickness(10, 0, 10, 0) : new Thickness(0),
+                };
+                InputHelper.SetPlaceholder(tb, "Category name...");
+                InputHelper.SetIsBorderless(tb, borderless);
+                if (withIcon)
+                {
+                    InputHelper.SetIcon(tb, Wpf.Ui.Controls.SymbolRegular.Search24);
+                }
+                return tb;
+            }
+
+            var inputs = new[]
+            {
+                MakeInput(withIcon: false, borderless: false),
+                MakeInput(withIcon: true, borderless: false),
+                MakeInput(withIcon: false, borderless: true)
+            };
+
+            var panel = new StackPanel();
+            foreach (var tb in inputs) panel.Children.Add(tb);
+
+            var host = new Window
+            {
+                Width = 300,
+                Height = 160,
+                WindowStyle = WindowStyle.None,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Left = -20000,
+                Top = -20000,
+                Content = panel
+            };
+
+            try
+            {
+                host.Show();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                panel.UpdateLayout();
+
+                foreach (var tb in inputs)
+                {
+                    tb.ApplyTemplate();
+                    tb.UpdateLayout();
+
+                    var placeholder = tb.Template.FindName("PART_Placeholder", tb) as TextBlock;
+                    Assert.NotNull(placeholder);
+                    Assert.Equal(Visibility.Visible, placeholder.Visibility);
+
+                    Rect caretRect = tb.GetRectFromCharacterIndex(0);
+                    double placeholderLeft = placeholder.TransformToAncestor(tb).Transform(new Point(0, 0)).X;
+
+                    Assert.False(double.IsInfinity(caretRect.Left));
+                    Assert.True(placeholderLeft >= caretRect.Right,
+                        $"Placeholder left ({placeholderLeft:F2}) overlaps caret right ({caretRect.Right:F2})");
+                    Assert.True(placeholderLeft - caretRect.Right <= 4.0,
+                        $"Placeholder gap ({placeholderLeft - caretRect.Right:F2}px) is too wide");
+
+                    tb.Text = "Ambient";
+                    tb.UpdateLayout();
+                    Assert.Equal(Visibility.Collapsed, placeholder.Visibility);
+                }
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
 }

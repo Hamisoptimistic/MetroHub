@@ -84,21 +84,14 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Search Input Box with Inline Watermark & Spinner -->
+        <!-- Search Input Box with Built-In Placeholder & Spinner -->
         <Grid Grid.Row="0">
             <TextBox x:Name="WeatherCityInput"
                      controls:InputHelper.Icon="Search24"
+                     controls:InputHelper.Placeholder="City, region, or country"
                      Padding="0,0,28,0"
                      PreviewKeyDown="OnWeatherInputPreviewKeyDown"
                      TextChanged="OnWeatherInputTextChanged" />
-            <TextBlock x:Name="WeatherSearchWatermark"
-                       Text="City, region, or country"
-                       FontSize="{DynamicResource TypeBodyFontSize}"
-                       FontWeight="Normal"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       IsHitTestVisible="False"
-                       VerticalAlignment="Center"
-                       Margin="34,0,28,0" />
             <ui:ProgressRing x:Name="WeatherActionSpinner"
                              Width="14"
                              Height="14"

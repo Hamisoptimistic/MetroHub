@@ -176,7 +176,6 @@ public sealed partial class RadioStationDialog : MetroDialog
         RadioCategoriesPanel.Visibility = Visibility.Collapsed;
 
         RadioSearchInput.Text = string.Empty;
-        RadioSearchWatermark.Visibility = Visibility.Visible;
         RadioSearchResults.Clear();
         RadioSearchPlaceholderText.Text = "Start typing to find a station";
         RadioSearchPlaceholderText.Visibility = Visibility.Visible;
@@ -341,7 +340,6 @@ public sealed partial class RadioStationDialog : MetroDialog
     {
         _previewController.Stop();
         string query = RadioSearchInput.Text;
-        RadioSearchWatermark.Visibility = string.IsNullOrEmpty(query) ? Visibility.Visible : Visibility.Collapsed;
         RadioSearchStatusMessage.Visibility = Visibility.Collapsed;
 
         CancelPendingSearch();
@@ -967,10 +965,7 @@ public sealed partial class RadioStationDialog : MetroDialog
     private void OnNewCategoryTextBoxTextChanged(object sender, TextChangedEventArgs e)
     {
         if (AddCategoryButton == null || NewCategoryNameTextBox == null) return;
-        bool hasText = !string.IsNullOrWhiteSpace(NewCategoryNameTextBox.Text);
-        AddCategoryButton.SetResourceReference(
-            FrameworkElement.StyleProperty,
-            hasText ? "AccentButtonStyle" : "DefaultButtonStyle");
+        AddCategoryButton.Tag = !string.IsNullOrWhiteSpace(NewCategoryNameTextBox.Text) ? "Active" : null;
     }
 
     private void OnNewCategoryTextBoxKeyDown(object sender, KeyEventArgs e)

@@ -342,7 +342,7 @@
                             BorderBrush="#28FFFFFF"
                             BorderThickness="1"
                             CornerRadius="{DynamicResource ControlCornerRadius}">
-                        <Grid Margin="10,0,10,0">
+                        <Grid x:Name="InputGrid" Margin="10,0,10,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -355,19 +355,44 @@
                                            VerticalAlignment="Center"
                                            Margin="0,0,8,0"
                                            Visibility="Collapsed" />
-                            <ScrollViewer x:Name="PART_ContentHost"
-                                          Grid.Column="1"
-                                          VerticalAlignment="Center"
-                                          Focusable="False"
-                                          Margin="{TemplateBinding Padding}"
-                                          HorizontalScrollBarVisibility="Hidden"
-                                          VerticalScrollBarVisibility="Hidden" />
+                            <Grid Grid.Column="1">
+                                <ScrollViewer x:Name="PART_ContentHost"
+                                              Style="{x:Null}"
+                                              Padding="0"
+                                              Margin="0"
+                                              VerticalAlignment="Center"
+                                              Focusable="False"
+                                              HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollBarVisibility="Hidden" />
+                                <Border Padding="{TemplateBinding Padding}"
+                                        IsHitTestVisible="False">
+                                    <TextBlock x:Name="PART_Placeholder"
+                                               Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=(controls:InputHelper.Placeholder)}"
+                                               FontFamily="{TemplateBinding FontFamily}"
+                                               FontSize="{TemplateBinding FontSize}"
+                                               FontWeight="{TemplateBinding FontWeight}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Opacity="0.80"
+                                               Margin="2,0,0,0"
+                                               VerticalAlignment="Center"
+                                               HorizontalAlignment="Left"
+                                               TextTrimming="CharacterEllipsis"
+                                               Visibility="Collapsed" />
+                                </Border>
+                            </Grid>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="controls:InputHelper.HasIcon" Value="True">
                             <Setter TargetName="PrefixIcon" Property="Visibility" Value="Visible" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="controls:InputHelper.HasPlaceholder" Value="True" />
+                                <Condition Property="Text" Value="" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="PART_Placeholder" Property="Visibility" Value="Visible" />
+                        </MultiTrigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="BoxBorder" Property="Background" Value="#1CFFFFFF" />
                             <Setter TargetName="BoxBorder" Property="BorderBrush" Value="#45FFFFFF" />
@@ -377,6 +402,13 @@
                             <Setter TargetName="BoxBorder" Property="Background" Value="#22FFFFFF" />
                             <Setter TargetName="BoxBorder" Property="BorderBrush" Value="#65FFFFFF" />
                             <Setter TargetName="PrefixIcon" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            <Setter TargetName="PART_Placeholder" Property="Opacity" Value="0.60" />
+                        </Trigger>
+                        <Trigger Property="controls:InputHelper.IsBorderless" Value="True">
+                            <Setter TargetName="BoxBorder" Property="Background" Value="Transparent" />
+                            <Setter TargetName="BoxBorder" Property="BorderBrush" Value="Transparent" />
+                            <Setter TargetName="BoxBorder" Property="BorderThickness" Value="0" />
+                            <Setter TargetName="InputGrid" Property="Margin" Value="0" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="BoxBorder" Property="Opacity" Value="0.35" />
