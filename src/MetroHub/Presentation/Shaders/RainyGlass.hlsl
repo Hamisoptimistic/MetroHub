@@ -1,10 +1,10 @@
 // RainyGlass.hlsl - Organic "Heartfelt" (ltffzl) Rain-on-Glass Backdrop Shader
-// Restores full meandering droplet trails and metaball merging at a natural window scale,
-// using unclipped heightfield gradients (no hollow rings/coins) and a smooth Gaussian bokeh smudge.
+// Uses s0 (sharp wallpaper) + s1 (pre-blurred wallpaper) for 2-tap glass smudge with unchanged drop physics.
 
-sampler2D InputSampler : register(s0);
+sampler2D InputSampler   : register(s0);
+sampler2D BlurredSampler : register(s1);
 float4 FrameState   : register(c0); // X=Time (Bounded Modulo), Y=AspectRatio
-float4 EffectParams : register(c1); // X=Speed (0.85), Y=RainDensity (1.0), Z=BlurScale (1.0), W=Unused
+float4 EffectParams : register(c1); // X=Speed (0.85), Y=RainDensity (1.0), Z=BlurScale (1.0), W=HasBlurredSampler (1.0/0.0)
 
 float N21(float2 p)
 {
@@ -119,75 +119,6 @@ float3 Drops(float2 uv, float t, float l0, float l1, float l2)
     return float3(mask, trail, raw);
 }
 
-// Smooth 21-tap Gaussian-weighted multi-ring bokeh blur (1 tap inside drops and cleared trails).
-float3 SampleSmudgeBlur(float2 uv, float blurRadius, float aspect)
-{
-    float2 centerUv = clamp(uv, 0.002, 0.998);
-    float3 sum = tex2D(InputSampler, centerUv).rgb;
-    if (blurRadius <= 0.0004)
-    {
-        return sum;
-    }
-
-    float2 scale = float2(blurRadius / max(aspect, 0.5), blurRadius);
-    float weightSum = 1.0;
-
-    // Ring 1 (4 taps at 0.28r, diagonal)
-    static const float2 r1[4] =
-    {
-        float2( 0.198,  0.198),
-        float2(-0.198,  0.198),
-        float2(-0.198, -0.198),
-        float2( 0.198, -0.198)
-    };
-
-    // Ring 2 (8 taps at 0.62r)
-    static const float2 r2[8] =
-    {
-        float2( 0.620,  0.000),
-        float2( 0.438,  0.438),
-        float2( 0.000,  0.620),
-        float2(-0.438,  0.438),
-        float2(-0.620,  0.000),
-        float2(-0.438, -0.438),
-        float2( 0.000, -0.620),
-        float2( 0.438, -0.438)
-    };
-
-    // Ring 3 (8 taps at 1.0r, staggered 22.5 deg)
-    static const float2 r3[8] =
-    {
-        float2( 0.924,  0.383),
-        float2( 0.383,  0.924),
-        float2(-0.383,  0.924),
-        float2(-0.924,  0.383),
-        float2(-0.924, -0.383),
-        float2(-0.383, -0.924),
-        float2( 0.383, -0.924),
-        float2( 0.924, -0.383)
-    };
-
-    for (int i = 0; i < 4; i++)
-    {
-        sum += tex2D(InputSampler, clamp(uv + r1[i] * scale, 0.002, 0.998)).rgb * 0.85;
-        weightSum += 0.85;
-    }
-
-    for (int j = 0; j < 8; j++)
-    {
-        sum += tex2D(InputSampler, clamp(uv + r2[j] * scale, 0.002, 0.998)).rgb * 0.60;
-        weightSum += 0.60;
-    }
-
-    for (int k = 0; k < 8; k++)
-    {
-        sum += tex2D(InputSampler, clamp(uv + r3[k] * scale, 0.002, 0.998)).rgb * 0.30;
-        weightSum += 0.30;
-    }
-
-    return sum / weightSum;
-}
-
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
     float aspect = FrameState.y > 0.1 ? FrameState.y : 1.7777778;
@@ -216,10 +147,17 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     // Organic low-frequency steam smudges on glass; drops & wiped wakes clear to crystal sharp (0 blur).
     float steamPatch = lerp(0.68, 1.08, ValueNoise(dropUv * 1.2 + float2(t * 0.015, 0.0)));
     float clearFactor = saturate(max(c.x, c.y * 1.15));
-    float maxBlur = lerp(0.016, 0.025, rainAmount) * blurScale * steamPatch;
-    float focus = maxBlur * (1.0 - clearFactor);
+    float blurBlend = saturate(steamPatch * rainAmount * blurScale) * (1.0 - clearFactor);
 
-    float3 col = SampleSmudgeBlur(uv + n, focus, aspect);
+    float2 sampleUv = clamp(uv + n, 0.002, 0.998);
+    float3 sharpCol = tex2D(InputSampler, sampleUv).rgb;
+    float3 col = sharpCol;
+
+    if (EffectParams.w > 0.5 && blurBlend > 0.002)
+    {
+        float3 blurCol = tex2D(BlurredSampler, sampleUv).rgb;
+        col = lerp(sharpCol, blurCol, blurBlend);
+    }
 
     return float4(saturate(col), 1.0);
 }

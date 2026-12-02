@@ -13,6 +13,7 @@ public sealed class AppSettings
     public double WallpaperDimOpacity { get; set; } = 0.70; // 0.50 (Light), 0.70 (Balanced), 0.85 (Heavy)
     public bool WallpaperParallax { get; set; } = true;
     public string WallpaperEffect { get; set; } = "None"; // None, Starfield, CyberTunnel, FluidWaves, etc.
+    public string WallpaperOverlayEffect { get; set; } = "None"; // None, RainyGlass, etc. (applied over static/daily/custom wallpapers)
     
     public bool LaunchAtStartup { get; set; }
     public bool StartMinimized { get; set; }

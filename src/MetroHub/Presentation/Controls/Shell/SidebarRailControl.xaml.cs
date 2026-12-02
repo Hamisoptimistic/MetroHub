@@ -782,30 +782,43 @@ public sealed partial class SidebarRailControl : UserControl, ISidebarShortcutSt
         ShortcutsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    internal static IReadOnlyList<ProcessStartInfo> CreateTerminalStartInfos(string folder)
+    {
+        string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        // Double a remaining trailing backslash (drive root like E:\) so Win32 quoting does not escape the closing quote.
+        string safeDir = fullPath.EndsWith('\\') ? fullPath + "\\" : fullPath;
+        string psEscaped = fullPath.Replace("'", "''", StringComparison.Ordinal);
+
+        return
+        [
+            new ProcessStartInfo("wt.exe", $"-d \"{safeDir}\"") { WorkingDirectory = fullPath, UseShellExecute = true },
+            new ProcessStartInfo("powershell.exe", $"-NoExit -Command \"Set-Location -LiteralPath '{psEscaped}'\"") { WorkingDirectory = fullPath, UseShellExecute = true },
+            new ProcessStartInfo("cmd.exe", $"/K cd /d \"{safeDir}\"") { WorkingDirectory = fullPath, UseShellExecute = true }
+        ];
+    }
+
     private void OnOpenInTerminalClick(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem menuItem && GetShortcutFromMenuItem(menuItem) is SidebarShortcutItem item)
+        if (sender is not MenuItem menuItem || GetShortcutFromMenuItem(menuItem) is not SidebarShortcutItem item)
         {
-            string folder = item.Target;
-            if (Directory.Exists(folder))
+            return;
+        }
+
+        if (!Directory.Exists(item.Target))
+        {
+            return;
+        }
+
+        foreach (ProcessStartInfo psi in CreateTerminalStartInfos(item.Target))
+        {
+            try
             {
-                try
-                {
-                    Process.Start(new ProcessStartInfo("wt.exe") { WorkingDirectory = folder, UseShellExecute = true });
-                }
-                catch (Exception ex)
-                {
-                    Safe.Ignore(ex, "SidebarRailControl.OpenTerminalInFolder.wt");
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo("powershell.exe", "-NoExit") { WorkingDirectory = folder, UseShellExecute = true });
-                    }
-                    catch (Exception pEx)
-                    {
-                        Safe.Ignore(pEx, "SidebarRailControl.OpenTerminalInFolder.powershell");
-                        Process.Start(new ProcessStartInfo("cmd.exe", "/K") { WorkingDirectory = folder, UseShellExecute = true });
-                    }
-                }
+                Process.Start(psi);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, $"SidebarRailControl.OpenTerminalInFolder.{psi.FileName}");
             }
         }
     }

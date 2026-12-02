@@ -124,9 +124,11 @@ public sealed class BackdropShaderDriver : IDisposable
         _smoothedMouseY = 0.5;
         UpdateAspectRatio();
 
-        _window.PreviewMouseLeftButtonDown += OnWindowMouseDown;
-        _window.PreviewMouseLeftButtonUp -= OnWindowMouseUp;
-        _window.PreviewMouseLeftButtonUp += OnWindowMouseUp;
+        if (effect.HasFeature(ShaderFeatures.PaletteCycle | ShaderFeatures.DragYaw))
+        {
+            _window.PreviewMouseLeftButtonDown += OnWindowMouseDown;
+            _window.PreviewMouseLeftButtonUp += OnWindowMouseUp;
+        }
 
         UpdateDriverState();
     }
@@ -162,13 +164,12 @@ public sealed class BackdropShaderDriver : IDisposable
             return;
         }
 
-        if (string.Equals(_activeEffect.ShaderName, "WaterCaustics", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(_activeEffect.ShaderName, "NeonClock", StringComparison.OrdinalIgnoreCase))
+        if (_activeEffect.HasFeature(ShaderFeatures.PaletteCycle))
         {
             _activeEffect.CyclePalette(6);
         }
 
-        if (_activeEffect.ShaderName.StartsWith("Planet", StringComparison.OrdinalIgnoreCase))
+        if (_activeEffect.HasFeature(ShaderFeatures.DragYaw))
         {
             _isDraggingPlanet = true;
             _lastDragPoint = e.GetPosition(_window);
@@ -312,6 +313,21 @@ public sealed class BackdropShaderDriver : IDisposable
         double timeOfDaySeconds = DateTime.Now.TimeOfDay.TotalSeconds;
         _activeEffect.FrameState = new Point4D(time, _aspectRatio, timeOfDaySeconds, DateTime.UtcNow.TimeOfDay.TotalSeconds);
 
+        if (_activeEffect.HasFeature(ShaderFeatures.MouseState))
+        {
+            UpdateMouseState();
+        }
+
+        if (_activeEffect.HasFeature(ShaderFeatures.DropArray))
+        {
+            UpdateInkTrail(elapsedSeconds, _aspectRatio);
+        }
+    }
+
+    private void UpdateMouseState()
+    {
+        if (_activeEffect == null) return;
+
         try
         {
             Point mousePos = System.Windows.Input.Mouse.GetPosition(_window);
@@ -387,11 +403,6 @@ public sealed class BackdropShaderDriver : IDisposable
         {
             Safe.LogThrottled(ex, "BackdropShaderDriver.Tick");
             // Non-critical fallback if mouse position cannot be queried
-        }
-
-        if (string.Equals(_activeEffect.ShaderName, "Ink", StringComparison.OrdinalIgnoreCase))
-        {
-            UpdateInkTrail(elapsedSeconds, _aspectRatio);
         }
     }
 

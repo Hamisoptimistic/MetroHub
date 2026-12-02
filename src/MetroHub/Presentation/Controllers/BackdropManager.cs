@@ -42,6 +42,8 @@ public sealed class BackdropManager : IDisposable
     private string? _currentLoadedWallpaperPath;
     private CancellationTokenSource? _wallpaperCts;
     private TranslateTransform? _hostTranslateTransform;
+    private BitmapSource? _blurredCacheSource;
+    private ImageBrush? _blurredCacheBrush;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -260,6 +262,7 @@ public sealed class BackdropManager : IDisposable
     {
         if (_wallpaperVideo == null) return;
         try { _wallpaperVideo.BeginAnimation(UIElement.OpacityProperty, null); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Opacity"); }
+        try { _wallpaperVideo.Effect = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Effect"); }
         try { _wallpaperVideo.Stop(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Stop"); }
         try { _wallpaperVideo.Source = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Source"); }
         try { _wallpaperVideo.Close(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Close"); }
@@ -418,6 +421,7 @@ public sealed class BackdropManager : IDisposable
                         ResetCustomWallpaperHost(resetVideoTransform: false);
                         _customWallpaperHost.Visibility = Visibility.Visible;
                         UpdateWallpaperParallax();
+                        ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
                         return;
                     }
 
@@ -436,6 +440,7 @@ public sealed class BackdropManager : IDisposable
                         _wallpaperVideo.Visibility = Visibility.Visible;
                         _customWallpaperHost.Visibility = Visibility.Visible;
                         UpdateWallpaperParallax();
+                        ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
                         _wallpaperVideo.Play();
                     }
                     catch (Exception ex)
@@ -461,8 +466,8 @@ public sealed class BackdropManager : IDisposable
                     _wallpaperImage.Opacity = 1.0;
                     _wallpaperImage.Visibility = Visibility.Visible;
                     _customWallpaperHost.Visibility = Visibility.Visible;
-                    AttachWallpaperLayerCache();
                     UpdateWallpaperParallax();
+                    ApplyWallpaperOverlayEffect(_wallpaperImage, settings);
                     return;
                 }
 
@@ -484,8 +489,8 @@ public sealed class BackdropManager : IDisposable
                     _wallpaperImage.Source = bmp;
                     _wallpaperImage.Visibility = Visibility.Visible;
                     _customWallpaperHost.Visibility = Visibility.Visible;
-                    AttachWallpaperLayerCache();
                     UpdateWallpaperParallax();
+                    ApplyWallpaperOverlayEffect(_wallpaperImage, settings);
 
                     // Fade in the cached host layer so GPU texture isn't re-baked during animation
                     var anim = new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200));
@@ -551,6 +556,177 @@ public sealed class BackdropManager : IDisposable
     public static bool SupportsParallax(string? backdropType) =>
         IsStaticWallpaper(backdropType);
 
+    public static bool SupportsOverlayEffects(string? backdropType) =>
+        IsStaticWallpaper(backdropType);
+
+    private void ApplyWallpaperOverlayEffect(FrameworkElement targetElement, AppSettings settings)
+    {
+        if (!ReferenceEquals(targetElement, _wallpaperImage) && _wallpaperImage != null)
+        {
+            _wallpaperImage.Effect = null;
+        }
+        if (!ReferenceEquals(targetElement, _wallpaperVideo) && _wallpaperVideo != null)
+        {
+            _wallpaperVideo.Effect = null;
+        }
+
+        if (MetroShaderEffect.TryCreateOverlayEffect(settings.WallpaperOverlayEffect) is { } effect &&
+            (BackdropShaderDriver.IsHardwareAccelerated || _shaderDriver.BypassHardwareTierCheck))
+        {
+            // Animated effects must bypass BitmapCache so WPF does not re-bake an offscreen texture every frame.
+            ClearWallpaperLayerCache();
+
+            ImageBrush? blurredBrush = targetElement is Image img && img.Source is BitmapSource src
+                ? GetOrCreateBlurredBackdropBrush(src)
+                : null;
+            var targetParams = new System.Windows.Media.Media3D.Point4D(
+                effect.EffectParams.X,
+                effect.EffectParams.Y,
+                effect.EffectParams.Z,
+                blurredBrush != null ? 1.0 : 0.0);
+
+            if (targetElement.Effect is MetroShaderEffect active &&
+                string.Equals(active.ShaderName, effect.ShaderName, StringComparison.OrdinalIgnoreCase))
+            {
+                active.EffectParams = targetParams;
+                if (!ReferenceEquals(active.NightInput, blurredBrush))
+                {
+                    active.NightInput = blurredBrush;
+                }
+                _shaderDriver.Attach(active);
+                return;
+            }
+
+            effect.EffectParams = targetParams;
+            effect.NightInput = blurredBrush;
+            targetElement.Effect = effect;
+            _shaderDriver.Attach(effect);
+            return;
+        }
+
+        _shaderDriver.Detach();
+        targetElement.Effect = null;
+        if (ReferenceEquals(targetElement, _wallpaperImage))
+        {
+            AttachWallpaperLayerCache();
+        }
+    }
+
+    private ImageBrush? GetOrCreateBlurredBackdropBrush(BitmapSource source)
+    {
+        if (ReferenceEquals(_blurredCacheSource, source) && _blurredCacheBrush != null)
+        {
+            return _blurredCacheBrush;
+        }
+
+        try
+        {
+            const int targetMaxWidth = 240;
+            BitmapSource scaled = source;
+            if (source.PixelWidth > targetMaxWidth)
+            {
+                double scale = (double)targetMaxWidth / source.PixelWidth;
+                var tb = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+                tb.Freeze();
+                scaled = tb;
+            }
+
+            if (scaled.Format != PixelFormats.Bgra32)
+            {
+                var converted = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+                converted.Freeze();
+                scaled = converted;
+            }
+
+            int w = Math.Max(1, scaled.PixelWidth);
+            int h = Math.Max(1, scaled.PixelHeight);
+            int stride = w * 4;
+            byte[] bufA = new byte[h * stride];
+            byte[] bufB = new byte[h * stride];
+            scaled.CopyPixels(bufA, stride, 0);
+
+            // Three separable box-blur passes at 240px width approximate a wide, creamy Gaussian bokeh (~2-4ms once).
+            const int radius = 5;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                BoxBlurHorizontal(bufA, bufB, w, h, radius);
+                BoxBlurVertical(bufB, bufA, w, h, radius);
+            }
+
+            var blurredBmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bufA, stride);
+            blurredBmp.Freeze();
+
+            var brush = new ImageBrush(blurredBmp)
+            {
+                Stretch = Stretch.UniformToFill,
+                AlignmentX = AlignmentX.Center,
+                AlignmentY = AlignmentY.Center
+            };
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.Linear);
+            brush.Freeze();
+
+            _blurredCacheSource = source;
+            _blurredCacheBrush = brush;
+            return brush;
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "BackdropManager.CreateBlurredBackdropBrush");
+            return null;
+        }
+    }
+
+    private static void BoxBlurHorizontal(byte[] src, byte[] dst, int width, int height, int radius)
+    {
+        int kernel = (radius * 2) + 1;
+        for (int y = 0; y < height; y++)
+        {
+            int row = y * width * 4;
+            for (int x = 0; x < width; x++)
+            {
+                int b = 0, g = 0, r = 0;
+                for (int k = -radius; k <= radius; k++)
+                {
+                    int sx = Math.Clamp(x + k, 0, width - 1);
+                    int idx = row + sx * 4;
+                    b += src[idx];
+                    g += src[idx + 1];
+                    r += src[idx + 2];
+                }
+                int outIdx = row + x * 4;
+                dst[outIdx] = (byte)(b / kernel);
+                dst[outIdx + 1] = (byte)(g / kernel);
+                dst[outIdx + 2] = (byte)(r / kernel);
+                dst[outIdx + 3] = 255;
+            }
+        }
+    }
+
+    private static void BoxBlurVertical(byte[] src, byte[] dst, int width, int height, int radius)
+    {
+        int kernel = (radius * 2) + 1;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int b = 0, g = 0, r = 0;
+                for (int k = -radius; k <= radius; k++)
+                {
+                    int sy = Math.Clamp(y + k, 0, height - 1);
+                    int idx = (sy * width + x) * 4;
+                    b += src[idx];
+                    g += src[idx + 1];
+                    r += src[idx + 2];
+                }
+                int outIdx = (y * width + x) * 4;
+                dst[outIdx] = (byte)(b / kernel);
+                dst[outIdx + 1] = (byte)(g / kernel);
+                dst[outIdx + 2] = (byte)(r / kernel);
+                dst[outIdx + 3] = 255;
+            }
+        }
+    }
+
     private void ApplyScrim(double opacity)
     {
         if (_wallpaperScrim == null) return;
@@ -610,6 +786,8 @@ public sealed class BackdropManager : IDisposable
     private void ClearStaticWallpaperImage()
     {
         ClearWallpaperLayerCache();
+        _blurredCacheSource = null;
+        _blurredCacheBrush = null;
         if (_wallpaperImage != null)
         {
             _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);

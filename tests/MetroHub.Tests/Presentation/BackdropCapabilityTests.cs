@@ -32,4 +32,18 @@ public class BackdropCapabilityTests
     {
         Assert.Equal(expected, BackdropManager.SupportsParallax(backdropType));
     }
+
+    [Theory]
+    [InlineData("Mica", false)]
+    [InlineData("MicaAlt", false)]
+    [InlineData("Acrylic", false)]
+    [InlineData("LiveShader", false)]
+    [InlineData("DesktopWallpaper", true)]
+    [InlineData("BingDaily", true)]
+    [InlineData("SpotlightDaily", true)]
+    [InlineData("Wallpaper", true)]
+    public void SupportsOverlayEffects_MatchesBackdropCapabilities(string backdropType, bool expected)
+    {
+        Assert.Equal(expected, BackdropManager.SupportsOverlayEffects(backdropType));
+    }
 }

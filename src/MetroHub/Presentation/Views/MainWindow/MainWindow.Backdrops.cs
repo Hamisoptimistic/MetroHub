@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
+using MetroHub.Presentation.Shaders;
 using MetroHub.Presentation.Themes;
 
 namespace MetroHub;
@@ -125,7 +126,6 @@ public sealed partial class MainWindow
     private void OnLiveInkClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Ink");
     private void OnLiveWaterCausticsClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("WaterCaustics");
     private void OnLivePlasmaClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Plasma");
-    private void OnLiveRainyGlassClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("RainyGlass");
     private void OnLivePebblesRoseClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Rose");
     private void OnLivePebblesAmberClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Amber");
     private void OnLivePebblesIceClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Ice");
@@ -194,6 +194,17 @@ public sealed partial class MainWindow
         StorageService.SaveSettings(Settings);
         UpdateBackdropMenuChecks();
         UpdateWallpaperParallax();
+    }
+
+    private void OnWallpaperEffectNoneClick(object sender, RoutedEventArgs e) => SetWallpaperOverlayEffect("None");
+    private void OnWallpaperEffectRainyGlassClick(object sender, RoutedEventArgs e) => SetWallpaperOverlayEffect("RainyGlass");
+
+    private void SetWallpaperOverlayEffect(string effectName)
+    {
+        Settings.WallpaperOverlayEffect = effectName;
+        StorageService.SaveSettings(Settings);
+        UpdateBackdropMenuChecks();
+        ApplyConfiguredBackdrop();
     }
 
     public void ApplyConfiguredBackdrop(bool force = true) => BackdropManager.ApplyConfiguredBackdrop(force);
@@ -288,7 +299,6 @@ public sealed partial class MainWindow
         if (LiveInkItem != null) LiveInkItem.IsChecked = isLive && string.Equals(currentLiveShader, "Ink", StringComparison.OrdinalIgnoreCase);
         if (LiveWaterCausticsItem != null) LiveWaterCausticsItem.IsChecked = isLive && string.Equals(currentLiveShader, "WaterCaustics", StringComparison.OrdinalIgnoreCase);
         if (LivePlasmaItem != null) LivePlasmaItem.IsChecked = isLive && string.Equals(currentLiveShader, "Plasma", StringComparison.OrdinalIgnoreCase);
-        if (LiveRainyGlassItem != null) LiveRainyGlassItem.IsChecked = isLive && string.Equals(currentLiveShader, "RainyGlass", StringComparison.OrdinalIgnoreCase);
 
         if (LivePebblesRoseItem != null) LivePebblesRoseItem.IsChecked = isLive && (string.Equals(currentLiveShader, "Pebbles_Rose", StringComparison.OrdinalIgnoreCase) || string.Equals(currentLiveShader, "Pebbles", StringComparison.OrdinalIgnoreCase));
         if (LivePebblesAmberItem != null) LivePebblesAmberItem.IsChecked = isLive && string.Equals(currentLiveShader, "Pebbles_Amber", StringComparison.OrdinalIgnoreCase);
@@ -351,6 +361,22 @@ public sealed partial class MainWindow
         {
             ParallaxDisabledItem.IsChecked = !Settings.WallpaperParallax;
             ParallaxDisabledItem.IsEnabled = canParallax;
+        }
+
+        bool canOverlayEffect = BackdropManager.SupportsOverlayEffects(Settings.BackdropType);
+        string overlayEffect = Settings.WallpaperOverlayEffect ?? "None";
+        bool hasOverlayEffect = MetroShaderEffect.IsOverlayEffectSupported(overlayEffect);
+
+        if (WallpaperEffectsMenuItem != null) WallpaperEffectsMenuItem.IsEnabled = canOverlayEffect;
+        if (WallpaperEffectNoneItem != null)
+        {
+            WallpaperEffectNoneItem.IsChecked = !hasOverlayEffect;
+            WallpaperEffectNoneItem.IsEnabled = canOverlayEffect;
+        }
+        if (WallpaperEffectRainyGlassItem != null)
+        {
+            WallpaperEffectRainyGlassItem.IsChecked = string.Equals(overlayEffect, "RainyGlass", StringComparison.OrdinalIgnoreCase);
+            WallpaperEffectRainyGlassItem.IsEnabled = canOverlayEffect;
         }
     }
 }

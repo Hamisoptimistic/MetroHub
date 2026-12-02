@@ -26,6 +26,7 @@ public class AppSettingsTests
         Assert.Equal("System", settings.ThemeMode);
         Assert.Equal("Mica", settings.BackdropType);
         Assert.Equal("None", settings.WallpaperEffect);
+        Assert.Equal("None", settings.WallpaperOverlayEffect);
         Assert.Equal(8, settings.GroupColumnWidth);
         Assert.False(settings.SidebarAutoHide);
         Assert.True(settings.SidebarPinned);
@@ -56,6 +57,7 @@ public class AppSettingsTests
             WallpaperDimOpacity = 0.85,
             WallpaperParallax = false,
             WallpaperEffect = "Blur",
+            WallpaperOverlayEffect = "RainyGlass",
             LaunchAtStartup = true,
             StartMinimized = true,
             CloseOnLaunch = false,
@@ -84,6 +86,7 @@ public class AppSettingsTests
         Assert.Equal(original.WallpaperDimOpacity, deserialized.WallpaperDimOpacity, 2);
         Assert.Equal(original.WallpaperParallax, deserialized.WallpaperParallax);
         Assert.Equal(original.WallpaperEffect, deserialized.WallpaperEffect);
+        Assert.Equal(original.WallpaperOverlayEffect, deserialized.WallpaperOverlayEffect);
         Assert.Equal(original.LaunchAtStartup, deserialized.LaunchAtStartup);
         Assert.Equal(original.StartMinimized, deserialized.StartMinimized);
         Assert.Equal(original.CloseOnLaunch, deserialized.CloseOnLaunch);
@@ -122,6 +125,7 @@ public class AppSettingsTests
         Assert.Equal(2, settings.TileCornerRadius);
         Assert.Equal(0.85, settings.AcrylicOpacity, 2);
         Assert.Equal("None", settings.WallpaperEffect);
+        Assert.Equal("None", settings.WallpaperOverlayEffect);
         Assert.NotNull(settings.SidebarShortcuts);
     }
 

@@ -166,6 +166,50 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
+    public void BackdropShaderDriver_SkipsMouseStateUpdates_ForNonMouseShaders()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            using var driver = new BackdropShaderDriver(window) { BypassHardwareTierCheck = true };
+
+            var starfield = MetroShaderEffect.TryCreate("Starfield")!;
+            var sentinel = new Point4D(0.12, 0.34, 0.0, 0.56);
+            starfield.MouseState = sentinel;
+            Assert.Equal(ShaderFeatures.None, starfield.Features);
+
+            driver.Attach(starfield);
+            driver.Tick();
+            Assert.Equal(sentinel, starfield.MouseState);
+
+            var rainyGlass = MetroShaderEffect.TryCreateOverlayEffect("RainyGlass")!;
+            rainyGlass.MouseState = sentinel;
+            Assert.Equal(ShaderFeatures.None, rainyGlass.Features);
+
+            driver.Attach(rainyGlass);
+            driver.Tick();
+            Assert.Equal(sentinel, rainyGlass.MouseState);
+
+            var meadow = MetroShaderEffect.TryCreate("Meadow")!;
+            meadow.MouseState = sentinel;
+            Assert.Equal(ShaderFeatures.MouseState, meadow.Features);
+
+            driver.Attach(meadow);
+            driver.Tick();
+            Assert.NotEqual(sentinel, meadow.MouseState);
+
+            var planet = MetroShaderEffect.TryCreate("Earth_Cinematic")!;
+            Assert.Equal(ShaderFeatures.MouseState | ShaderFeatures.DragYaw, planet.Features);
+
+            var caustics = MetroShaderEffect.TryCreate("WaterCaustics")!;
+            Assert.Equal(ShaderFeatures.PaletteCycle, caustics.Features);
+
+            var ink = MetroShaderEffect.TryCreate("Ink")!;
+            Assert.Equal(ShaderFeatures.DropArray, ink.Features);
+        });
+    }
+
+    [Fact]
     public void BackdropShaderDriver_WindowClose_AutomaticallyDisposes()
     {
         WpfTestHost.RunSta(() =>
@@ -348,24 +392,94 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
-    public void MetroShaderEffect_RainyGlass_ResolvesWithStreetWallpaperBrush()
+    public void MetroShaderEffect_RainyGlassOverlay_UsesImplicitInput_AndTogglesOverWallpaper()
     {
-        WpfTestHost.RunSta(() =>
+        string tempPng = WriteTempTinyPng();
+        try
         {
-            Assert.True(MetroShaderEffect.IsSupported("RainyGlass"));
-            Assert.True(MetroShaderEffect.IsSupported("rainyglass"));
+            WpfTestHost.RunSta(() =>
+            {
+                Assert.False(MetroShaderEffect.IsSupported("RainyGlass"));
+                Assert.True(MetroShaderEffect.IsOverlayEffectSupported("RainyGlass"));
+                Assert.True(MetroShaderEffect.IsOverlayEffectSupported("rainyglass"));
 
-            var effect = MetroShaderEffect.TryCreate("RainyGlass");
-            Assert.NotNull(effect);
-            Assert.Equal("RainyGlass", effect.ShaderName);
-            Assert.Equal(MetroShaderEffect.DefaultRainyGlassParams, effect.EffectParams);
-            Assert.NotNull(effect.PixelShader);
-            Assert.True(effect.PixelShader.IsFrozen);
+                var standaloneOverlay = MetroShaderEffect.TryCreateOverlayEffect("RainyGlass");
+                Assert.NotNull(standaloneOverlay);
+                Assert.Equal("RainyGlass", standaloneOverlay.ShaderName);
+                Assert.Equal(MetroShaderEffect.DefaultRainyGlassParams, standaloneOverlay.EffectParams);
+                Assert.NotNull(standaloneOverlay.PixelShader);
+                Assert.True(standaloneOverlay.PixelShader.IsFrozen);
+                Assert.NotNull(standaloneOverlay.Input);
+                Assert.Equal("ImplicitInputBrush", standaloneOverlay.Input.GetType().Name);
 
-            var brush = Assert.IsType<System.Windows.Media.ImageBrush>(effect.Input);
-            Assert.True(brush.IsFrozen);
-            Assert.Equal(System.Windows.Media.Stretch.UniformToFill, brush.Stretch);
-        });
+                var window = new Window();
+                _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                try
+                {
+                    var settings = new MetroHub.Core.Models.AppSettings
+                    {
+                        BackdropType = "Wallpaper",
+                        CustomWallpaperPath = tempPng,
+                        WallpaperParallax = false,
+                        WallpaperOverlayEffect = "RainyGlass"
+                    };
+
+                    var hostGrid = new Grid();
+                    var shaderHost = new System.Windows.Shapes.Rectangle();
+                    var image = new Image();
+                    var scrim = new Border();
+
+                    hostGrid.Children.Add(shaderHost);
+                    hostGrid.Children.Add(image);
+                    hostGrid.Children.Add(scrim);
+
+                    using var manager = new BackdropManager(
+                        window,
+                        () => settings,
+                        null,
+                        hostGrid,
+                        image,
+                        null,
+                        scrim,
+                        null,
+                        null,
+                        null,
+                        (_, _) => { },
+                        null,
+                        shaderHost);
+                    manager.ShaderDriver.BypassHardwareTierCheck = true;
+
+                    RunStaTask(() => manager.UpdateWallpaperDisplayAsync(System.Threading.CancellationToken.None));
+
+                    var applied = Assert.IsType<MetroShaderEffect>(image.Effect);
+                    Assert.Equal("RainyGlass", applied.ShaderName);
+                    Assert.Equal(1.0, applied.EffectParams.W);
+                    var blurredBrush = Assert.IsType<System.Windows.Media.ImageBrush>(applied.NightInput);
+                    Assert.True(blurredBrush.IsFrozen);
+                    Assert.Equal(System.Windows.Media.Stretch.UniformToFill, blurredBrush.Stretch);
+                    Assert.Null(hostGrid.CacheMode);
+                    Assert.False(BackdropManager.WallpaperLayerCached);
+
+                    settings.WallpaperOverlayEffect = "None";
+                    RunStaTask(() => manager.UpdateWallpaperDisplayAsync(System.Threading.CancellationToken.None));
+
+                    Assert.Null(image.Effect);
+                    Assert.IsType<System.Windows.Media.BitmapCache>(hostGrid.CacheMode);
+                    Assert.True(BackdropManager.WallpaperLayerCached);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            });
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempPng))
+            {
+                System.IO.File.Delete(tempPng);
+            }
+        }
     }
 
     [Theory]

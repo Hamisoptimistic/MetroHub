@@ -486,4 +486,30 @@ public class XamlViewSanityTests
             }
         });
     }
+
+    [Theory]
+    [InlineData(@"E:\Wallpaper", @"E:\Wallpaper", @"-d ""E:\Wallpaper""")]
+    [InlineData(@"E:\Wallpaper\", @"E:\Wallpaper", @"-d ""E:\Wallpaper""")]
+    [InlineData(@"E:\", @"E:\", @"-d ""E:\\""")]
+    public void SidebarRailControl_CreateTerminalStartInfos_PassesExplicitTargetDirectory(
+        string inputFolder,
+        string expectedWorkingDir,
+        string expectedWtArgs)
+    {
+        var startInfos = SidebarRailControl.CreateTerminalStartInfos(inputFolder);
+
+        Assert.Equal(3, startInfos.Count);
+        Assert.Equal("wt.exe", startInfos[0].FileName);
+        Assert.Equal(expectedWtArgs, startInfos[0].Arguments);
+        Assert.Equal(expectedWorkingDir, startInfos[0].WorkingDirectory);
+        Assert.True(startInfos[0].UseShellExecute);
+
+        Assert.Equal("powershell.exe", startInfos[1].FileName);
+        Assert.Contains("Set-Location -LiteralPath", startInfos[1].Arguments, StringComparison.Ordinal);
+        Assert.Equal(expectedWorkingDir, startInfos[1].WorkingDirectory);
+
+        Assert.Equal("cmd.exe", startInfos[2].FileName);
+        Assert.Contains("/K cd /d", startInfos[2].Arguments, StringComparison.Ordinal);
+        Assert.Equal(expectedWorkingDir, startInfos[2].WorkingDirectory);
+    }
 }

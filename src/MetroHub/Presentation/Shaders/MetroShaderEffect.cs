@@ -10,6 +10,19 @@ using System.Windows.Media.Media3D;
 namespace MetroHub.Presentation.Shaders;
 
 /// <summary>
+/// Optional interactive/register capabilities declared per shader at registration time.
+/// </summary>
+[Flags]
+public enum ShaderFeatures
+{
+    None = 0,
+    MouseState = 1 << 0,
+    PaletteCycle = 1 << 1,
+    DragYaw = 1 << 2,
+    DropArray = 1 << 3
+}
+
+/// <summary>
 /// Universal GPU Pixel Shader effect engine for Direct3D 9Ex HLSL shaders in MetroHub.
 /// Loads precompiled bytecode from embedded assembly resources, caches frozen PixelShader instances,
 /// and binds standardized registers:
@@ -114,6 +127,13 @@ public class MetroShaderEffect : ShaderEffect
     /// </summary>
     public string ShaderName { get; }
 
+    /// <summary>
+    /// Declared input/interaction capabilities for this shader.
+    /// </summary>
+    public ShaderFeatures Features { get; }
+
+    internal bool HasFeature(ShaderFeatures feature) => (Features & feature) != ShaderFeatures.None;
+
     public Brush? Input
     {
         get => (Brush?)GetValue(InputProperty);
@@ -168,10 +188,11 @@ public class MetroShaderEffect : ShaderEffect
         protected set => base.PixelShader = value;
     }
 
-    public MetroShaderEffect(string shaderName, Point4D initialParams)
+    public MetroShaderEffect(string shaderName, Point4D initialParams, ShaderFeatures features = ShaderFeatures.None)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(shaderName);
         ShaderName = shaderName;
+        Features = features;
         PixelShader = GetOrCreatePixelShader(shaderName);
         EffectParams = initialParams;
 
@@ -181,10 +202,13 @@ public class MetroShaderEffect : ShaderEffect
         UpdateShaderValue(SpecularInputProperty);
         UpdateShaderValue(FrameStateProperty);
         UpdateShaderValue(EffectParamsProperty);
-        UpdateShaderValue(MouseStateProperty);
+        if (HasFeature(ShaderFeatures.MouseState))
+        {
+            UpdateShaderValue(MouseStateProperty);
+        }
         UpdateShaderValue(AtmosphereColorProperty);
 
-        if (string.Equals(shaderName, "Ink", StringComparison.OrdinalIgnoreCase))
+        if (HasFeature(ShaderFeatures.DropArray))
         {
             for (int i = 0; i < 24; i++)
             {
@@ -219,16 +243,16 @@ public class MetroShaderEffect : ShaderEffect
     /// instantiated as MetroShaderEffect via this pattern-matching switch expression.
     /// To add a new shader effect:
     /// 1. Place YourEffect.hlsl in Presentation/Shaders/ and compile with compile_shaders.ps1.
-    /// 2. Add ONE line to the switch expression below:
-    ///    "YourEffect" => new MetroShaderEffect("YourEffect", new Point4D(...)),
+    /// 2. Add ONE line to the switch expression below (passing ShaderFeatures flags if needed):
+    ///    "YourEffect" => new MetroShaderEffect("YourEffect", new Point4D(...), ShaderFeatures.None),
     /// </summary>
     public static MetroShaderEffect? TryCreate(string? effectName) =>
         effectName switch
         {
             _ when string.Equals(effectName, "WaterCaustics", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("WaterCaustics", DefaultWaterCausticsParams),
+                new MetroShaderEffect("WaterCaustics", DefaultWaterCausticsParams, ShaderFeatures.PaletteCycle),
             _ when string.Equals(effectName, "NeonClock", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("NeonClock", DefaultNeonClockParams),
+                new MetroShaderEffect("NeonClock", DefaultNeonClockParams, ShaderFeatures.PaletteCycle),
             _ when string.Equals(effectName, "FluidWaves", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("FluidWaves", DefaultFluidWavesParams),
             _ when string.Equals(effectName, "Starfield", StringComparison.OrdinalIgnoreCase) =>
@@ -246,58 +270,53 @@ public class MetroShaderEffect : ShaderEffect
             _ when string.Equals(effectName, "CyberTunnel", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("CyberTunnel", DefaultCyberTunnelParams),
             _ when string.Equals(effectName, "KoiPond", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("KoiPond", DefaultKoiPondParams),
+                new MetroShaderEffect("KoiPond", DefaultKoiPondParams, ShaderFeatures.MouseState),
 
 
             _ when string.Equals(effectName, "Ink", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Ink", DefaultInkParams),
+                new MetroShaderEffect("Ink", DefaultInkParams, ShaderFeatures.DropArray),
             _ when string.Equals(effectName, "Plasma", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("Plasma", DefaultPlasmaParams),
-            _ when string.Equals(effectName, "RainyGlass", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("RainyGlass", DefaultRainyGlassParams)
-                {
-                    Input = GetAssetBrush("Wallpapers/ssaassaa.png", Stretch.UniformToFill)
-                },
             _ when string.Equals(effectName, "Pebbles", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Pebbles_Rose", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", DefaultPebblesParams),
+                new MetroShaderEffect("Pebbles", DefaultPebblesParams, ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Pebbles_Amber", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 1.0)),
+                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 1.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Pebbles_Ice", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 2.0)),
+                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 2.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Pebbles_Obsidian", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 3.0)),
+                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 3.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Pebbles_Rerank", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 4.0)),
+                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 4.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Pebbles_Translate", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 5.0)),
+                new MetroShaderEffect("Pebbles", new Point4D(0.5, 1.0, 1.0, 5.0), ShaderFeatures.MouseState),
 
             // Spectrum (ittybitty.dev)
             _ when string.Equals(effectName, "Spectrum", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Spectrum_NorthSmall", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Spectrum", DefaultSpectrumParams),
+                new MetroShaderEffect("Spectrum", DefaultSpectrumParams, ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Spectrum_Prism", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Spectrum", new Point4D(1.0, 1.0, 1.0, 0.0)),
+                new MetroShaderEffect("Spectrum", new Point4D(1.0, 1.0, 1.0, 0.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Spectrum_Sunset", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Spectrum", new Point4D(2.0, 1.0, 1.0, 0.0)),
+                new MetroShaderEffect("Spectrum", new Point4D(2.0, 1.0, 1.0, 0.0), ShaderFeatures.MouseState),
 
             // Meadow (ittybitty.dev)
             _ when string.Equals(effectName, "Meadow", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Meadow_Dynamic", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", DefaultMeadowParams),
+                new MetroShaderEffect("Meadow", DefaultMeadowParams, ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_Lonely", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 1.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 1.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_Summer", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 2.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 2.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_Cottage", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.25, 0.50, 1.00, 3.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.25, 0.50, 1.00, 3.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_PaleBlue", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 4.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 4.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_Night", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 5.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 5.0), ShaderFeatures.MouseState),
             _ when string.Equals(effectName, "Meadow_Mono", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Meadow_BlackAndWhite", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 6.0)),
+                new MetroShaderEffect("Meadow", new Point4D(0.35, 0.70, 0.75, 6.0), ShaderFeatures.MouseState),
 
             // Planets
             // Deprecated procedural planet redirects to Earth_Cinematic
@@ -306,7 +325,7 @@ public class MetroShaderEffect : ShaderEffect
                 TryCreate("Earth_Cinematic"),
 
             _ when string.Equals(effectName, "Earth_Realtime", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(0.0, 0.30, 1.0, 0.50))
+                new MetroShaderEffect("Planet", new Point4D(0.0, 0.30, 1.0, 0.50), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_earth_color.jpeg"),
                     NightInput = GetPlanetBrush("2k_earth_night.jpeg"),
@@ -317,7 +336,7 @@ public class MetroShaderEffect : ShaderEffect
 
             _ when string.Equals(effectName, "Earth_Cinematic", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Earth", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.30, 1.0, 0.50))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.30, 1.0, 0.50), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_earth_color.jpeg"),
                     NightInput = GetPlanetBrush("2k_earth_night.jpeg"),
@@ -327,7 +346,7 @@ public class MetroShaderEffect : ShaderEffect
                 },
 
             _ when string.Equals(effectName, "Mars", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.20, 0.0, 0.0))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.20, 0.0, 0.0), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_mars.jpg"),
                     NightInput = BlackBrush.Value,
@@ -337,7 +356,7 @@ public class MetroShaderEffect : ShaderEffect
                 },
 
             _ when string.Equals(effectName, "Jupiter", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_jupiter.jpg"),
                     NightInput = BlackBrush.Value,
@@ -347,7 +366,7 @@ public class MetroShaderEffect : ShaderEffect
                 },
 
             _ when string.Equals(effectName, "Venus", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.10, 0.0, 0.0))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.10, 0.0, 0.0), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_venus.jpg"),
                     NightInput = BlackBrush.Value,
@@ -357,7 +376,7 @@ public class MetroShaderEffect : ShaderEffect
                 },
 
             _ when string.Equals(effectName, "Mercury", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_mercury.jpg"),
                     NightInput = BlackBrush.Value,
@@ -367,7 +386,7 @@ public class MetroShaderEffect : ShaderEffect
                 },
 
             _ when string.Equals(effectName, "Moon", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0))
+                new MetroShaderEffect("Planet", new Point4D(1.0, 0.05, 0.0, 0.0), ShaderFeatures.MouseState | ShaderFeatures.DragYaw)
                 {
                     Input = GetPlanetBrush("2k_moon.jpeg"),
                     NightInput = BlackBrush.Value,
@@ -392,16 +411,29 @@ public class MetroShaderEffect : ShaderEffect
         return brush;
     });
 
-    private static readonly ConcurrentDictionary<(string RelativePath, Stretch Stretch), ImageBrush> AssetBrushCache = new();
-
-    private static ImageBrush GetPlanetBrush(string filename) =>
-        GetAssetBrush($"Planets/{filename}", Stretch.Fill);
-
-    private static ImageBrush GetAssetBrush(string relativePath, Stretch stretch)
-    {
-        return AssetBrushCache.GetOrAdd((relativePath, stretch), static key =>
+    /// <summary>
+    /// Creates a post-process shader effect that filters an existing wallpaper's ImplicitInput (s0).
+    /// </summary>
+    public static MetroShaderEffect? TryCreateOverlayEffect(string? effectName) =>
+        effectName switch
         {
-            var uri = new Uri($"pack://application:,,,/MetroHub;component/Assets/{key.RelativePath}", UriKind.Absolute);
+            _ when string.Equals(effectName, "RainyGlass", StringComparison.OrdinalIgnoreCase) =>
+                new MetroShaderEffect("RainyGlass", DefaultRainyGlassParams),
+            _ => null
+        };
+
+    /// <summary>
+    /// Checks if the named effect is a registered wallpaper overlay filter effect.
+    /// </summary>
+    public static bool IsOverlayEffectSupported(string? effectName) => TryCreateOverlayEffect(effectName) != null;
+
+    private static readonly ConcurrentDictionary<string, ImageBrush> PlanetBrushCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static ImageBrush? GetPlanetBrush(string filename)
+    {
+        return PlanetBrushCache.GetOrAdd(filename, static file =>
+        {
+            var uri = new Uri($"pack://application:,,,/MetroHub;component/Assets/Planets/{file}", UriKind.Absolute);
             var bitmap = new System.Windows.Media.Imaging.BitmapImage();
             bitmap.BeginInit();
             bitmap.UriSource = uri;
@@ -412,7 +444,7 @@ public class MetroShaderEffect : ShaderEffect
             var brush = new ImageBrush(bitmap)
             {
                 TileMode = TileMode.None,
-                Stretch = key.Stretch
+                Stretch = Stretch.Fill
             };
             brush.Freeze();
             return brush;
