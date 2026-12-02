@@ -65,6 +65,7 @@ public sealed class WorkspaceManager : INotifyPropertyChanged
     // ── Commands for XAML DataBindings ────────────────────────
     public IRelayCommand SwitchWorkspaceCommand { get; }
     public IRelayCommand CreateWorkspaceCommand { get; }
+    public IRelayCommand RequestCreateWorkspaceCommand { get; }
     public IRelayCommand DeleteWorkspaceCommand { get; }
     public IRelayCommand RequestDeleteWorkspaceCommand { get; }
     public IRelayCommand RequestRenameWorkspaceCommand { get; }
@@ -72,6 +73,7 @@ public sealed class WorkspaceManager : INotifyPropertyChanged
     // ── Events for Decoupled UI & Shell Coordination ──────────
     public event Action<WorkspaceModel?, WorkspaceModel>? WorkspaceChanging;
     public event Action<WorkspaceModel>? WorkspaceChanged;
+    public event Action? RequestCreate;
     public event Action<WorkspaceModel>? RequestRename;
     public event Action<WorkspaceModel>? RequestDelete;
     public event Action<string>? WorkspacePrewarmRequested;
@@ -92,6 +94,19 @@ public sealed class WorkspaceManager : INotifyPropertyChanged
         });
 
         CreateWorkspaceCommand = new RelayCommand(() => CreateWorkspace());
+
+        RequestCreateWorkspaceCommand = new RelayCommand(() =>
+        {
+            if (!CanCreateWorkspace) return;
+            if (RequestCreate != null)
+            {
+                RequestCreate.Invoke();
+            }
+            else
+            {
+                CreateWorkspace();
+            }
+        }, () => CanCreateWorkspace);
 
         DeleteWorkspaceCommand = new RelayCommand<object>(param =>
         {
@@ -133,6 +148,7 @@ public sealed class WorkspaceManager : INotifyPropertyChanged
             ((IRelayCommand)RequestDeleteWorkspaceCommand).NotifyCanExecuteChanged();
             ((IRelayCommand)DeleteWorkspaceCommand).NotifyCanExecuteChanged();
             ((IRelayCommand)CreateWorkspaceCommand).NotifyCanExecuteChanged();
+            ((IRelayCommand)RequestCreateWorkspaceCommand).NotifyCanExecuteChanged();
         };
     }
 
@@ -575,6 +591,7 @@ public sealed class WorkspaceManager : INotifyPropertyChanged
     {
         Interlocked.Increment(ref _manifestSaveSeq);
         _isInitialized = false;
+        RequestCreate = null;
         Workspaces = new ObservableCollection<WorkspaceModel>();
         _activeWorkspace = null;
     }

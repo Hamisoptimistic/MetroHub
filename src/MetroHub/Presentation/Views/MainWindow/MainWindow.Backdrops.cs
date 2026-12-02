@@ -125,8 +125,7 @@ public sealed partial class MainWindow
     private void OnLiveInkClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Ink");
     private void OnLiveWaterCausticsClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("WaterCaustics");
     private void OnLivePlasmaClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Plasma");
-    private void OnLiveAuroraClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Aurora");
-    private void OnLiveCampfireAsciiClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("CampfireAscii");
+    private void OnLiveRainyGlassClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("RainyGlass");
     private void OnLivePebblesRoseClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Rose");
     private void OnLivePebblesAmberClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Amber");
     private void OnLivePebblesIceClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Pebbles_Ice");
@@ -289,8 +288,7 @@ public sealed partial class MainWindow
         if (LiveInkItem != null) LiveInkItem.IsChecked = isLive && string.Equals(currentLiveShader, "Ink", StringComparison.OrdinalIgnoreCase);
         if (LiveWaterCausticsItem != null) LiveWaterCausticsItem.IsChecked = isLive && string.Equals(currentLiveShader, "WaterCaustics", StringComparison.OrdinalIgnoreCase);
         if (LivePlasmaItem != null) LivePlasmaItem.IsChecked = isLive && string.Equals(currentLiveShader, "Plasma", StringComparison.OrdinalIgnoreCase);
-        if (LiveAuroraItem != null) LiveAuroraItem.IsChecked = isLive && string.Equals(currentLiveShader, "Aurora", StringComparison.OrdinalIgnoreCase);
-        if (LiveCampfireAsciiItem != null) LiveCampfireAsciiItem.IsChecked = isLive && string.Equals(currentLiveShader, "CampfireAscii", StringComparison.OrdinalIgnoreCase);
+        if (LiveRainyGlassItem != null) LiveRainyGlassItem.IsChecked = isLive && string.Equals(currentLiveShader, "RainyGlass", StringComparison.OrdinalIgnoreCase);
 
         if (LivePebblesRoseItem != null) LivePebblesRoseItem.IsChecked = isLive && (string.Equals(currentLiveShader, "Pebbles_Rose", StringComparison.OrdinalIgnoreCase) || string.Equals(currentLiveShader, "Pebbles", StringComparison.OrdinalIgnoreCase));
         if (LivePebblesAmberItem != null) LivePebblesAmberItem.IsChecked = isLive && string.Equals(currentLiveShader, "Pebbles_Amber", StringComparison.OrdinalIgnoreCase);

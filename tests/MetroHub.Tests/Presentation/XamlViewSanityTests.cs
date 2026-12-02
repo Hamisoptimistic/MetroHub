@@ -371,7 +371,8 @@ public class XamlViewSanityTests
                 Assert.Null(dlg.FindName("TitleTextBlock"));
                 Assert.True(dlg.NoteContentBox.IsReadOnly);
                 Assert.True(dlg.NoteContentBox.IsDocumentEnabled);
-                Assert.True(dlg.NoteContentBox.ApplyTemplate());
+                Assert.NotNull(dlg.NoteContentBox.Template.FindName("PART_ContentHost", dlg.NoteContentBox));
+                Assert.Equal(new Thickness(0, 0, 0, 4), dlg.NoteDocument.PagePadding);
                 Assert.Equal(TextAlignment.Left, dlg.NoteDocument.TextAlignment);
                 Assert.Equal(Application.Current.FindResource("AppFontFamily"), dlg.NoteDocument.FontFamily);
                 Assert.Equal(Application.Current.FindResource("TypeBodyFontSize"), dlg.NoteDocument.FontSize);
@@ -385,6 +386,16 @@ public class XamlViewSanityTests
                 Assert.Equal(new Uri("https://example.com/docs"), link.NavigateUri);
                 Assert.True(dlg.CopyButton.IsEnabled);
                 Assert.Equal("36 characters", dlg.ReadingMetadataText.Text);
+
+                dlg.Measure(new Size(540, 640));
+                dlg.Arrange(new Rect(0, 0, 540, 640));
+                dlg.UpdateLayout();
+
+                double noteTextLeft = dlg.NoteContentBox
+                    .TranslatePoint(new Point(paragraph.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward).X, 0), dlg)
+                    .X;
+                double metadataLeft = dlg.ReadingMetadataText.TranslatePoint(new Point(0, 0), dlg).X;
+                Assert.Equal(metadataLeft, noteTextLeft, precision: 1);
             }
             finally
             {

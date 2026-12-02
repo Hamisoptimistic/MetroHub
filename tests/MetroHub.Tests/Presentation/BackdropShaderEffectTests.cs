@@ -348,24 +348,25 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
-    public void MetroShaderEffect_CampfireAscii_ResolvesProperly()
+    public void MetroShaderEffect_RainyGlass_ResolvesWithStreetWallpaperBrush()
     {
         WpfTestHost.RunSta(() =>
         {
-            Assert.True(MetroShaderEffect.IsSupported("CampfireAscii"));
-            Assert.True(MetroShaderEffect.IsSupported("campfireascii"));
-            Assert.True(MetroShaderEffect.IsSupported("Campfire"));
+            Assert.True(MetroShaderEffect.IsSupported("RainyGlass"));
+            Assert.True(MetroShaderEffect.IsSupported("rainyglass"));
 
-            var effect = MetroShaderEffect.TryCreate("CampfireAscii");
+            var effect = MetroShaderEffect.TryCreate("RainyGlass");
             Assert.NotNull(effect);
-            Assert.Equal("CampfireAscii", effect.ShaderName);
-            Assert.Equal(MetroShaderEffect.DefaultCampfireAsciiParams, effect.EffectParams);
+            Assert.Equal("RainyGlass", effect.ShaderName);
+            Assert.Equal(MetroShaderEffect.DefaultRainyGlassParams, effect.EffectParams);
+            Assert.NotNull(effect.PixelShader);
+            Assert.True(effect.PixelShader.IsFrozen);
 
-            var pixelShader = MetroShaderEffect.GetOrCreatePixelShader("CampfireAscii");
-            Assert.NotNull(pixelShader);
+            var brush = Assert.IsType<System.Windows.Media.ImageBrush>(effect.Input);
+            Assert.True(brush.IsFrozen);
+            Assert.Equal(System.Windows.Media.Stretch.UniformToFill, brush.Stretch);
         });
     }
-
 
     [Theory]
     [InlineData("Wallpaper", true, false, true)]

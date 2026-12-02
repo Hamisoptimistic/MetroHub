@@ -37,8 +37,7 @@ public class MetroShaderEffect : ShaderEffect
     public static readonly Point4D DefaultSpectrumParams = new(0.0, 1.0, 1.0, 0.0);
     public static readonly Point4D DefaultMeadowParams = new(0.35, 0.70, 0.75, 0.0);
     public static readonly Point4D DefaultPlasmaParams = new(3.0, 1.0, 1.0, 0.0);
-    public static readonly Point4D DefaultAuroraParams = new(1.0, 1.0, 0.0, 0.0);
-    public static readonly Point4D DefaultCampfireAsciiParams = new(1.0, 48.0, 1.15, 0.0);
+    public static readonly Point4D DefaultRainyGlassParams = new(0.85, 1.0, 1.0, 0.0);
 
     public static readonly DependencyProperty InputProperty =
         RegisterPixelShaderSamplerProperty(
@@ -254,11 +253,11 @@ public class MetroShaderEffect : ShaderEffect
                 new MetroShaderEffect("Ink", DefaultInkParams),
             _ when string.Equals(effectName, "Plasma", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("Plasma", DefaultPlasmaParams),
-            _ when string.Equals(effectName, "CampfireAscii", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(effectName, "Campfire", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("CampfireAscii", DefaultCampfireAsciiParams),
-            _ when string.Equals(effectName, "Aurora", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("Aurora", DefaultAuroraParams),
+            _ when string.Equals(effectName, "RainyGlass", StringComparison.OrdinalIgnoreCase) =>
+                new MetroShaderEffect("RainyGlass", DefaultRainyGlassParams)
+                {
+                    Input = GetAssetBrush("Wallpapers/ssaassaa.png", Stretch.UniformToFill)
+                },
             _ when string.Equals(effectName, "Pebbles", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Pebbles_Rose", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("Pebbles", DefaultPebblesParams),
@@ -393,13 +392,16 @@ public class MetroShaderEffect : ShaderEffect
         return brush;
     });
 
-    private static readonly ConcurrentDictionary<string, ImageBrush> PlanetBrushCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<(string RelativePath, Stretch Stretch), ImageBrush> AssetBrushCache = new();
 
-    private static ImageBrush? GetPlanetBrush(string filename)
+    private static ImageBrush GetPlanetBrush(string filename) =>
+        GetAssetBrush($"Planets/{filename}", Stretch.Fill);
+
+    private static ImageBrush GetAssetBrush(string relativePath, Stretch stretch)
     {
-        return PlanetBrushCache.GetOrAdd(filename, static file =>
+        return AssetBrushCache.GetOrAdd((relativePath, stretch), static key =>
         {
-            var uri = new Uri($"pack://application:,,,/Assets/Planets/{file}", UriKind.Absolute);
+            var uri = new Uri($"pack://application:,,,/MetroHub;component/Assets/{key.RelativePath}", UriKind.Absolute);
             var bitmap = new System.Windows.Media.Imaging.BitmapImage();
             bitmap.BeginInit();
             bitmap.UriSource = uri;
@@ -410,7 +412,7 @@ public class MetroShaderEffect : ShaderEffect
             var brush = new ImageBrush(bitmap)
             {
                 TileMode = TileMode.None,
-                Stretch = Stretch.Fill
+                Stretch = key.Stretch
             };
             brush.Freeze();
             return brush;

@@ -458,7 +458,7 @@
                             <Button x:Name="AddWorkspaceButton"
                                     Margin="0,1,0,0"
                                     ToolTip="New Workspace (Max 10)"
-                                    Command="{Binding Path=CreateWorkspaceCommand, Source={x:Static controllers:WorkspaceManager.Instance}}"
+                                    Command="{Binding Path=RequestCreateWorkspaceCommand, Source={x:Static controllers:WorkspaceManager.Instance}}"
                                     IsEnabled="{Binding Path=CanCreateWorkspace, Source={x:Static controllers:WorkspaceManager.Instance}}">
                                 <Button.Style>
                                     <Style TargetType="Button">

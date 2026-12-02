@@ -30,6 +30,9 @@ public sealed partial class NoteViewerDialog : MetroDialog
     public NoteViewerDialog(TileModel tile)
     {
         InitializeComponent();
+        // RichTextBox.OnApplyTemplate resets FlowDocument.PagePadding to (5,0,5,0), so force template first.
+        NoteContentBox.ApplyTemplate();
+        NoteDocument.PagePadding = new Thickness(0, 0, 0, 4);
         _tile = tile;
         _filePath = tile.TargetPath;
 

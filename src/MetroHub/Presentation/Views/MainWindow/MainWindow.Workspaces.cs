@@ -165,6 +165,7 @@ public sealed partial class MainWindow
         wm.WorkspaceChanging += OnWorkspaceChanging;
         wm.WorkspaceChanged += OnWorkspaceChanged;
         wm.WorkspacePrewarmRequested += OnWorkspacePrewarmRequested;
+        wm.RequestCreate += OnWorkspaceRequestCreate;
         wm.RequestRename += OnWorkspaceRequestRename;
         wm.RequestDelete += OnWorkspaceRequestDelete;
         wm.TileMoved += OnWorkspaceTileMoved;
@@ -219,6 +220,23 @@ public sealed partial class MainWindow
             EnableClearType = false,
             SnapsToDevicePixels = false
         };
+    }
+
+    private void OnWorkspaceRequestCreate()
+    {
+        var wm = WorkspaceManager.Instance;
+        if (!wm.CanCreateWorkspace) return;
+
+        string defaultName = $"Workspace {wm.Workspaces.Count + 1}";
+        var result = WorkspaceEditDialog.Show(this, defaultName, "Desktop24", isCreating: true);
+        if (result.HasValue)
+        {
+            var (name, icon) = result.Value;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                wm.CreateWorkspace(name, icon);
+            }
+        }
     }
 
     private void OnWorkspaceRequestRename(WorkspaceModel ws)

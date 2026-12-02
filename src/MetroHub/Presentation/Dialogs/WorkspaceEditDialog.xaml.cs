@@ -19,6 +19,7 @@ public sealed partial class WorkspaceEditDialog : MetroDialog
     public void Setup(string currentName, string? currentIconSymbol = null, bool isCreating = false)
     {
         Title = isCreating ? "New Workspace" : "Edit Workspace";
+        SaveButton.Content = isCreating ? "Create" : "Save";
 
         WorkspaceNameInput.Text = currentName;
         WorkspaceNameInput.SelectAll();

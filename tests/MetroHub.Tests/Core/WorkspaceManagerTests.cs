@@ -590,5 +590,38 @@ public sealed class WorkspaceManagerTests : IDisposable
         var ws = Assert.Single(loaded.Workspaces);
         Assert.Equal(840.5, ws.ScrollOffset);
     }
+
+    [Fact]
+    public void RequestCreateWorkspaceCommand_DelegatesToHandler_AndRespectsMaxCap()
+    {
+        var wm = WorkspaceManager.Instance;
+        wm.Initialize();
+
+        int handlerCalls = 0;
+        Action handler = () => handlerCalls++;
+        wm.RequestCreate += handler;
+        try
+        {
+            Assert.True(wm.RequestCreateWorkspaceCommand.CanExecute(null));
+            wm.RequestCreateWorkspaceCommand.Execute(null);
+
+            Assert.Equal(1, handlerCalls);
+            Assert.Single(wm.Workspaces);
+
+            for (int i = 2; i <= 10; i++)
+            {
+                wm.CreateWorkspace($"WS {i}");
+            }
+
+            Assert.False(wm.RequestCreateWorkspaceCommand.CanExecute(null));
+            wm.RequestCreateWorkspaceCommand.Execute(null);
+            Assert.Equal(1, handlerCalls);
+            Assert.Equal(10, wm.Workspaces.Count);
+        }
+        finally
+        {
+            wm.RequestCreate -= handler;
+        }
+    }
 }
 
