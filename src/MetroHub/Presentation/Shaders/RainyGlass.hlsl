@@ -137,12 +137,17 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     float3 c = Drops(dropUv, t, staticDrops, layer1, layer2);
 
-    // Sample gradient on continuous raw height (c.z) masked cleanly by dropMask (c.x).
-    float e = 0.0025;
-    float cx = Drops(dropUv + float2(e, 0.0), t, staticDrops, layer1, layer2).z;
-    float cy = Drops(dropUv + float2(0.0, e), t, staticDrops, layer1, layer2).z;
-    float2 n = float2(cx - c.z, -(cy - c.z)) * (0.38 * c.x);
-    n.x /= max(aspect, 0.5);
+    // Sample gradient on continuous raw height (c.z) only inside droplets (~85% of pixels skip cx/cy).
+    float2 n = float2(0.0, 0.0);
+    [branch]
+    if (c.x > 0.001)
+    {
+        float e = 0.0025;
+        float cx = Drops(dropUv + float2(e, 0.0), t, staticDrops, layer1, layer2).z;
+        float cy = Drops(dropUv + float2(0.0, e), t, staticDrops, layer1, layer2).z;
+        n = float2(cx - c.z, -(cy - c.z)) * (0.38 * c.x);
+        n.x /= max(aspect, 0.5);
+    }
 
     // Organic low-frequency steam smudges on glass; drops & wiped wakes clear to crystal sharp (0 blur).
     float steamPatch = lerp(0.68, 1.08, ValueNoise(dropUv * 1.2 + float2(t * 0.015, 0.0)));

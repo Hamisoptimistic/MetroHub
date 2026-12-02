@@ -209,6 +209,20 @@ public sealed class BackdropShaderEffectTests
         });
     }
 
+    [Theory]
+    [InlineData(60, 1)]
+    [InlineData(75, 1)]
+    [InlineData(90, 2)]
+    [InlineData(100, 2)]
+    [InlineData(120, 2)]
+    [InlineData(144, 2)]
+    [InlineData(165, 3)]
+    [InlineData(240, 4)]
+    public void BackdropShaderDriver_ComputeFrameStride_PacesHighRefreshDisplays(int refreshHz, int expectedStride)
+    {
+        Assert.Equal(expectedStride, BackdropShaderDriver.ComputeFrameStride(refreshHz));
+    }
+
     [Fact]
     public void BackdropShaderDriver_WindowClose_AutomaticallyDisposes()
     {
