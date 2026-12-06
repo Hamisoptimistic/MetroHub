@@ -426,7 +426,7 @@
                             Height="32"
                             Padding="0"
                             Focusable="False"
-                            ToolTip="Refresh installed apps"
+                            ToolTip="Refresh installed apps (F5)"
                             Margin="0,0,4,0"
                             Click="OnRefreshClick">
                         <ui:SymbolIcon x:Name="RefreshIcon"

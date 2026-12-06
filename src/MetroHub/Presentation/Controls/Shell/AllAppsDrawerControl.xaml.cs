@@ -736,10 +736,37 @@ namespace MetroHub.Presentation.Controls
             Close();
         }
 
-        private void OnRefreshClick(object sender, RoutedEventArgs e)
+        public void TriggerRefresh()
         {
             PlayRefreshAnimation();
             RefreshRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnRefreshClick(object sender, RoutedEventArgs e)
+        {
+            TriggerRefresh();
+        }
+
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            HandleDrawerPreviewKeyDown(e);
+            if (!e.Handled)
+            {
+                base.OnPreviewKeyDown(e);
+            }
+        }
+
+        internal void HandleDrawerPreviewKeyDown(KeyEventArgs e, ModifierKeys? modifiersOverride = null)
+        {
+            var modifiers = modifiersOverride ?? Keyboard.Modifiers;
+            if (e.Key == Key.F5 && modifiers == ModifierKeys.None)
+            {
+                if (!e.IsRepeat)
+                {
+                    TriggerRefresh();
+                }
+                e.Handled = true;
+            }
         }
 
         private void PlayRefreshAnimation()

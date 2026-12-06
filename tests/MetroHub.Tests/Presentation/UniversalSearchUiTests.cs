@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using MetroHub.Core.Models;
 using MetroHub.Core.Search;
 using MetroHub.Core.Services;
@@ -625,6 +627,37 @@ public sealed class UniversalSearchUiTests
             // Toggling visibility exercises the IsVisibleChanged hook safely
             border.Visibility = Visibility.Visible;
             border.Visibility = Visibility.Collapsed;
+        });
+    }
+
+    [Fact]
+    public void AllAppsDrawerControl_F5Key_RaisesRefreshRequestedOnlyWithoutModifiers()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var drawer = new AllAppsDrawerControl();
+            int refreshCount = 0;
+            drawer.RefreshRequested += (_, _) => refreshCount++;
+
+            using var source = new HwndSource(0, 0, 0, 0, 0, "", IntPtr.Zero);
+
+            var f5Args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F5)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            drawer.HandleDrawerPreviewKeyDown(f5Args, ModifierKeys.None);
+
+            Assert.True(f5Args.Handled);
+            Assert.Equal(1, refreshCount);
+
+            var ctrlF5Args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F5)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            drawer.HandleDrawerPreviewKeyDown(ctrlF5Args, ModifierKeys.Control);
+
+            Assert.False(ctrlF5Args.Handled);
+            Assert.Equal(1, refreshCount);
         });
     }
 }
