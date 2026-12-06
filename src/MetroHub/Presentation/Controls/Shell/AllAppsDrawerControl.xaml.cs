@@ -309,6 +309,7 @@ namespace MetroHub.Presentation.Controls
         private bool _isSearchRowDragPotential;
         private CancellationTokenSource? _searchCts;
         private long _renderedSearchSessionId;
+        private bool _isCommandGuideOpen;
         private readonly Dictionary<string, SearchItemRowViewModel> _activeSearchRows = new(StringComparer.OrdinalIgnoreCase);
 
         private void DetachAndClearSearchRows()
@@ -747,6 +748,32 @@ namespace MetroHub.Presentation.Controls
             TriggerRefresh();
         }
 
+        private void OnCommandGuideClick(object sender, RoutedEventArgs e)
+        {
+            OpenCommandGuide();
+        }
+
+        public void OpenCommandGuide()
+        {
+            if (_isCommandGuideOpen) return;
+            _isCommandGuideOpen = true;
+            try
+            {
+                var dlg = new MetroHub.Presentation.Dialogs.CommandGuideWindow(SettingsService.Instance.Current.Search)
+                {
+                    Owner = Window.GetWindow(this)
+                };
+                if (dlg.ShowDialog() == true && !string.IsNullOrEmpty(dlg.SelectedInsertText))
+                {
+                    StartSearch(dlg.SelectedInsertText);
+                }
+            }
+            finally
+            {
+                _isCommandGuideOpen = false;
+            }
+        }
+
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             HandleDrawerPreviewKeyDown(e);
@@ -759,6 +786,16 @@ namespace MetroHub.Presentation.Controls
         internal void HandleDrawerPreviewKeyDown(KeyEventArgs e, ModifierKeys? modifiersOverride = null)
         {
             var modifiers = modifiersOverride ?? Keyboard.Modifiers;
+            if (e.Key == Key.F1 && modifiers == ModifierKeys.None)
+            {
+                if (!e.IsRepeat)
+                {
+                    OpenCommandGuide();
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (e.Key == Key.F5 && modifiers == ModifierKeys.None)
             {
                 if (!e.IsRepeat)

@@ -420,6 +420,19 @@
                            HorizontalAlignment="Left" />
                 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="CommandGuideButton"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            Focusable="False"
+                            ToolTip="Command guide (F1)"
+                            Margin="0,0,4,0"
+                            Click="OnCommandGuideClick">
+                        <ui:SymbolIcon Symbol="QuestionCircle24"
+                                       FontSize="18"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Button>
                     <Button x:Name="RefreshButton"
                             Style="{StaticResource SubtleButtonStyle}"
                             Width="32"

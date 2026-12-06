@@ -1408,6 +1408,16 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
             }
         }
 
+        if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None && !IsDialogOpen && AllAppsDrawer is { IsOpen: true })
+        {
+            if (!e.IsRepeat)
+            {
+                AllAppsDrawer.OpenCommandGuide();
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None && !IsDialogOpen && AllAppsDrawer is { IsOpen: true })
         {
             if (!e.IsRepeat)
