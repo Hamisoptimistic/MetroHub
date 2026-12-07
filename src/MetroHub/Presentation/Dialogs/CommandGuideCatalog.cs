@@ -68,10 +68,10 @@ public static class CommandGuideCatalog
         new("Hosts", string.Empty, string.Empty, "hosts", SymbolRegular.Document24),
         new("Hidden Files", string.Empty, string.Empty, "hidden files", SymbolRegular.EyeOff24),
         new("Explorer", string.Empty, string.Empty, "restart explorer", SymbolRegular.ArrowCounterclockwise24),
-        new("devmgmt.msc", string.Empty, string.Empty, "devmgmt.msc", SymbolRegular.Desktop24),
-        new("services.msc", string.Empty, string.Empty, "services.msc", SymbolRegular.Settings24),
-        new("resmon", string.Empty, string.Empty, "resmon", SymbolRegular.Desktop24),
-        new("regedit", string.Empty, string.Empty, "regedit", SymbolRegular.Settings24)
+        new("Device Manager", string.Empty, string.Empty, "devmgmt.msc", SymbolRegular.Desktop24),
+        new("Services", string.Empty, string.Empty, "services.msc", SymbolRegular.Settings24),
+        new("Resource Monitor", string.Empty, string.Empty, "resmon", SymbolRegular.Desktop24),
+        new("Registry Editor", string.Empty, string.Empty, "regedit", SymbolRegular.Settings24)
     ];
 
     public static CommandGuideDocument Build(SearchSettings? settings = null)
@@ -90,12 +90,12 @@ public static class CommandGuideCatalog
         string textCase = SafePrefix(s.TextTransformPrefix, "case ");
 
         var systemSection = new CommandGuideSection(
-            "System & Shell",
+            "System & Commands",
             [
                 PrefixEntry("Run command", term, "ping 1.1.1.1"),
                 PrefixEntry("Windows setting", set, "bluetooth"),
                 PrefixEntry("Control Panel", cp, "mouse"),
-                PrefixEntry("Kill process", kill, "notepad"),
+                PrefixEntry("Close app", kill, "notepad"),
                 PrefixEntry("Switch window", win, "chrome"),
                 PrefixEntry("Master volume", vol, "50"),
                 new CommandGuideEntry("Audio output", audio, string.Empty, audio),
@@ -124,7 +124,7 @@ public static class CommandGuideCatalog
                 new("Number base", "255", " to hex", "255 to hex"),
                 new("Convert units", "100 f", " to c", "100 f to c"),
                 new("Currency", "10 usd", " to inr", "10 usd to inr"),
-                new("Env folder", "%appdata%", string.Empty, "%appdata%"),
+                new("System folders", "%appdata%", string.Empty, "%appdata%"),
                 new("Direct URL", "localhost:3000", string.Empty, "localhost:3000"),
                 new("Open path", @"C:\Windows", string.Empty, @"C:\Windows")
             ]);

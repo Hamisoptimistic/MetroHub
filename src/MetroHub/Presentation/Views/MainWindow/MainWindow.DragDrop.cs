@@ -1766,7 +1766,7 @@ public sealed partial class MainWindow
                 if (GroupDropBadgeText != null)
                 {
                     GroupDropBadgeText.Text = isLocked
-                        ? "🔒 Locked (Drop Denied)"
+                        ? "Group is locked"
                         : (isAllClusterInTarget
                             ? $"Reorder in {targetGroup.Title}"
                             : $"Add to {targetGroup.Title}");

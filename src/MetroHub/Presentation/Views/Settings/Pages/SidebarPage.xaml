@@ -68,7 +68,7 @@
                                FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="Show the add shortcut button on the bottom rail"
+                    <TextBlock Text="Show the add shortcut button on the sidebar"
                                FontSize="{DynamicResource TypeCaptionFontSize}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                Margin="0,2,0,0" />
@@ -88,7 +88,7 @@
                                FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="Show the power options button on the bottom rail"
+                    <TextBlock Text="Show the power options button on the sidebar"
                                FontSize="{DynamicResource TypeCaptionFontSize}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                Margin="0,2,0,0" />

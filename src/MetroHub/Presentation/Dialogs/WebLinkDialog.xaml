@@ -78,7 +78,7 @@
                              GroupName="ShortcutDest"
                              IsChecked="True"
                              Margin="0,0,18,0">
-                    <TextBlock Text="Both canvas &amp; sidebar"
+                    <TextBlock Text="Both workspace &amp; sidebar"
                                FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextPrimaryBrush}"
@@ -88,7 +88,7 @@
                              Style="{DynamicResource FluentGlassRadioButtonStyle}"
                              GroupName="ShortcutDest"
                              Margin="0,0,18,0">
-                    <TextBlock Text="Canvas only"
+                    <TextBlock Text="Workspace only"
                                FontSize="{DynamicResource TypeBodyFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextPrimaryBrush}"

@@ -346,7 +346,7 @@ public sealed class TableSource : ISearchSource
             {
                 new CandidateAction(
                     Id: "copy_setting_uri",
-                    Title: $"Copy URI ({item.Uri})",
+                    Title: "Copy settings link",
                     KeyGestureHint: "Ctrl+Shift+C",
                     Icon: new CandidateIcon(CandidateIconKind.Symbol, Symbol: SymbolRegular.Copy24),
                     BeginGroup: true,

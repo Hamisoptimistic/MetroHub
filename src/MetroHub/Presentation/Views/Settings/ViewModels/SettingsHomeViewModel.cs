@@ -40,7 +40,7 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
         {
             Id = "Appearance",
             Title = "Appearance",
-            Description = "Themes, materials, wallpapers",
+            Description = "Themes, backgrounds, wallpapers",
             Symbol = SymbolRegular.PaintBucket24
         });
 
@@ -64,7 +64,7 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
         {
             Id = "Search",
             Title = "Search & Indexing",
-            Description = "Everything engine, FZF, sources",
+            Description = "Apps, files, search sources",
             Symbol = SymbolRegular.Search24
         });
 
@@ -80,7 +80,7 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
         {
             Id = "Integrations",
             Title = "Integrations & Companion",
-            Description = "Browser extension, media, port",
+            Description = "Browser extension, media",
             Symbol = SymbolRegular.AppsAddIn24
         });
 
@@ -96,7 +96,7 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
         {
             Id = "About",
             Title = "About & Maintenance",
-            Description = "Updates, version, logs, backup",
+            Description = "Updates, version, backups",
             Symbol = SymbolRegular.Info24
         });
     }

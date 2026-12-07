@@ -416,7 +416,7 @@ public sealed class DailyWallpaperService
         catch (Exception ex)
         {
             Safe.Log(ex, "DailyWallpaperService.LoadOptimizedWallpaperImage");
-            error = $"Couldn't load that image: {ex.Message}";
+            error = "Couldn't load that image.";
             return null;
         }
     }

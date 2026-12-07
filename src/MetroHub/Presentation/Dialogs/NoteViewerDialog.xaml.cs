@@ -181,7 +181,7 @@ public sealed partial class NoteViewerDialog : MetroDialog
             {
                 Safe.Log(ex, "NoteViewerDialog.LoadNoteContent");
                 _noteText = string.Empty;
-                RenderNoteDocument($"Error reading note: {ex.Message}");
+                RenderNoteDocument("Could not open this note.");
                 CopyButton.IsEnabled = false;
                 UpdateReadingMetadata(string.Empty);
             }

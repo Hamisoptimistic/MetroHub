@@ -247,7 +247,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             LogRedacted(ex, "MetroSyncViewModel initialization failed");
             RunOnUIThread(() =>
             {
-                ErrorMessage = RedactBotToken(ex.Message);
+                ErrorMessage = FormatUserError(ex);
             });
         }
     }
@@ -779,18 +779,25 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         }
     }
 
-    private string FormatSendError(Exception ex)
+    private static string FormatUserError(Exception ex) => ex switch
     {
-        var message = ex switch
-        {
-            FileTooLargeException => ex.Message,
-            FileNotFoundException => "File was not found.",
-            TimeoutException => "Upload timed out. Check your connection and retry.",
-            HttpRequestException => "Network error. Check your connection and retry.",
-            _ => RedactBotToken(ex.Message)
-        };
-        return string.IsNullOrWhiteSpace(message) ? "Send failed." : message;
-    }
+        TelegramApiException { ErrorCode: 401 or 404 } => "Bot token not accepted. Check it and try again.",
+        TelegramApiException { ErrorCode: 409 } => "Bot is already in use by another app.",
+        HttpRequestException or TimeoutException or IOException or SocketException
+            => "Can't reach Telegram. Check your internet connection.",
+        _ => "Something went wrong. Try again."
+    };
+
+    private static string FormatSendError(Exception ex) => ex switch
+    {
+        FileTooLargeException => ex.Message,
+        FileNotFoundException => "File was not found.",
+        TimeoutException => "Upload timed out. Check your connection and retry.",
+        HttpRequestException => "Can't reach Telegram. Check your internet connection.",
+        TelegramApiException { ErrorCode: 401 or 404 } => "Bot token not accepted. Check it and try again.",
+        TelegramApiException { ErrorCode: 409 } => "Bot is already in use by another app.",
+        _ => "Something went wrong. Try again."
+    };
 
     private bool EnsureOutboundReady(out long chatId, out MetroSyncOutboundService outbound)
     {
@@ -1841,7 +1848,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             LogRedacted(ex, "MetroSync Disconnect failed");
             RunOnUIThread(() =>
             {
-                ErrorMessage = RedactBotToken(ex.Message);
+                ErrorMessage = FormatUserError(ex);
             });
         }
     }

@@ -133,7 +133,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             {
                 Safe.Log(ex, "WeatherLocationDialog.SearchFailed");
                 ResetResults(GetIdlePlaceholderText());
-                ShowStatus($"Location search failed: {ex.Message}", isError: true);
+                ShowStatus("Couldn't search locations. Check your connection.", isError: true);
             }
             finally
             {
@@ -298,7 +298,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             {
                 Safe.Log(ex, "WeatherLocationDialog.UseAutoLocationAsync");
                 SetBusy(false);
-                ShowStatus($"Error: {ex.Message}", isError: true);
+                ShowStatus("Couldn't detect location. Try searching by city.", isError: true);
             }
         }
         catch (Exception ex)
@@ -349,7 +349,7 @@ public sealed partial class WeatherLocationDialog : MetroDialog
             {
                 Safe.Log(ex, "WeatherLocationDialog.SetCustomLocationAsync");
                 SetBusy(false);
-                ShowStatus($"Search failed: {ex.Message}", isError: true);
+                ShowStatus("Couldn't set location. Try again.", isError: true);
             }
         }
         catch (Exception ex)

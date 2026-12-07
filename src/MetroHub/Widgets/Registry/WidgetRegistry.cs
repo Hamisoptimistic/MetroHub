@@ -20,25 +20,6 @@ public static class WidgetRegistry
 
     static WidgetRegistry()
     {
-        // Register standard Template boilerplate widget
-        Register(new WidgetDefinition(
-            Id: "template",
-            DisplayName: "Template Widget",
-            Description: "Official developer boilerplate starter template",
-            Icon: SymbolRegular.Cube24,
-            AllowedSizes: new[]
-            {
-                WidgetSize.Small,
-                WidgetSize.Medium,
-                WidgetSize.Wide,
-                WidgetSize.Large
-            },
-            ViewModelType: typeof(TemplateWidgetViewModel),
-            ViewType: typeof(TemplateWidgetView),
-            Factory: model => new TemplateWidgetViewModel(model),
-            Category: "Lifestyle"
-        ));
-
         // Register Clock widget
         Register(new WidgetDefinition(
             Id: "clock",
@@ -139,7 +120,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "audio_controls",
             DisplayName: "Audio Controls",
-            Description: "Master volume slider, output device switcher, and per-app audio mixer",
+            Description: "Volume control and audio output switcher",
             Icon: SymbolRegular.Speaker224,
             AllowedSizes: new[]
             {
@@ -325,7 +306,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "rover",
             DisplayName: "Rover (Windows XP)",
-            Description: "Iconic Windows XP animated dog companion with interactive tricks, speech bubbles, and quick search",
+            Description: "Animated desktop dog with tricks",
             Icon: SymbolRegular.AnimalDog24,
             AllowedSizes: new[]
             {
@@ -449,7 +430,7 @@ public static class WidgetRegistry
         if (TryGet(widgetId, out var def) && def != null)
         {
             return MetroHub.Core.Services.Safe.Try<IWidgetViewModel?>(() => def.CreateViewModel(tile), fallback: null, context: $"WidgetRegistry.CreateViewModelForTile({widgetId})")
-                   ?? new TemplateWidgetViewModel(tile) { Label = $"Widget Error: {def.DisplayName}", BoxColor = "#DC2626" };
+                   ?? new TemplateWidgetViewModel(tile) { Label = $"Couldn't load {def.DisplayName}", BoxColor = "#DC2626" };
         }
 
         return new TemplateWidgetViewModel(tile);

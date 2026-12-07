@@ -426,7 +426,7 @@ public sealed partial class RadioStationDialog : MetroDialog
                     await Dispatcher.InvokeAsync(() =>
                     {
                         RadioSearchSpinner.Visibility = Visibility.Collapsed;
-                        RadioSearchStatusMessage.Text = $"Search failed: {ex.Message}";
+                        RadioSearchStatusMessage.Text = "Search failed. Check your connection and try again.";
                         RadioSearchStatusMessage.Foreground = ThemeTokens.StatusErrorBrush;
                         RadioSearchStatusMessage.Visibility = Visibility.Visible;
                     });
@@ -665,8 +665,7 @@ public sealed partial class RadioStationDialog : MetroDialog
                         RadioProbeIcon.Foreground = ThemeTokens.StatusSuccessBrush;
                         RadioProbeIcon.Visibility = Visibility.Visible;
 
-                        string formatText = !string.IsNullOrWhiteSpace(result.ContentType) ? result.ContentType : "Audio stream";
-                        RadioProbeStatusText.Text = $"Valid stream detected ({formatText})";
+                        RadioProbeStatusText.Text = "Stream ready";
                         RadioProbeStatusText.Foreground = ThemeTokens.StatusSuccessBrush;
 
                         if (!_userManuallyEditedRadioName && string.IsNullOrWhiteSpace(RadioDirectNameInput.Text))
@@ -720,7 +719,7 @@ public sealed partial class RadioStationDialog : MetroDialog
                         RadioProbeIcon.Symbol = SymbolRegular.Warning24;
                         RadioProbeIcon.Foreground = ThemeTokens.StatusErrorBrush;
                         RadioProbeIcon.Visibility = Visibility.Visible;
-                        RadioProbeStatusText.Text = $"Probe failed: {ex.Message}";
+                        RadioProbeStatusText.Text = "Couldn't check this link. Verify it and try again.";
                         RadioProbeStatusText.Foreground = ThemeTokens.StatusErrorBrush;
                         UpdateDirectButtonState();
                     });
@@ -879,7 +878,7 @@ public sealed partial class RadioStationDialog : MetroDialog
                 Safe.Log(ex, "RadioStationDialog.AddCustomStation");
                 PrimaryActionButton.IsEnabled = true;
                 var targetStatus = RadioModeTabSelector.SelectedIndex == 0 ? RadioSearchEditorStatusMessage : RadioDirectStatusMessage;
-                targetStatus.Text = $"Failed to save station: {ex.Message}";
+                targetStatus.Text = "Couldn't save station. Try again.";
                 targetStatus.Foreground = ThemeTokens.StatusErrorBrush;
                 targetStatus.Visibility = Visibility.Visible;
             }

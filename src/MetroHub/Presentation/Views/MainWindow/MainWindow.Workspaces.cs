@@ -262,7 +262,7 @@ public sealed partial class MainWindow
         {
             Title = "Delete Workspace",
             Message = $"Delete \"{ws.Name}\"?",
-            Detail = "All tiles in it will move to the trash folder.",
+            Detail = "All tiles in this workspace will be removed.",
             ConfirmText = "Delete Workspace",
             IsDestructive = true,
             SidebarIcon = TryFindResource("RecycleBinVectorImage") as ImageSource

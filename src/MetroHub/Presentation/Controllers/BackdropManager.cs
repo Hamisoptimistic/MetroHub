@@ -895,22 +895,8 @@ public sealed class BackdropManager : IDisposable
         return null;
     }
 
-    public static string GetMissingCodecMessage(string path)
-    {
-        string ext = System.IO.Path.GetExtension(path);
-        return ext.ToLowerInvariant() switch
-        {
-            ".webm" => "WebM codec missing. Install 'Web Media Extensions' from Microsoft Store or use .mp4.",
-            ".mkv" => "MKV / HEVC codec missing. Install 'HEVC Video Extensions' from Microsoft Store.",
-            ".mov" or ".qt" => "QuickTime codec missing. Convert to standard .mp4 (H.264).",
-            ".avi" or ".divx" or ".xvid" => "AVI / DivX codec missing. Install K-Lite Codec Pack or use .mp4.",
-            ".flv" or ".f4v" => "Flash Video codec missing. Convert to standard .mp4.",
-            ".ts" or ".mts" or ".m2ts" or ".vob" or ".mpg" or ".mpeg" => "MPEG-2 codec missing. Install 'MPEG-2 Video Extension' from Microsoft Store.",
-            ".ogv" or ".ogg" => "Ogg video codec missing. Install 'Web Media Extensions' from Microsoft Store.",
-            ".wmv" or ".asf" => "Windows Media codec error. Enable Media Feature Pack in Windows Features.",
-            _ => "Unsupported video codec. Try standard .mp4 (H.264) or install required codec."
-        };
-    }
+    public static string GetMissingCodecMessage(string path) =>
+        "This video format is not supported. Try an .mp4 video instead.";
 
     public void Dispose()
     {

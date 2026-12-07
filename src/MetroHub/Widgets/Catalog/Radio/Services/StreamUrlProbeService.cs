@@ -189,7 +189,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
             {
                 if (!response.IsSuccessStatusCode)
                 {
-                    return new StreamProbeResult(false, null, null, null, $"Stream server returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                    return new StreamProbeResult(false, null, null, null, "Stream isn't responding.");
                 }
 
                 string? contentType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
@@ -242,7 +242,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
                     }
 
                     return new StreamProbeResult(false, null, null, contentType, 
-                        "This URL points to a website page, not a direct audio stream. Please paste a direct stream link.");
+                        "That link is a webpage, not an audio stream.");
                 }
 
                 // 4. Playlist detection (.pls, .m3u, .m3u8, .asx, .xspf, audio/x-scpls, application/x-mpegurl, etc.)
@@ -308,17 +308,17 @@ public sealed partial class StreamUrlProbeService : IDisposable
         catch (OperationCanceledException ex)
         {
             Safe.Ignore(ex, "StreamUrlProbeService.ProbeTimeout");
-            return new StreamProbeResult(false, null, null, null, "Stream connection timed out after 4.5 seconds.");
+            return new StreamProbeResult(false, null, null, null, "Couldn't connect to that link.");
         }
         catch (HttpRequestException ex)
         {
             Safe.Ignore(ex, "StreamUrlProbeService.ProbeHttpError");
-            return new StreamProbeResult(false, null, null, null, $"Network error connecting to stream: {ex.Message}");
+            return new StreamProbeResult(false, null, null, null, "Couldn't connect to that link.");
         }
         catch (Exception ex)
         {
             Safe.Ignore(ex, "StreamUrlProbeService.ProbeError");
-            return new StreamProbeResult(false, null, null, null, $"Stream check failed: {ex.Message}");
+            return new StreamProbeResult(false, null, null, null, "Couldn't connect to that link.");
         }
     }
 
@@ -331,7 +331,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
             using var res = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
             {
-                return new StreamProbeResult(false, null, null, null, $"Failed to download playlist (HTTP {(int)res.StatusCode}).");
+                return new StreamProbeResult(false, null, null, null, "Stream isn't responding.");
             }
 
             await using var stream = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -370,7 +370,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
         catch (Exception ex)
         {
             Safe.Ignore(ex, "StreamUrlProbeService.ParsePlaylist");
-            return new StreamProbeResult(false, null, null, null, $"Failed to parse playlist: {ex.Message}");
+            return new StreamProbeResult(false, null, null, null, "Couldn't read that playlist link.");
         }
     }
 
@@ -381,13 +381,13 @@ public sealed partial class StreamUrlProbeService : IDisposable
 
         if (fileEntries.Count == 0)
         {
-            return new StreamProbeResult(false, null, null, null, "The .pls playlist contains no stream entries.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         if (fileEntries.Count > 5)
         {
             return new StreamProbeResult(false, null, null, null, 
-                $"This playlist contains {fileEntries.Count} channels. MetroHub adds single stations; please paste an individual stream link.",
+                "This playlist has multiple stations. Paste a single station link.",
                 IsPlaylist: true,
                 PlaylistTrackCount: fileEntries.Count);
         }
@@ -421,13 +421,13 @@ public sealed partial class StreamUrlProbeService : IDisposable
         var hrefMatches = AsxRefHrefRegex().Matches(content);
         if (hrefMatches.Count == 0)
         {
-            return new StreamProbeResult(false, null, null, null, "The .asx playlist contains no stream entries.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         if (hrefMatches.Count > 5)
         {
             return new StreamProbeResult(false, null, null, null,
-                $"This playlist contains {hrefMatches.Count} channels. MetroHub adds single stations; please paste an individual stream link.",
+                "This playlist has multiple stations. Paste a single station link.",
                 IsPlaylist: true,
                 PlaylistTrackCount: hrefMatches.Count);
         }
@@ -435,7 +435,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
         string firstHref = hrefMatches[0].Groups["href"].Value.Trim();
         if (!Uri.TryCreate(origin, firstHref, out var resolvedUri))
         {
-            return new StreamProbeResult(false, null, null, null, "The .asx playlist stream entry is an invalid URL.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         string? title = null;
@@ -460,13 +460,13 @@ public sealed partial class StreamUrlProbeService : IDisposable
         var locMatches = XspfLocationRegex().Matches(content);
         if (locMatches.Count == 0)
         {
-            return new StreamProbeResult(false, null, null, null, "The .xspf playlist contains no stream entries.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         if (locMatches.Count > 5)
         {
             return new StreamProbeResult(false, null, null, null,
-                $"This playlist contains {locMatches.Count} channels. MetroHub adds single stations; please paste an individual stream link.",
+                "This playlist has multiple stations. Paste a single station link.",
                 IsPlaylist: true,
                 PlaylistTrackCount: locMatches.Count);
         }
@@ -474,7 +474,7 @@ public sealed partial class StreamUrlProbeService : IDisposable
         string firstLoc = locMatches[0].Groups["location"].Value.Trim();
         if (!Uri.TryCreate(origin, firstLoc, out var resolvedUri))
         {
-            return new StreamProbeResult(false, null, null, null, "The .xspf playlist stream entry is an invalid URL.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         string? title = null;
@@ -555,13 +555,13 @@ public sealed partial class StreamUrlProbeService : IDisposable
 
         if (urlEntries.Count == 0)
         {
-            return new StreamProbeResult(false, null, null, null, "The .m3u playlist contains no valid stream URLs.");
+            return new StreamProbeResult(false, null, null, null, "This playlist has no playable stream.");
         }
 
         if (urlEntries.Count > 5)
         {
             return new StreamProbeResult(false, null, null, null, 
-                $"This playlist contains {urlEntries.Count} channels. MetroHub adds single stations; please paste an individual stream link.",
+                "This playlist has multiple stations. Paste a single station link.",
                 IsPlaylist: true,
                 PlaylistTrackCount: urlEntries.Count);
         }

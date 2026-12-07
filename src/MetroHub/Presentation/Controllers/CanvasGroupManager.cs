@@ -520,7 +520,7 @@ public sealed class CanvasGroupManager
         string pre = LayoutHistoryService.CaptureSnapshot(tiles, groups);
 
         string newGroupId = Guid.NewGuid().ToString("N");
-        string defaultTitle = "New Section";
+        string defaultTitle = "New Group";
 
         int targetCol = Math.Max(0, targets.Min(t => GridPlacementService.ColFromPixel(t.X)));
         int targetColIndex = GridPlacementService.GetColumnIndexFromCol(targetCol);
@@ -757,7 +757,7 @@ public sealed class CanvasGroupManager
         var group = new TileGroupModel
         {
             Id = Guid.NewGuid().ToString("N"),
-            Title = "New Section",
+            Title = "New Group",
             ColumnIndex = targetColIndex,
             OrderIndex = nextOrder,
             Col = targetCol,

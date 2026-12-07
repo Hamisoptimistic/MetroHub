@@ -318,6 +318,15 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         }
     }
 
+    private static string FormatSetupError(Exception ex) => ex switch
+    {
+        TelegramApiException { ErrorCode: 401 or 404 } => "Bot token not accepted. Check it and try again.",
+        TelegramApiException { ErrorCode: 409 } => "Bot is already in use by another app.",
+        HttpRequestException or TimeoutException or IOException or System.Net.Sockets.SocketException
+            => "Can't reach Telegram. Check your internet connection.",
+        _ => "Something went wrong. Try again."
+    };
+
     private void ShowConflictError(string? token)
     {
         var message = _webhookClearedForToken
@@ -496,7 +505,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         catch (TelegramApiException ex) when (ex.ErrorCode == 401)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ProcessToken.Unauthorized", token);
-            if (!_isClosed) ShowError("Token not valid.");
+            if (!_isClosed) ShowError("Bot token not accepted. Check it and try again.");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 409)
         {
@@ -506,7 +515,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         catch (Exception ex)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ProcessToken", token);
-            if (!_isClosed) ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+            if (!_isClosed) ShowError(FormatSetupError(ex));
         }
         finally
         {
@@ -575,7 +584,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                             if (!_isClosed)
                             {
                                 SetVisualState(SetupVisualState.TokenEntry);
-                                ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+                                ShowError(FormatSetupError(ex));
                             }
                         }
                     }
@@ -636,7 +645,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                     if (_isClosed) return;
                     _expiryTimer?.Stop();
                     SetVisualState(SetupVisualState.TokenEntry);
-                    ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, _currentBotToken));
+                    ShowError(FormatSetupError(ex));
                 });
             }
             finally
@@ -756,12 +765,12 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         catch (TelegramApiException ex) when (ex.ErrorCode == 401)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ClearWebhook.Unauthorized", token);
-            if (!_isClosed) ShowError("Token not valid.");
+            if (!_isClosed) ShowError("Bot token not accepted. Check it and try again.");
         }
         catch (Exception ex)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ClearWebhook", token);
-            if (!_isClosed) ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token), isConflict: true);
+            if (!_isClosed) ShowError(FormatSetupError(ex), isConflict: true);
         }
         finally
         {
@@ -921,7 +930,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         catch (TelegramApiException ex) when (ex.ErrorCode == 401)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ManualConnect.Unauthorized", token);
-            if (!_isClosed) ShowError("Token not valid.");
+            if (!_isClosed) ShowError("Bot token not accepted. Check it and try again.");
         }
         catch (TelegramApiException ex) when (ex.ErrorCode == 409)
         {
@@ -931,7 +940,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
         catch (Exception ex)
         {
             TelegramHttpTransport.LogRedacted(ex, "MetroSyncSetupDialog.ManualConnect", token);
-            if (!_isClosed) ShowError(MetroSyncWidgetViewModel.RedactBotToken(ex.Message, token));
+            if (!_isClosed) ShowError(FormatSetupError(ex));
         }
         finally
         {

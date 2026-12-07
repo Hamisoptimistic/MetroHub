@@ -329,7 +329,7 @@
                             Style="{StaticResource NoteViewerActionButtonStyle}"
                             Click="OnOpenWithClick"
                             TabIndex="2"
-                            ToolTip="Open in external editor">
+                            ToolTip="Open with another app">
                         <TextBlock Text="Open" VerticalAlignment="Center" />
                     </Button>
 

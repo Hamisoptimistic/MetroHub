@@ -1056,7 +1056,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         foreach (var group in groups)
         {
             var item = new MenuItem();
-            string baseTitle = string.IsNullOrWhiteSpace(group.Title) ? "Untitled Section" : group.Title;
+            string baseTitle = string.IsNullOrWhiteSpace(group.Title) ? "Untitled Group" : group.Title;
 
             if (group.IsLocked)
             {
@@ -1078,7 +1078,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
                 };
                 item.IsEnabled = false;
                 ToolTipService.SetShowOnDisabled(item, true);
-                item.ToolTip = "This group is locked and cannot receive new tiles.";
+                item.ToolTip = "This group is locked.";
             }
             else
             {

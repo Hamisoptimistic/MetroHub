@@ -270,7 +270,7 @@ public sealed partial class MainWindow
             var dialog = new OpenFileDialog
             {
                 Title = "Select Application or Shortcut to Pin",
-                Filter = "Executables & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk|All Files (*.*)|*.*",
+                Filter = "Apps & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk|All Files (*.*)|*.*",
                 Multiselect = true
             };
 
@@ -764,7 +764,7 @@ public sealed partial class MainWindow
         catch (Exception ex)
         {
             Safe.Log(ex, "MainWindow.ExportLayout");
-            ShowToast($"Failed to export layout: {ex.Message}", isError: true);
+            ShowToast("Could not export layout.", isError: true);
         }
         finally
         {

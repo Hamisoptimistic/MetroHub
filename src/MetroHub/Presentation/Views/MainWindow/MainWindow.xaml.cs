@@ -360,7 +360,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
                     {
                         r.ShowScreen();
                     }
-                    r.ShowToast($"Could not launch {msg.Title}: {msg.Exception.Message}", isError: true);
+                    r.ShowToast($"Could not open {msg.Title}.", isError: true);
                 }).FireAndForget("MainWindow.TargetLaunchFailedMessage");
             });
 

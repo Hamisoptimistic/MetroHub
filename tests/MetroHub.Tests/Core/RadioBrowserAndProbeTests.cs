@@ -123,7 +123,7 @@ public class RadioBrowserAndProbeTests
 
         Assert.False(result.IsValid);
         Assert.NotNull(result.ErrorMessage);
-        Assert.Contains("website page", result.ErrorMessage);
+        Assert.Contains("webpage", result.ErrorMessage);
     }
 
     [Fact]
@@ -209,7 +209,7 @@ public class RadioBrowserAndProbeTests
         Assert.True(result.IsPlaylist);
         Assert.Equal(7, result.PlaylistTrackCount);
         Assert.NotNull(result.ErrorMessage);
-        Assert.Contains("contains 7 channels", result.ErrorMessage);
+        Assert.Contains("multiple stations", result.ErrorMessage);
     }
 
     [Fact]

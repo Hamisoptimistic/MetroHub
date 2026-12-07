@@ -107,12 +107,12 @@ public class VideoWallpaperTests
     }
 
     [Theory]
-    [InlineData("sample.webm", "WebM codec missing")]
-    [InlineData("movie.mkv", "HEVC Video Extensions")]
-    [InlineData("video.mov", "QuickTime codec missing")]
-    [InlineData("clip.flv", "Flash Video codec missing")]
-    [InlineData("capture.ts", "MPEG-2 codec missing")]
-    [InlineData("unknown.xyz", "Unsupported video codec")]
+    [InlineData("sample.webm", "not supported")]
+    [InlineData("movie.mkv", "not supported")]
+    [InlineData("video.mov", "not supported")]
+    [InlineData("clip.flv", "not supported")]
+    [InlineData("capture.ts", "not supported")]
+    [InlineData("unknown.xyz", "not supported")]
     public void VideoWallpaper_MissingCodecMessage_ProvidesActionableGuidance(string file, string expectedSubstring)
     {
         string message = BackdropManager.GetMissingCodecMessage(file);

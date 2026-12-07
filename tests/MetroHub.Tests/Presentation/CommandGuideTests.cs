@@ -25,7 +25,7 @@ public sealed class CommandGuideTests
 
         CommandGuideDocument doc = CommandGuideCatalog.Build(settings);
 
-        var systemEntries = doc.PrimarySections.First(s => s.Title == "System & Shell").Entries;
+        var systemEntries = doc.PrimarySections.First(s => s.Title == "System & Commands").Entries;
         Assert.Contains(systemEntries, e => e.Verb == "Run command" && e.Prefix == "$" && e.Arg == " ping 1.1.1.1" && e.InsertText == "$ ");
         Assert.Contains(systemEntries, e => e.Verb == "Windows setting" && e.Prefix == "cfg" && e.Arg == " bluetooth" && e.InsertText == "cfg ");
         Assert.Contains(systemEntries, e => e.Verb == "Audio output" && e.Prefix == "sound" && e.Arg == string.Empty && e.InsertText == "sound");
@@ -38,7 +38,7 @@ public sealed class CommandGuideTests
         Assert.Contains(mathEntries, e => e.Verb == "Number base" && e.Prefix == "255" && e.Arg == " to hex" && e.InsertText == "255 to hex");
 
         Assert.Contains(doc.PowerTiles, t => t.Verb == "Lock" && t.Prefix == string.Empty && t.Arg == string.Empty && t.InsertText == "lock");
-        Assert.Contains(doc.PowerTiles, t => t.Verb == "regedit" && t.Prefix == string.Empty && t.Arg == string.Empty && t.InsertText == "regedit");
+        Assert.Contains(doc.PowerTiles, t => t.Verb == "Registry Editor" && t.Prefix == string.Empty && t.Arg == string.Empty && t.InsertText == "regedit");
 
         Assert.Contains(doc.WebBangs, b => b.Verb == "Google" && b.Prefix == "gg" && b.Arg == " fluent ui" && b.InsertText == "gg ");
         Assert.Contains(doc.WebBangs, b => b.Verb == "YouTube" && b.Prefix == "tube" && b.Arg == " lofi" && b.InsertText == "tube ");

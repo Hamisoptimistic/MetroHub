@@ -87,7 +87,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         HibernateToggleLabel = supported ? "On" : "Off";
         HibernateStatusDescription = supported
             ? "Hibernation is active and ready to use"
-            : "Currently disabled in Windows (Requires admin approval to enable)";
+            : "Disabled in Windows (requires administrator permission to turn on)";
     }
 
     async partial void OnIsHibernateEnabledChanged(bool value)
@@ -99,7 +99,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             HibernateToggleLabel = value ? "On" : "Off";
             HibernateStatusDescription = value
                 ? "Hibernation is active and ready to use"
-                : "Currently disabled in Windows (Requires admin approval to enable)";
+                : "Disabled in Windows (requires administrator permission to turn on)";
 
             if (value)
             {

@@ -281,7 +281,7 @@
                             <MenuItem Header="Default White" Tag="#F0FFFFFF" Click="OnCanvasGroupColorSelectClick">
                                 <MenuItem.Icon><Ellipse Width="12" Height="12" Fill="{DynamicResource GroupBrushDefault}"/></MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Fluent Sky Blue" Tag="#60CDFF" Click="OnCanvasGroupColorSelectClick">
+                            <MenuItem Header="Sky Blue" Tag="#60CDFF" Click="OnCanvasGroupColorSelectClick">
                                 <MenuItem.Icon><Ellipse Width="12" Height="12" Fill="{DynamicResource GroupBrushSkyBlue}"/></MenuItem.Icon>
                             </MenuItem>
                             <MenuItem Header="Electric Azure" Tag="#0078D7" Click="OnCanvasGroupColorSelectClick">
@@ -317,7 +317,7 @@
                                 <ui:SymbolIcon Symbol="PaintBucket24" FontSize="20" Foreground="{DynamicResource TextSecondaryBrush}" />
                             </MenuItem.Icon>
                             <MenuItem Header="None" Tag="None" Click="OnCanvasGroupTintColorSelectClick" />
-                            <MenuItem Header="Fluent Sky Blue" Tag="#60CDFF" Click="OnCanvasGroupTintColorSelectClick">
+                            <MenuItem Header="Sky Blue" Tag="#60CDFF" Click="OnCanvasGroupTintColorSelectClick">
                                 <MenuItem.Icon><Ellipse Width="12" Height="12" Fill="{DynamicResource GroupBrushSkyBlue}"/></MenuItem.Icon>
                             </MenuItem>
                             <MenuItem Header="Electric Azure" Tag="#0078D7" Click="OnCanvasGroupTintColorSelectClick">
@@ -411,7 +411,7 @@
                                     <MenuItem x:Name="LivePebblesTranslateItem" Header="Teal Coral" IsCheckable="True" Click="OnLivePebblesTranslateClick" />
                                 </MenuItem>
                                 <MenuItem x:Name="LiveSpectrumMenu" Header="Light Spectrum">
-                                    <MenuItem x:Name="LiveSpectrumNorthSmallItem" Header="North Small" IsCheckable="True" Click="OnLiveSpectrumNorthSmallClick" />
+                                    <MenuItem x:Name="LiveSpectrumNorthSmallItem" Header="Aurora" IsCheckable="True" Click="OnLiveSpectrumNorthSmallClick" />
                                     <MenuItem x:Name="LiveSpectrumPrismItem" Header="Prism" IsCheckable="True" Click="OnLiveSpectrumPrismClick" />
                                     <MenuItem x:Name="LiveSpectrumSunsetItem" Header="Sunset" IsCheckable="True" Click="OnLiveSpectrumSunsetClick" />
                                 </MenuItem>
@@ -425,8 +425,8 @@
                                     <MenuItem x:Name="LiveMeadowMonoItem" Header="Black &amp; White" IsCheckable="True" Click="OnLiveMeadowMonoClick" />
                                 </MenuItem>
                                 <MenuItem x:Name="LivePlanetsMenu" Header="Planets">
-                                    <MenuItem x:Name="LiveEarthRealtimeItem" Header="Earth (Realtime 24h Sync)" IsCheckable="True" Click="OnLiveEarthRealtimeClick" />
-                                    <MenuItem x:Name="LiveEarthCinematicItem" Header="Earth (Cinematic Spin)" IsCheckable="True" Click="OnLiveEarthCinematicClick" />
+                                    <MenuItem x:Name="LiveEarthRealtimeItem" Header="Earth (Live Day &amp; Night)" IsCheckable="True" Click="OnLiveEarthRealtimeClick" />
+                                    <MenuItem x:Name="LiveEarthCinematicItem" Header="Earth (Spinning)" IsCheckable="True" Click="OnLiveEarthCinematicClick" />
                                     <MenuItem x:Name="LiveMarsItem" Header="Mars" IsCheckable="True" Click="OnLiveMarsClick" />
                                     <MenuItem x:Name="LiveJupiterItem" Header="Jupiter" IsCheckable="True" Click="OnLiveJupiterClick" />
                                     <MenuItem x:Name="LiveVenusItem" Header="Venus" IsCheckable="True" Click="OnLiveVenusClick" />
@@ -456,10 +456,10 @@
                             <MenuItem.Icon>
                                 <ui:SymbolIcon Symbol="Shapes24" FontSize="20" Foreground="{DynamicResource TextSecondaryBrush}" />
                             </MenuItem.Icon>
-                            <MenuItem x:Name="TileCornerSharpItem" Header="Sharp Metro (0px)" IsCheckable="True" Click="OnTileCornerSharpClick" />
-                            <MenuItem x:Name="TileCornerSubtleItem" Header="Subtle Edge (2px)" IsCheckable="True" Click="OnTileCornerSubtleClick" />
-                            <MenuItem x:Name="TileCornerMediumItem" Header="Medium Fluent (4px)" IsCheckable="True" Click="OnTileCornerMediumClick" />
-                            <MenuItem x:Name="TileCornerRoundedItem" Header="Rounded Fluent (8px)" IsCheckable="True" Click="OnTileCornerRoundedClick" />
+                            <MenuItem x:Name="TileCornerSharpItem" Header="Square" IsCheckable="True" Click="OnTileCornerSharpClick" />
+                            <MenuItem x:Name="TileCornerSubtleItem" Header="Subtle" IsCheckable="True" Click="OnTileCornerSubtleClick" />
+                            <MenuItem x:Name="TileCornerMediumItem" Header="Medium" IsCheckable="True" Click="OnTileCornerMediumClick" />
+                            <MenuItem x:Name="TileCornerRoundedItem" Header="Rounded" IsCheckable="True" Click="OnTileCornerRoundedClick" />
                         </MenuItem>
                     </ContextMenu>
                 </Grid.ContextMenu>
@@ -524,7 +524,7 @@
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center" />
                             <TextBlock x:Name="GroupDropBadgeText"
-                                       Text="Add to Section"
+                                       Text="Add to Group"
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"

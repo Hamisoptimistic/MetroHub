@@ -312,7 +312,7 @@ public sealed class WindowWalkerSource : ISearchSource
         return new Candidate(
             Id: $"win:hwnd:0x{w.Hwnd.ToInt64():X}",
             DisplayName: w.Title,
-            FullPathOrKey: $"{w.ProcessName} (PID {w.Pid})",
+            FullPathOrKey: w.ProcessName,
             Category: SearchCategory.Actions,
             SourceId: SourceId)
         {
@@ -464,8 +464,8 @@ public sealed class ProcessKillerSource : ISearchSource
     {
         return new Candidate(
             Id: $"kill:{p.Pid}:{p.StartTime.Ticks}",
-            DisplayName: $"Kill {p.ProcessName} (PID {p.Pid})",
-            FullPathOrKey: $"Terminate {p.ProcessName}.exe and entire process tree",
+            DisplayName: $"Force close {p.ProcessName}",
+            FullPathOrKey: $"Close {p.ProcessName}",
             Category: SearchCategory.Actions,
             SourceId: SourceId)
         {
@@ -482,7 +482,7 @@ public sealed class ProcessKillerSource : ISearchSource
                 {
                     bool killed = KillProcessSafely(p.Pid, p.StartTime);
                     RunningSnapshot.Invalidate();
-                    string msg = killed ? $"Killed {p.ProcessName} (PID {p.Pid})" : $"Failed to kill {p.ProcessName}";
+                    string msg = killed ? $"Closed {p.ProcessName}" : $"Failed to kill {p.ProcessName}";
                     return Task.FromResult(new ActionResult(ActionOutcome.StayOpenAndRefresh, msg));
                 }),
             SecondaryActions = new[]

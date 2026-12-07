@@ -261,7 +261,7 @@
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
                                 <TextBlock Grid.Row="0"
-                                           Text="Web Search Bangs"
+                                           Text="Web Search Shortcuts"
                                            Style="{StaticResource SectionHeaderTextStyle}" />
                                 <ItemsControl Grid.Row="1"
                                               ItemsSource="{Binding WebBangs}"
