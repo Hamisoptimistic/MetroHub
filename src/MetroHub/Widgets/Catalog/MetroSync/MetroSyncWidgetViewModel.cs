@@ -228,7 +228,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
                     EngineState = EngineState.Stopped;
                     if (loadStatus == CredentialLoadStatus.Corrupted)
                     {
-                        ErrorMessage = "Saved credentials could not be decrypted. Please reconnect.";
+                        ErrorMessage = "Your saved login couldn't be opened. Please reconnect.";
                     }
                 });
             }
@@ -695,8 +695,8 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             EngineState = state;
             ErrorMessage = state switch
             {
-                EngineState.Unauthorized => "Bot token unauthorized. Disconnect and reconnect.",
-                EngineState.Conflict => "Another app or webhook is already using this bot.",
+                EngineState.Unauthorized => "Bot token is no longer valid. Disconnect and reconnect.",
+                EngineState.Conflict => "This bot is already connected somewhere else. Disconnect the other app and try again.",
                 EngineState.Faulted => "Sync stopped unexpectedly. Disconnect and reconnect.",
                 _ => ErrorMessage
             };
@@ -811,7 +811,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         if (_outboundService == null)
         {
-            RunOnUIThread(() => ErrorMessage = "Outbound service unavailable.");
+            RunOnUIThread(() => ErrorMessage = "Not ready to send yet. Try again.");
             chatId = 0;
             outbound = null!;
             return false;
@@ -1205,7 +1205,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         {
             RunOnUIThread(() =>
             {
-                if (!IsDisposed) item.ErrorMessage = "Too large for bot download (20 MB limit)";
+                if (!IsDisposed) item.ErrorMessage = "File is over the 20 MB limit";
             });
             return null;
         }
@@ -1215,7 +1215,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         {
             RunOnUIThread(() =>
             {
-                if (!IsDisposed) item.ErrorMessage = "Downloader unavailable.";
+                if (!IsDisposed) item.ErrorMessage = "Can't download right now. Try again.";
             });
             return null;
         }
@@ -1240,7 +1240,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             RunOnUIThread(() =>
             {
                 if (IsDisposed) return;
-                item.ErrorMessage = "Too large for bot download (20 MB limit)";
+                item.ErrorMessage = "File is over the 20 MB limit";
                 item.IsDownloading = false;
             });
             return null;
@@ -1289,7 +1289,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
         {
             RunOnUIThread(() =>
             {
-                if (!IsDisposed) item.ErrorMessage = "Downloader unavailable.";
+                if (!IsDisposed) item.ErrorMessage = "Can't download right now. Try again.";
             });
             return null;
         }
@@ -1349,7 +1349,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             {
                 if (IsDisposed) return;
                 item.IsDownloading = false;
-                item.ErrorMessage = "Too large for bot download (20 MB limit)";
+                item.ErrorMessage = "File is over the 20 MB limit";
             });
             return null;
         }
@@ -1453,14 +1453,14 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             if (!target.StartsWith(normalizedDownloadsDir, StringComparison.OrdinalIgnoreCase) &&
                 !target.StartsWith(normalizedThumbnailsDir, StringComparison.OrdinalIgnoreCase))
             {
-                SetActionError(parameter, "Blocked file outside MetroSync downloads.");
+                SetActionError(parameter, "Can't open this file");
                 return false;
             }
         }
 
         if (sourceImageItem != null && !MetroSyncUpdateNormalizer.IsSafeMediaExtension(target))
         {
-            RunOnUIThread(() => sourceImageItem.ErrorMessage = "Blocked unsafe media file.");
+            RunOnUIThread(() => sourceImageItem.ErrorMessage = "Can't copy this image");
             return false;
         }
 
@@ -1581,7 +1581,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
             {
                 if (Downloader == null)
                 {
-                    SetActionError(imageItem, "Downloader unavailable.");
+                    SetActionError(imageItem, "Can't download right now. Try again.");
                     return;
                 }
 

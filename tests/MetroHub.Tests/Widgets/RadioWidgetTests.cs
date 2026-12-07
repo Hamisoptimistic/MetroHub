@@ -289,10 +289,10 @@ public class RadioWidgetTests
                 vm.Initialize(model);
 
                 // 1. Idle state (no station active - subtitle is empty)
-                Assert.Equal("Select a station to focus", vm.CurrentStationTitle);
+                Assert.Equal("Select a station", vm.CurrentStationTitle);
                 Assert.Equal(string.Empty, vm.CurrentStationSubtitle);
                 Assert.False(vm.HasStationSubtitle);
-                Assert.Equal("Select a station to focus", vm.FullPlayerTooltip);
+                Assert.Equal("Select a station", vm.FullPlayerTooltip);
 
                 // 2. Station active - displays Radio name and Bitrate + Type below
                 var station = new RadioStation

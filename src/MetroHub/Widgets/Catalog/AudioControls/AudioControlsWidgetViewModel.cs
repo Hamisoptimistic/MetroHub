@@ -64,7 +64,7 @@ public sealed partial class AudioControlsWidgetViewModel : WidgetViewModelBase
     }
 
     [ObservableProperty]
-    private string _activeDeviceName = "Audio Endpoint";
+    private string _activeDeviceName = "Audio device";
 
     [ObservableProperty]
     private string _activeDeviceIcon = "\uE7F5";
@@ -207,7 +207,7 @@ public sealed partial class AudioControlsWidgetViewModel : WidgetViewModelBase
         }
         else
         {
-            ActiveDeviceName = "Audio Endpoint";
+            ActiveDeviceName = "Audio device";
             ActiveDeviceIcon = "\uE7F5";
         }
 

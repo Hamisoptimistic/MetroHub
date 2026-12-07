@@ -35,13 +35,13 @@
                                     Symbol="WeatherMoon24"
                                     Header="Screen Off"
                                     IndicatorBrush="{Binding ScreenOffTileIndicatorBrush}"
-                                    ToolTip="Instant display standby &amp; wake management" />
+                                    ToolTip="Screen" />
 
                 <!-- 1. Caffeine Tile -->
                 <widgets:WidgetTile Value="Caffeine"
                                     Header="Caffeine"
                                     IndicatorBrush="{Binding CaffeineTileIndicatorBrush}"
-                                    ToolTip="System sleep prevention &amp; display awake management">
+                                    ToolTip="Keep Awake">
                     <widgets:WidgetTile.Icon>
                         <Grid Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <!-- 1. Coffee Mug Base Icon -->
@@ -144,7 +144,7 @@
             <widgets:WidgetTile Value="NightLight"
                                 Header="Night Light"
                                 IndicatorBrush="{Binding NightLightTileIndicatorBrush}"
-                                ToolTip="Display hardware warmth &amp; blue light reduction">
+                                ToolTip="Night Light">
                 <widgets:WidgetTile.Icon>
                     <Grid Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <!-- Warm Sun Breathing Aura (Only active when Night Light is on + Hub visible) -->
@@ -239,21 +239,14 @@
                                        Margin="0,0,10,0"
                                        VerticalAlignment="Center" />
 
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="Turn Off"
-                                       FontFamily="{DynamicResource AppDisplayFontFamily}"
-                                       FontSize="{DynamicResource TypeHeaderFontSize}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="Turns off all connected displays"
-                                       FontFamily="{DynamicResource AppFontFamily}"
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                       FontWeight="Normal"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,2,0,0"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        <TextBlock Grid.Column="1"
+                                   Text="Turn Off"
+                                   FontFamily="{DynamicResource AppDisplayFontFamily}"
+                                   FontSize="{DynamicResource TypeHeaderFontSize}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
                     </Grid>
 
                     <!-- Right: Cohesive Fluent Action Button [ Turn Off Now ] -->
@@ -263,7 +256,7 @@
                             VerticalAlignment="Center"
                             Height="28"
                             Padding="12,0"
-                            ToolTip="Instantly powers down all displays into sleep">
+                            ToolTip="Turn off screens now">
                         <TextBlock Text="Turn Off"
                                    FontSize="{DynamicResource TypeCaptionFontSize}"
                                    FontWeight="SemiBold"
@@ -293,13 +286,13 @@
                                        VerticalAlignment="Center" />
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="Cinematic fade-out"
+                            <TextBlock Text="Fade out"
                                        FontFamily="{DynamicResource AppDisplayFontFamily}"
                                        FontSize="{DynamicResource TypeHeaderFontSize}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="Smoothly dims displays to black before entering standby"
+                            <TextBlock Text="Dim screens before turning off"
                                        FontFamily="{DynamicResource AppFontFamily}"
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
                                        FontWeight="Normal"
@@ -314,7 +307,7 @@
                                      Style="{StaticResource FluentAccentToggleSwitchStyle}"
                                      IsChecked="{Binding CinematicFade, Mode=TwoWay}"
                                      VerticalAlignment="Center"
-                                     ToolTip="When enabled, displays smoothly fade to pitch black (macOS style) before turning off" />
+                                     ToolTip="Dim screens before turning off" />
                 </Grid>
             </Grid>
 
@@ -350,21 +343,14 @@
                                        Margin="0,0,10,0"
                                        VerticalAlignment="Center" />
 
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding ModeTitle}"
-                                       FontFamily="{DynamicResource AppDisplayFontFamily}"
-                                       FontSize="{DynamicResource TypeHeaderFontSize}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding ModeSubtitle}"
-                                       FontFamily="{DynamicResource AppFontFamily}"
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                       FontWeight="Normal"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,2,0,0"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ModeTitle}"
+                                   FontFamily="{DynamicResource AppDisplayFontFamily}"
+                                   FontSize="{DynamicResource TypeHeaderFontSize}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
                     </Grid>
 
                     <!-- Right: Cohesive Fluent Button with Dynamic State Content & Flyout Menu -->
@@ -451,7 +437,7 @@
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="Requires Caffeine to be turned on"
+                            <TextBlock Text="Needs Keep Awake turned on"
                                        FontFamily="{DynamicResource AppFontFamily}"
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
                                        FontWeight="Normal"

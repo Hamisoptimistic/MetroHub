@@ -201,7 +201,7 @@
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            Margin="12,0,0,0"
                            TextWrapping="Wrap">
-                    <Run Text="Copy the " /><Run Text="HTTP API token" FontWeight="SemiBold" /><Run Text=" BotFather gives you." />
+                    <Run Text="Copy the " /><Run Text="bot token" FontWeight="SemiBold" /><Run Text=" BotFather gives you." />
                 </TextBlock>
 
                 <!-- ================= Step 4 ================= -->
@@ -317,7 +317,7 @@
                 <!-- 409 Conflict Webhook Recovery Action -->
                 <Button x:Name="ClearWebhookButton"
                         Style="{DynamicResource TextLinkButtonStyle}"
-                        Content="Clear webhook and retry"
+                        Content="Reset connection and retry"
                         HorizontalAlignment="Left"
                         Margin="-8,2,0,0"
                         Visibility="Collapsed"
@@ -463,7 +463,7 @@
                                        Visibility="Collapsed" />
                             <Button x:Name="State2ClearWebhookButton"
                                     Style="{DynamicResource TextLinkButtonStyle}"
-                                    Content="Clear webhook and retry"
+                                    Content="Reset connection and retry"
                                     HorizontalAlignment="Center"
                                     Margin="0,4,0,0"
                                     Visibility="Collapsed"

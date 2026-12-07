@@ -65,7 +65,7 @@
                                Margin="0,0,0,2" />
 
                     <!-- Subtitle -->
-                    <TextBlock Text="Select a folder to start your live photo stream."
+                    <TextBlock Text="Choose a folder to show photos."
                                FontSize="{DynamicResource TypeCaptionFontSize}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource TextSecondaryBrush}"

@@ -216,111 +216,12 @@
                                TextAlignment="Center"
                                HorizontalAlignment="Center"
                                Margin="0,0,0,4" />
-                    <TextBlock Text="Two-way phone and PC transfer via Telegram"
+                    <TextBlock Text="Send files and notes between your phone and PC"
                                FontSize="{DynamicResource TypeBodyFontSize}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                TextAlignment="Center"
                                HorizontalAlignment="Center"
                                Margin="0,0,0,24" />
-
-                    <!-- Card 1: Two-Way Sharing -->
-                    <Border Background="{DynamicResource SurfaceGlassSubtleBrush}"
-                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                            Padding="12"
-                            MinHeight="72"
-                            Margin="0,0,0,12">
-                        <Grid VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="42" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ui:SymbolIcon Grid.Column="0"
-                                           Symbol="ArrowSync24"
-                                           FontSize="30"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                <TextBlock Text="Two-Way Sharing"
-                                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,0,4" />
-                                <TextBlock Text="Share files and messages between your desktop and phone through your Telegram."
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- Card 2: Your Personal Bot -->
-                    <Border Background="{DynamicResource SurfaceGlassSubtleBrush}"
-                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                            Padding="12"
-                            MinHeight="72"
-                            Margin="0,0,0,12">
-                        <Grid VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="42" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ui:SymbolIcon Grid.Column="0"
-                                           Symbol="Bot24"
-                                           FontSize="30"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                <TextBlock Text="Your Personal Bot"
-                                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,0,4" />
-                                <TextBlock Text="Powered by your own Telegram bot. Only you have access."
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- Card 3: No Companion App Needed -->
-                    <Border Background="{DynamicResource SurfaceGlassSubtleBrush}"
-                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                            Padding="12"
-                            MinHeight="72"
-                            Margin="0,0,0,28">
-                        <Grid VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="42" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ui:SymbolIcon Grid.Column="0"
-                                           Symbol="Phone24"
-                                           FontSize="30"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                <TextBlock Text="No Companion App Needed"
-                                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,0,4" />
-                                <TextBlock Text="Use the Telegram app you already have. Nothing extra to install on your phone."
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
 
                     <!-- Primary Action Button -->
                     <Button Style="{DynamicResource AccentButtonStyle}"
@@ -393,7 +294,7 @@
                                             <Condition Binding="{Binding HasError}" Value="False" />
                                             <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Conflict}" />
                                         </MultiDataTrigger.Conditions>
-                                        <Setter Property="Text" Value="Another app or webhook is already using this bot." />
+                                        <Setter Property="Text" Value="This bot is already connected somewhere else. Disconnect the other app and try again." />
                                         <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
                                     </MultiDataTrigger>
                                     <MultiDataTrigger>
@@ -401,7 +302,7 @@
                                             <Condition Binding="{Binding HasError}" Value="False" />
                                             <Condition Binding="{Binding EngineState}" Value="{x:Static services:EngineState.Unauthorized}" />
                                         </MultiDataTrigger.Conditions>
-                                        <Setter Property="Text" Value="Bot token unauthorized. Disconnect and reconnect." />
+                                        <Setter Property="Text" Value="Bot token is no longer valid. Disconnect and reconnect." />
                                         <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
                                     </MultiDataTrigger>
                                     <MultiDataTrigger>

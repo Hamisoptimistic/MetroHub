@@ -284,7 +284,7 @@ public sealed partial class WeatherWidgetViewModel : WidgetViewModelBase, IWidge
             WidgetMenu.Item("Celsius (°C)", () => { if (IsFahrenheit) ToggleUnits(); }, isCheckable: true, isChecked: !IsFahrenheit),
             WidgetMenu.Item("Fahrenheit (°F)", () => { if (!IsFahrenheit) ToggleUnits(); }, isCheckable: true, isChecked: IsFahrenheit));
         yield return WidgetMenu.Submenu("Style", SymbolRegular.Color24,
-            WidgetMenu.Item("Ambient Glow", () => SetStyle(WeatherBackgroundStyle.AmbientGlow), isCheckable: true, isChecked: BackgroundStyle == WeatherBackgroundStyle.AmbientGlow),
+            WidgetMenu.Item("Weather glow", () => SetStyle(WeatherBackgroundStyle.AmbientGlow), isCheckable: true, isChecked: BackgroundStyle == WeatherBackgroundStyle.AmbientGlow),
             WidgetMenu.Item("None", () => SetStyle(WeatherBackgroundStyle.None), isCheckable: true, isChecked: BackgroundStyle == WeatherBackgroundStyle.None));
         yield return WidgetMenu.Divider();
         yield return WidgetMenu.Item("Refresh Weather", SymbolRegular.ArrowSync24, () => RefreshAsync().FireAndForget("WeatherWidgetViewModel.RefreshMenu"));

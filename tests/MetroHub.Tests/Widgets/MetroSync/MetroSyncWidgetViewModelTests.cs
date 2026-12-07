@@ -654,7 +654,7 @@ public sealed class MetroSyncWidgetViewModelTests
 
         await vm.DownloadFileCommand.ExecuteAsync(oversizedFile);
 
-        Assert.Equal("Too large for bot download (20 MB limit)", oversizedFile.ErrorMessage);
+        Assert.Equal("File is over the 20 MB limit", oversizedFile.ErrorMessage);
         Assert.False(oversizedFile.IsDownloading);
         Assert.False(oversizedFile.IsDownloaded);
         Assert.Null(oversizedFile.LocalPath);
@@ -1238,7 +1238,7 @@ public sealed class MetroSyncWidgetViewModelTests
 
         await vm.SaveFileAsCommand.ExecuteAsync(fileItem);
 
-        Assert.Equal("Too large for bot download (20 MB limit)", fileItem.ErrorMessage);
+        Assert.Equal("File is over the 20 MB limit", fileItem.ErrorMessage);
         Assert.False(File.Exists(destinationFile));
     }
 
@@ -1315,7 +1315,7 @@ public sealed class MetroSyncWidgetViewModelTests
         vm.OpenFileCommand.Execute(imageItem);
 
         Assert.Null(openedPath);
-        Assert.Equal("Blocked unsafe media file.", imageItem.ErrorMessage);
+        Assert.Equal("Can't copy this image", imageItem.ErrorMessage);
     }
 
     [Fact]
@@ -1907,7 +1907,7 @@ public sealed class MetroSyncWidgetViewModelTests
         await vm.DownloadImageAsync(imageItem);
 
         // Error must be human-readable, not raw bytes
-        Assert.Equal("Too large for bot download (20 MB limit)", imageItem.ErrorMessage);
+        Assert.Equal("File is over the 20 MB limit", imageItem.ErrorMessage);
         Assert.False(imageItem.IsDownloading);
         Assert.False(imageItem.IsDownloaded);
     }
@@ -2073,7 +2073,7 @@ public sealed class MetroSyncWidgetViewModelTests
 
         Assert.Null(result);
         Assert.Null(openedPath); // Must NOT have opened the thumbnail
-        Assert.Equal("Too large for bot download (20 MB limit)", imageItem.ErrorMessage);
+        Assert.Equal("File is over the 20 MB limit", imageItem.ErrorMessage);
         Assert.False(imageItem.IsDownloading);
     }
 

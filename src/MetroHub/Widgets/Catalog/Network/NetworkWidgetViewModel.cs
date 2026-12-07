@@ -1268,8 +1268,8 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
     public string EthernetTileGlyph => IsActiveUsbTethering ? "\uE8EA" : "\uE839";
 
     public string EthernetTileTooltip => IsActiveUsbTethering
-        ? "USB Tethering Settings & Telemetry"
-        : "Ethernet Settings & Telemetry";
+        ? "USB Tethering"
+        : "Ethernet";
 
     public string EthernetPanelName => IsActiveUsbTethering ? "USB Tethering" : "Ethernet";
 

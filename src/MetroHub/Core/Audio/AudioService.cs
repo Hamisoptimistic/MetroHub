@@ -248,7 +248,7 @@ public sealed class AudioService : IDisposable
 
                     device.GetId(out string id);
 
-                    string friendlyName = "Audio Endpoint";
+                    string friendlyName = "Audio device";
                     string deviceDesc = string.Empty;
                     EndpointFormFactor? formFactor = null;
 

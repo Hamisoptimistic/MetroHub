@@ -189,7 +189,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         RadioDirectNameInput.Text = string.Empty;
         RadioProbeSpinner.Visibility = Visibility.Collapsed;
         RadioProbeIcon.Visibility = Visibility.Collapsed;
-        RadioProbeStatusText.Text = "Supports MP3/AAC/OGG streams or single-station .pls/.m3u";
+        RadioProbeStatusText.Text = "Paste a direct audio stream or playlist link";
         RadioProbeStatusText.Foreground = ProbeStatusHintBrush;
         RadioDirectStatusMessage.Visibility = Visibility.Collapsed;
     }
@@ -632,7 +632,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         {
             RadioProbeSpinner.Visibility = Visibility.Collapsed;
             RadioProbeIcon.Visibility = Visibility.Collapsed;
-            RadioProbeStatusText.Text = "Supports MP3/AAC/OGG streams or single-station .pls/.m3u";
+            RadioProbeStatusText.Text = "Paste a direct audio stream or playlist link";
             RadioProbeStatusText.Foreground = ProbeStatusHintBrush;
             _lastProbeResult = null;
             UpdateDirectButtonState();

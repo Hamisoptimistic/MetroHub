@@ -52,7 +52,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                     MessageId = 0,
                     Timestamp = receivedAt,
                     IsOutgoing = false,
-                    Text = "[Unsupported update]"
+                    Text = "Unsupported message"
                 };
             }
 
@@ -68,7 +68,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                 MessageId = 0,
                 Timestamp = receivedAt,
                 IsOutgoing = false,
-                Text = "[Unsupported update]"
+                Text = "Unsupported message"
             };
         }
     }
@@ -92,7 +92,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                     MessageId = 0,
                     Timestamp = sentAt,
                     IsOutgoing = true,
-                    Text = "[Unsupported update]"
+                    Text = "Unsupported message"
                 };
             }
 
@@ -107,7 +107,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
                 MessageId = 0,
                 Timestamp = sentAt,
                 IsOutgoing = true,
-                Text = "[Unsupported update]"
+                Text = "Unsupported message"
             };
         }
     }
@@ -406,7 +406,7 @@ public sealed class MetroSyncUpdateNormalizer : IUpdateNormalizer
         }
 
         // 10. Unsupported types fallback
-        var notice = "[Unsupported message]";
+        var notice = "Unsupported message";
         if (message.TryGetProperty("sticker", out var stkElem))
         {
             var emoji = stkElem.ValueKind == JsonValueKind.Object ? TryGetString(stkElem, "emoji") : null;

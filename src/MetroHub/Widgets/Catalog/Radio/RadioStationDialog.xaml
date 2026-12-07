@@ -676,7 +676,7 @@
                                     </Grid.Style>
                                     <TextBox x:Name="RadioDirectUrlInput"
                                              controls:InputHelper.Icon="Link24"
-                                             controls:InputHelper.Placeholder="Audio Stream URL..."
+                                             controls:InputHelper.Placeholder="Stream link..."
                                              TextChanged="OnRadioDirectUrlTextChanged"
                                              KeyDown="OnRadioDirectInputKeyDown" />
                                 </Grid>
@@ -767,7 +767,7 @@
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 <TextBlock Grid.Column="1"
-                                                           Text="Copy a direct audio stream URL (MP3, AAC, or M3U8) or .pls playlist."
+                                                           Text="Copy a direct audio stream link from a station's website."
                                                            FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"
@@ -786,7 +786,7 @@
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 <TextBlock Grid.Column="1"
-                                                           Text="Paste it above. The name and format are automatically detected."
+                                                           Text="Paste it above to add the station."
                                                            FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="Normal"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"

@@ -251,9 +251,9 @@ public sealed partial class PhotosWidgetViewModel : WidgetViewModelBase, IWidget
             WidgetMenu.Item("5 Minutes", () => SetInterval(300), isCheckable: true, isChecked: IntervalSeconds == 300));
         yield return WidgetMenu.Item("Shuffle Photos", SymbolRegular.ArrowShuffle24, ToggleShuffle, isCheckable: true, isChecked: Shuffle);
         yield return WidgetMenu.Item("Include Subfolders", SymbolRegular.Folder24, ToggleIncludeSubfolders, isCheckable: true, isChecked: IncludeSubfolders);
-        yield return WidgetMenu.Submenu("Aspect Ratio & Fit", SymbolRegular.SlideSize24,
-            WidgetMenu.Item("Smart Fit (With Backdrop)", () => SetFitMode("FitWithBlur"), isCheckable: true, isChecked: FitMode == "FitWithBlur"),
-            WidgetMenu.Item("Fill Tile (Crop)", () => SetFitMode("Fill"), isCheckable: true, isChecked: FitMode == "Fill"));
+        yield return WidgetMenu.Submenu("Photo Fit", SymbolRegular.SlideSize24,
+            WidgetMenu.Item("Fit", () => SetFitMode("FitWithBlur"), isCheckable: true, isChecked: FitMode == "FitWithBlur"),
+            WidgetMenu.Item("Fill", () => SetFitMode("Fill"), isCheckable: true, isChecked: FitMode == "Fill"));
     }
 
     public void SetHovered(bool hovered)

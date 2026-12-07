@@ -73,7 +73,7 @@ public sealed partial class RadioWidgetViewModel : WidgetViewModelBase
     private bool _isMuted;
 
     [ObservableProperty]
-    private string _currentStationTitle = "Select a station to focus";
+    private string _currentStationTitle = "Select a station";
 
     private string _currentStationSubtitle = string.Empty;
     public string CurrentStationSubtitle
@@ -90,7 +90,7 @@ public sealed partial class RadioWidgetViewModel : WidgetViewModelBase
     }
 
     [ObservableProperty]
-    private string _fullPlayerTooltip = "Select a station to focus";
+    private string _fullPlayerTooltip = "Select a station";
 
     [ObservableProperty]
     private string _currentStationBadge = string.Empty;
@@ -236,10 +236,10 @@ public sealed partial class RadioWidgetViewModel : WidgetViewModelBase
         }
         else
         {
-            CurrentStationTitle = "Select a station to focus";
+            CurrentStationTitle = "Select a station";
             CurrentStationSubtitle = string.Empty;
             HasStationSubtitle = false;
-            FullPlayerTooltip = "Select a station to focus";
+            FullPlayerTooltip = "Select a station";
         }
 
         CurrentStationBadge = string.Empty;

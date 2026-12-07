@@ -309,7 +309,7 @@ public sealed class MetroSyncUpdateNormalizerTests
 
         var item = _normalizer.Normalize(rawEmpty, _now);
         var textItem = Assert.IsType<TextPayloadItem>(item);
-        Assert.Equal("[Unsupported update]", textItem.Text);
+        Assert.Equal("Unsupported message", textItem.Text);
     }
 
     [Fact]

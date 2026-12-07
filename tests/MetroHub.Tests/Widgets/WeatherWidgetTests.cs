@@ -53,8 +53,8 @@ public class WeatherWidgetTests
 
             var styleSubItems = styleMenu.Items.OfType<MenuItem>().Select(i => i.Header?.ToString()).ToList();
 
-            // Must contain Ambient Glow and None, but NOT Horizon Aura
-            Assert.Contains("Ambient Glow", styleSubItems);
+            // Must contain Weather glow and None, but NOT Horizon Aura
+            Assert.Contains("Weather glow", styleSubItems);
             Assert.Contains("None", styleSubItems);
             Assert.DoesNotContain(styleSubItems, s => s?.Contains("Horizon Aura", System.StringComparison.OrdinalIgnoreCase) == true);
             Assert.Equal(2, styleSubItems.Count);

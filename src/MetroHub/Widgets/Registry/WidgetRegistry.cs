@@ -43,7 +43,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "calendar",
             DisplayName: "Calendar",
-            Description: "Windows 10 style monthly calendar, with a compact today's date card at 4x4",
+            Description: "Monthly calendar and today's date",
             Icon: SymbolRegular.CalendarLtr24,
             AllowedSizes: new[]
             {
@@ -82,7 +82,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "pomodoro",
             DisplayName: "Focus Timer",
-            Description: "Fluent Pomodoro timer with focus sessions, breaks and cycle tracking",
+            Description: "Focus timer with work sessions and breaks",
             Icon: SymbolRegular.Timer24,
             AllowedSizes: new[]
             {
@@ -101,7 +101,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "photos",
             DisplayName: "Photo Stream",
-            Description: "Displays a live shuffling stream of your favorite photos",
+            Description: "Slideshow of photos from your folder",
             Icon: SymbolRegular.Image24,
             AllowedSizes: new[]
             {
@@ -142,7 +142,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "radio",
             DisplayName: "Focus Radio",
-            Description: "Curated ambient, nature, lo-fi, and coding radio stations for deep focus",
+            Description: "Online radio stations and custom streams",
             Icon: SymbolRegular.HeadphonesSoundWave24,
             AllowedSizes: new[]
             {
@@ -160,7 +160,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "network",
             DisplayName: "Network & Internet",
-            Description: "Real-time Ethernet, Wi-Fi, live bandwidth telemetry, and diagnostics",
+            Description: "Wi-Fi, Ethernet, speed test, and data usage",
             Icon: SymbolRegular.Globe24,
             AllowedSizes: new[]
             {
@@ -177,7 +177,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "brightness_controls",
             DisplayName: "Brightness Controls",
-            Description: "Multi-monitor hardware brightness control, DDC/CI sync, and Day/Night profiles",
+            Description: "Screen brightness control for your monitors",
             Icon: SymbolRegular.BrightnessHigh24,
             AllowedSizes: new[]
             {
@@ -218,7 +218,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "quotes",
             DisplayName: "Daily Quotes",
-            Description: "Daily inspirational quotes and wisdom from timeless thinkers and historical figures",
+            Description: "Daily quotes",
             Icon: SymbolRegular.TextQuote24,
             AllowedSizes: new[]
             {
@@ -235,7 +235,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "habit",
             DisplayName: "Habit Tracker",
-            Description: "Dedicated single-habit monthly streak matrix and daily accountability tracker",
+            Description: "Daily habit tracker and monthly streak",
             Icon: SymbolRegular.TargetArrow24,
             AllowedSizes: new[]
             {
@@ -252,7 +252,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "dino",
             DisplayName: "T-Rex Runner",
-            Description: "Classic Chrome Dino endless runner game with retro monochrome aesthetics",
+            Description: "Dino runner mini-game",
             Icon: SymbolRegular.Games24,
             AllowedSizes: new[]
             {
@@ -269,7 +269,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "caffeine_sleep",
             DisplayName: "Caffeine & Sleep",
-            Description: "Keep system/display awake and adjust display warmth/night light",
+            Description: "Keep your PC awake and adjust screen warmth",
             Icon: SymbolRegular.DrinkCoffee24,
             AllowedSizes: new[]
             {
@@ -287,7 +287,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "quick_controls",
             DisplayName: "Quick Controls",
-            Description: "Unified master media playback, volume, and screen brightness deck",
+            Description: "Media playback, volume, and brightness controls",
             Icon: SymbolRegular.SlideSize24,
             AllowedSizes: new[]
             {
@@ -342,7 +342,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "game_2048",
             DisplayName: "2048",
-            Description: "Classic 2048 slide-and-merge puzzle game with smooth Fluent animations",
+            Description: "Classic 2048 number puzzle game",
             Icon: SymbolRegular.Games24,
             AllowedSizes: new[]
             {
@@ -359,7 +359,7 @@ public static class WidgetRegistry
         Register(new WidgetDefinition(
             Id: "metrosync",
             DisplayName: "MetroSync",
-            Description: "Mobile-to-Desktop Telegram bridge",
+            Description: "Send files and notes between your phone and PC",
             Icon: SymbolRegular.PhoneLaptop24,
             AllowedSizes: new[]
             {

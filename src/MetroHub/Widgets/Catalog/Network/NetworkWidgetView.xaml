@@ -282,17 +282,17 @@
                                     Symbol="WrenchScrewdriver24"
                                     Header="Adapters"
                                     IndicatorBrush="{Binding AdaptersStatusBrush}"
-                                    ToolTip="Hardware Network Adapters &amp; Controls" />
+                                    ToolTip="Network adapters" />
                 <widgets:WidgetTile Value="Speed"
                                     Symbol="TopSpeed24"
                                     Header="Speed"
                                     IndicatorBrush="{Binding SpeedStatusBrush}"
-                                    ToolTip="Live Throughput &amp; Bandwidth Diagnostics" />
+                                    ToolTip="Speed test" />
                 <widgets:WidgetTile Value="Usage"
                                     Symbol="DataPie24"
                                     Header="Usage"
                                     IndicatorBrush="{Binding DataUsageStatusBrush}"
-                                    ToolTip="Network Data Usage &amp; Analytics" />
+                                    ToolTip="Data usage" />
             </widgets:WidgetTiles>
 
             <!-- ========================================================================= -->
@@ -1218,7 +1218,7 @@
                                     Height="28"
                                     VerticalAlignment="Center"
                                     Command="{Binding RefreshAdaptersCommand}"
-                                    ToolTip="Scan for hardware adapters">
+                                    ToolTip="Refresh">
                             <ui:SymbolIcon Symbol="ArrowClockwise24"
                                            FontSize="18"
                                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -1371,7 +1371,7 @@
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            HorizontalAlignment="Center" />
-                                <TextBlock Text="No physical Ethernet or Wi-Fi hardware interfaces available"
+                                <TextBlock Text="No Ethernet or Wi-Fi adapters found"
                                            FontSize="{DynamicResource TypeCaptionFontSize}"
                                            FontWeight="Normal"
                                            Foreground="{DynamicResource TextSecondaryBrush}"

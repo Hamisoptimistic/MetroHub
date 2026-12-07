@@ -481,7 +481,7 @@ public sealed partial class RoverWidgetViewModel : WidgetViewModelBase, IWidgetA
             });
         yield return WidgetMenu.Item("Mute Sound", SymbolRegular.SpeakerOff24, ToggleMute, isCheckable: true, isChecked: IsMuted);
         yield return WidgetMenu.Submenu("Style", SymbolRegular.Color24,
-            WidgetMenu.Item("Fluent Glass", () => BackgroundStyle = "FluentGlass", isCheckable: true, isChecked: !IsXPBliss),
+            WidgetMenu.Item("Clear", () => BackgroundStyle = "FluentGlass", isCheckable: true, isChecked: !IsXPBliss),
             WidgetMenu.Item("XP Bliss Hill", () => BackgroundStyle = "XPBliss", isCheckable: true, isChecked: IsXPBliss));
     }
 

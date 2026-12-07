@@ -330,8 +330,8 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
     private void ShowConflictError(string? token)
     {
         var message = _webhookClearedForToken
-            ? "Webhook cleared, but another app is still polling this bot. Stop that app or create a new bot."
-            : "Another app or webhook is using this bot. Stop other apps, or clear the webhook.";
+            ? "Still in use by another app. Close it or create a new bot."
+            : "Another app is already using this bot. Close it or reset the connection.";
         ShowError(MetroSyncWidgetViewModel.RedactBotToken(message, token), isConflict: true);
     }
 
@@ -620,7 +620,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
                         }
                         if (PollingStatusText != null)
                         {
-                            PollingStatusText.Text = "Bot conflict.";
+                            PollingStatusText.Text = "Bot is in use elsewhere.";
                         }
                         ShowConflictError(token);
                     }
@@ -732,7 +732,7 @@ public sealed partial class MetroSyncSetupDialog : MetroDialog
 
         CancelPolling();
         ShowError(null);
-        SetBusy(true, "Clearing webhook...");
+        SetBusy(true, "Resetting connection...");
         var ct = _dialogCts.Token;
 
         try

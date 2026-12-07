@@ -80,7 +80,7 @@ public sealed class EthernetProvider
                 result = new EthernetInfo
                 {
                     Name = "Ethernet",
-                    Description = "No Ethernet adapter detected",
+                    Description = "No Ethernet adapter found",
                     IsConnected = false
                 };
             }
@@ -103,7 +103,7 @@ public sealed class EthernetProvider
             return new EthernetInfo
             {
                 Name = "Ethernet",
-                Description = "No Ethernet adapter detected",
+                Description = "No Ethernet adapter found",
                 IsConnected = false
             };
         }

@@ -101,14 +101,14 @@ public sealed partial class BrightnessControlsWidgetViewModel : WidgetViewModelB
     private bool _isLinked = true;
 
     public string LinkGlyph => IsLinked ? "\uE71B" : "\uE77A"; // Link vs Unlink glyph
-    public string LinkTooltip => IsLinked ? "Monitors are synchronized (Click to adjust independently)" : "Monitors are independent (Click to synchronize)";
+    public string LinkTooltip => IsLinked ? "Monitors linked" : "Monitors unlinked";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(MasterGlyph))]
     [NotifyPropertyChangedFor(nameof(NightModeTooltip))]
     private bool _isNightMode;
 
-    public string NightModeTooltip => IsNightMode ? "Night Mode Active (Click to switch to Day profile)" : "Day Mode Active (Click to switch to Night profile)";
+    public string NightModeTooltip => IsNightMode ? "Night brightness" : "Day brightness";
 
     [ObservableProperty]
     private double _dayBrightness = 80.0;

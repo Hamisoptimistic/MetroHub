@@ -230,7 +230,7 @@ public sealed class SpeedTestService
             progress.Report(new SpeedTestProgress
             {
                 Phase = SpeedTestPhase.Connecting,
-                StatusMessage = "Connecting to edge server..."
+                StatusMessage = "Connecting to test server..."
             });
 
             const int initialPhaseDurationMs = 1500;

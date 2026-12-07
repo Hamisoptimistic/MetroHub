@@ -102,8 +102,6 @@ public sealed partial class CaffeineSleepWidgetViewModel : WidgetViewModelBase
 
     public string ModeTitle => "Mode";
 
-    public string ModeSubtitle => "Choose how your PC stays awake.";
-
     public string ModeButtonText => CurrentMode switch
     {
         AwakeMode.Indefinite => "Indefinite",
@@ -178,15 +176,15 @@ public sealed partial class CaffeineSleepWidgetViewModel : WidgetViewModelBase
         {
             if (!IsNightLightSupported)
             {
-                return "Hardware gamma unsupported (HDR or driver limit)";
+                return "Not available (turn off HDR in Windows)";
             }
             return "Reduce blue light to ease eye strain";
         }
     }
 
     public string NightLightSupportTooltip => IsNightLightSupported
-        ? "Adjust display warmth to reduce eye strain in low-light environments"
-        : "Display gamma ramps are disabled on this monitor (often caused by Windows HDR or hybrid GPU driver limits)";
+        ? "Adjust screen warmth"
+        : "Screen warmth cannot be changed while HDR is on.";
 
     #endregion
 
@@ -328,7 +326,6 @@ public sealed partial class CaffeineSleepWidgetViewModel : WidgetViewModelBase
         {
             OnPropertyChanged(nameof(CurrentMode));
             OnPropertyChanged(nameof(ModeTitle));
-            OnPropertyChanged(nameof(ModeSubtitle));
             OnPropertyChanged(nameof(ModeButtonText));
             OnPropertyChanged(nameof(IsModePassive));
             OnPropertyChanged(nameof(IsModeIndefinite));
@@ -421,7 +418,6 @@ public sealed partial class CaffeineSleepWidgetViewModel : WidgetViewModelBase
         // Refresh UI state synchronously on restore
         OnPropertyChanged(nameof(CurrentMode));
         OnPropertyChanged(nameof(ModeTitle));
-        OnPropertyChanged(nameof(ModeSubtitle));
         OnPropertyChanged(nameof(ModeButtonText));
         OnPropertyChanged(nameof(IsAwakeActive));
         OnPropertyChanged(nameof(IsSteamAnimating));

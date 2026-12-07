@@ -194,8 +194,8 @@ public sealed partial class DinoWidgetViewModel : WidgetViewModelBase, IWidgetCo
         yield return WidgetMenu.Item("Mute Sound", IsMuted ? SymbolRegular.SpeakerOff24 : SymbolRegular.Speaker224, ToggleMute, isCheckable: true, isChecked: IsMuted);
         yield return WidgetMenu.Submenu("Reduced Motion", SymbolRegular.Accessibility24,
             WidgetMenu.Item("Follow Windows Setting", () => SetReducedMotion(null), isCheckable: true, isChecked: ReducedMotion == null),
-            WidgetMenu.Item("Enabled (Low Motion)", () => SetReducedMotion(true), isCheckable: true, isChecked: ReducedMotion == true),
-            WidgetMenu.Item("Disabled (Full Animation)", () => SetReducedMotion(false), isCheckable: true, isChecked: ReducedMotion == false));
+            WidgetMenu.Item("On", () => SetReducedMotion(true), isCheckable: true, isChecked: ReducedMotion == true),
+            WidgetMenu.Item("Off", () => SetReducedMotion(false), isCheckable: true, isChecked: ReducedMotion == false));
         yield return WidgetMenu.Divider();
         yield return WidgetMenu.Item("Reset High Score", SymbolRegular.ArrowReset24, ResetHighScore);
     }
