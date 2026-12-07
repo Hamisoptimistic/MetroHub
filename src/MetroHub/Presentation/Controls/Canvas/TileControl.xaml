@@ -31,17 +31,15 @@
                            Visibility="{Binding ShowStandardIcon, Converter={StaticResource BoolToVis}}"
                            RenderOptions.BitmapScalingMode="HighQuality" />
 
-                    <!-- Note Tile Glyph: &#xE729; (PageSolid) -->
-                    <TextBlock Text="&#xE729;"
-                               FontFamily="{DynamicResource AppIconFontFamily}"
-                               FontSize="22"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
-                               TextOptions.TextFormattingMode="Ideal"
-                               TextOptions.TextRenderingMode="ClearType"
-                               SnapsToDevicePixels="True" />
+                    <!-- Note Tile Vector Icon -->
+                    <Image Source="{StaticResource NoteVectorImage}"
+                           Width="30" Height="30"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           SnapsToDevicePixels="True" />
 
                     <!-- Corner Web Source Favicon (Pure icon, NO border) -->
                     <Image Source="{Binding WebSourceIconPath, Converter={StaticResource IconConverter}}"
@@ -65,18 +63,16 @@
                            Visibility="{Binding ShowStandardIcon, Converter={StaticResource BoolToVis}}"
                            RenderOptions.BitmapScalingMode="HighQuality" />
 
-                    <!-- Note Tile Glyph: &#xE729; (PageSolid) -->
-                    <TextBlock Text="&#xE729;"
-                               FontFamily="{DynamicResource AppIconFontFamily}"
-                               FontSize="36"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Margin="0,0,0,14"
-                               Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
-                               TextOptions.TextFormattingMode="Ideal"
-                               TextOptions.TextRenderingMode="ClearType"
-                               SnapsToDevicePixels="True" />
+                    <!-- Note Tile Vector Icon -->
+                    <Image Source="{StaticResource NoteVectorImage}"
+                           Width="46" Height="46"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="0,0,0,14"
+                           Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           SnapsToDevicePixels="True" />
 
                     <!-- Corner Web Source Favicon (Pure icon, NO border) -->
                     <Image Source="{Binding WebSourceIconPath, Converter={StaticResource IconConverter}}"
@@ -115,18 +111,16 @@
                            Visibility="{Binding ShowStandardIcon, Converter={StaticResource BoolToVis}}"
                            RenderOptions.BitmapScalingMode="HighQuality" />
 
-                    <!-- Note Tile Glyph: &#xE729; (PageSolid) -->
-                    <TextBlock Text="&#xE729;"
-                               FontFamily="{DynamicResource AppIconFontFamily}"
-                               FontSize="38"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Margin="0,0,0,14"
-                               Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
-                               TextOptions.TextFormattingMode="Ideal"
-                               TextOptions.TextRenderingMode="ClearType"
-                               SnapsToDevicePixels="True" />
+                    <!-- Note Tile Vector Icon -->
+                    <Image Source="{StaticResource NoteVectorImage}"
+                           Width="48" Height="48"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="0,0,0,14"
+                           Visibility="{Binding IsNote, Converter={StaticResource BoolToVis}}"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           SnapsToDevicePixels="True" />
 
                     <!-- Corner Web Source Favicon (Pure icon, NO border) -->
                     <Image Source="{Binding WebSourceIconPath, Converter={StaticResource IconConverter}}"

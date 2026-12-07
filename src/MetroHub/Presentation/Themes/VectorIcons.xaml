@@ -149,6 +149,93 @@
         </DrawingImage.Drawing>
     </DrawingImage>
 
+    <!-- Note Tile Hero Icon -->
+    <DrawingImage x:Key="NoteVectorImage" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <!-- 36x36 ViewBox Canvas -->
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,36,36" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Paper Base -->
+                <GeometryDrawing Geometry="M 6.5,4 H 22.5 L 30,11.5 V 31.5 A 0.5,0.5 0 0 1 29.5,32 H 6.5 A 0.5,0.5 0 0 1 6,31.5 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1">
+                            <GradientStop Color="#FFFFFF" Offset="0" />
+                            <GradientStop Color="#ECF3FA" Offset="0.52" />
+                            <GradientStop Color="#C6D7E8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+
+                <!-- Paper Sheen -->
+                <GeometryDrawing Geometry="M 6.5,4 H 22.5 L 30,11.5 V 31.5 A 0.5,0.5 0 0 1 29.5,32 H 6.5 A 0.5,0.5 0 0 1 6,31.5 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#59FFFFFF" Offset="0" />
+                            <GradientStop Color="#00FFFFFF" Offset="0.4" />
+                            <GradientStop Color="#1F0A4EA8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+
+                <!-- Top Accent Line -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#4CC2FF" Offset="0" />
+                            <GradientStop Color="#168BFF" Offset="0.48" />
+                            <GradientStop Color="#0A4EA8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="10,11.2,9,2.6" RadiusX="0.5" RadiusY="0.5" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Content Lines -->
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#7A90A8" Offset="0" />
+                            <GradientStop Color="#5B7087" Offset="0.5" />
+                            <GradientStop Color="#405369" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="10,17.2,16,2.6" RadiusX="0.5" RadiusY="0.5" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#7A90A8" Offset="0" />
+                            <GradientStop Color="#5B7087" Offset="0.5" />
+                            <GradientStop Color="#405369" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="10,23.2,12,2.6" RadiusX="0.5" RadiusY="0.5" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+
+                <!-- Folded Corner -->
+                <GeometryDrawing Geometry="M 22.5,4 V 11 A 0.5,0.5 0 0 0 23,11.5 H 30 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#4CC2FF" Offset="0" />
+                            <GradientStop Color="#168BFF" Offset="0.48" />
+                            <GradientStop Color="#0A4EA8" Offset="1" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
     <!-- Recycle Bin Hero Icon (Delete Workspace) -->
     <DrawingImage x:Key="RecycleBinVectorImage" po:Freeze="True">
         <DrawingImage.Drawing>
