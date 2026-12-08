@@ -590,6 +590,73 @@ public sealed class CompanionServiceTests : IAsyncLifetime
 
     #endregion
 
+    #region MetroSync Companion Tests
+
+    [Fact]
+    public async Task PostMetroSync_NoPayloadFields_Returns400()
+    {
+        using var request = CreateRequest(HttpMethod.Post, "/api/metrosync");
+        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var response = await _client!.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostMetroSync_InvalidUrlScheme_Returns400()
+    {
+        using var request = CreateRequest(HttpMethod.Post, "/api/metrosync");
+        request.Content = new StringContent("""{"url":"javascript:alert(1)"}""", Encoding.UTF8, "application/json");
+        using var response = await _client!.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostMetroSync_NoHandlerConfigured_Returns503()
+    {
+        _service!.MetroSyncHandler = null;
+        using var request = CreateRequest(HttpMethod.Post, "/api/metrosync");
+        request.Content = new StringContent("""{"text":"hello phone"}""", Encoding.UTF8, "application/json");
+        using var response = await _client!.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostMetroSync_ValidRequest_SanitizesUrlAndPropagatesHandlerStatus()
+    {
+        CompanionMetroSyncRequest? captured = null;
+        _service!.MetroSyncHandler = (req, _) =>
+        {
+            captured = req;
+            return Task.FromResult(new CompanionMetroSyncResult(true, 200, "Sent to phone."));
+        };
+
+        using var okReq = CreateRequest(HttpMethod.Post, "/api/metrosync");
+        okReq.Content = new StringContent(
+            """{"text":"OTP 1234","url":"https://example.com/article?id=5&utm_source=x"}""",
+            Encoding.UTF8,
+            "application/json");
+        using var okRes = await _client!.SendAsync(okReq);
+
+        Assert.Equal(HttpStatusCode.OK, okRes.StatusCode);
+        Assert.NotNull(captured);
+        Assert.Equal("OTP 1234", captured.Text);
+        Assert.Equal("https://example.com/article?id=5", captured.Url);
+
+        _service.MetroSyncHandler = (_, _) =>
+            Task.FromResult(new CompanionMetroSyncResult(false, 409, "MetroSync is not paired."));
+
+        using var conflictReq = CreateRequest(HttpMethod.Post, "/api/metrosync");
+        conflictReq.Content = new StringContent("""{"text":"hi"}""", Encoding.UTF8, "application/json");
+        using var conflictRes = await _client.SendAsync(conflictReq);
+
+        Assert.Equal(HttpStatusCode.Conflict, conflictRes.StatusCode);
+    }
+
+    #endregion
+
     #region Tile Group Tests
 
     [Fact]

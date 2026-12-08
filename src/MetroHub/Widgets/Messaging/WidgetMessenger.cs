@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Messaging;
+using MetroHub.Widgets.Catalog.MetroSync.Models;
 
 namespace MetroHub.Widgets.Messaging;
 
@@ -26,3 +27,8 @@ public record HubVisibilityChangedMessage(bool IsVisible);
 /// Dispatched when widget settings are modified.
 /// </summary>
 public record WidgetSettingsChangedMessage(string TileId, string? SettingsJson);
+
+/// <summary>
+/// Dispatched when an external source (e.g. browser companion) sends a message via MetroSync.
+/// </summary>
+public record MetroSyncOutboundSentMessage(MetroSyncMessageItem Item);

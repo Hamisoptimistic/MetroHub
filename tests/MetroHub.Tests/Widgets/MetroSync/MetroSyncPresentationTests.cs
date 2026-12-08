@@ -528,117 +528,62 @@ public sealed class MetroSyncPresentationTests
     }
 
     [Fact]
-    public void MetroSyncBubblePanel_SingleLineMessage_PacksTextAndTimeOnSameLine()
+    public void MetroSyncBubbleGrid_SingleLineMessage_PacksTextAndTimeOnSameLine()
     {
         WpfTestHost.RunSta(() =>
         {
-            var panel = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel();
+            var grid = new Grid();
             var textBlock = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
             {
                 Text = "asdadasd",
-                FontSize = 14
+                FontSize = 14,
+                TrailingSpacerWidth = 28,
+                Margin = new Thickness(-5, 0, -7, 0),
+                HorizontalAlignment = HorizontalAlignment.Left
             };
             var timeBlock = new TextBlock
             {
                 Text = "17:08",
-                FontSize = 10
+                FontSize = 10,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom
             };
 
-            panel.Children.Add(textBlock);
-            panel.Children.Add(timeBlock);
+            grid.Children.Add(textBlock);
+            grid.Children.Add(timeBlock);
 
-            panel.Measure(new Size(360, 600));
+            grid.Measure(new Size(360, 600));
 
-            // Desired width must shrink-wrap tightly around text + spacing + time (well below 360px limit)
-            Assert.True(panel.DesiredSize.Width < 200, $"Expected shrink-wrapped width < 200, but was {panel.DesiredSize.Width}");
-            // Desired height must be 1 line height (not 2 stacked lines)
-            Assert.True(panel.DesiredSize.Height < 36, $"Expected single-line height < 36, but was {panel.DesiredSize.Height}");
+            Assert.True(grid.DesiredSize.Width < 200, $"Expected shrink-wrapped width < 200, but was {grid.DesiredSize.Width}");
+            Assert.True(grid.DesiredSize.Height < 36, $"Expected single-line height < 36, but was {grid.DesiredSize.Height}");
 
-            panel.Arrange(new Rect(0, 0, panel.DesiredSize.Width, panel.DesiredSize.Height));
-
-            // Both elements must be arranged within the same line height bounds
+            grid.Arrange(new Rect(0, 0, grid.DesiredSize.Width, grid.DesiredSize.Height));
             Assert.True(textBlock.RenderSize.Width > 0);
             Assert.True(timeBlock.RenderSize.Width > 0);
         });
     }
 
     [Fact]
-    public void MetroSyncBubblePanel_SingleLine_PacksTimestampCloseToTextEvenIfArrangedWider()
+    public void MetroSyncSelectableTextBlock_TrailingSpacer_NotIncludedInSelectedCopyText()
     {
         WpfTestHost.RunSta(() =>
         {
-            var panel = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel();
-            var textBlock = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
+            const string expected = "https://example.com/test";
+            var tb = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
             {
-                Text = "This shit right here",
-                FontSize = 14
-            };
-            var timeBlock = new TextBlock
-            {
-                Text = "2:10",
-                FontSize = 10
+                Text = expected,
+                TrailingSpacerWidth = 28
             };
 
-            panel.Children.Add(textBlock);
-            panel.Children.Add(timeBlock);
+            tb.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            tb.SelectAll();
 
-            panel.Measure(new Size(340, 600));
-            // Even if finalSize is 300px, single-line timestamp must stay exactly Spacing (8px) after text
-            panel.Arrange(new Rect(0, 0, 300, panel.DesiredSize.Height));
+            var dataObj = new DataObject(DataFormats.UnicodeText, tb.Selection.Text.TrimEnd('\r', '\n'));
+            var args = new DataObjectCopyingEventArgs(dataObj, isDragDrop: false);
+            tb.RaiseEvent(args);
 
-            double textRight = textBlock.RenderSize.Width;
-            Point timePos = timeBlock.TranslatePoint(new Point(0, 0), panel);
-
-            // Timestamp X should equal textRight + 8.0, eliminating any wide floating gaps
-            Assert.True(Math.Abs(timePos.X - (textRight + 8.0)) < 1.0,
-                $"Expected time at {textRight + 8.0}, but was {timePos.X}");
-        });
-    }
-
-    [Fact]
-    public void MetroSyncBubblePanel_CompositeContainerWithFavicon_MeasuresAndArrangesCorrectly()
-    {
-        WpfTestHost.RunSta(() =>
-        {
-            var panel = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel();
-
-            var contentGrid = new Grid();
-            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var faviconBorder = new Border
-            {
-                Width = 18,
-                Height = 18,
-                Margin = new Thickness(0, 2, 8, 0),
-                Visibility = Visibility.Visible
-            };
-            Grid.SetColumn(faviconBorder, 0);
-            contentGrid.Children.Add(faviconBorder);
-
-            var textBlock = new MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock
-            {
-                Text = "https://youtube.com",
-                FontSize = 14
-            };
-            Grid.SetColumn(textBlock, 1);
-            contentGrid.Children.Add(textBlock);
-
-            var timeBlock = new TextBlock
-            {
-                Text = "3:09",
-                FontSize = 10
-            };
-
-            panel.Children.Add(contentGrid);
-            panel.Children.Add(timeBlock);
-
-            panel.Measure(new Size(340, 600));
-            Assert.True(panel.DesiredSize.Width < 250);
-
-            panel.Arrange(new Rect(0, 0, panel.DesiredSize.Width, panel.DesiredSize.Height));
-            Assert.True(contentGrid.RenderSize.Width > 0);
-            Assert.True(timeBlock.RenderSize.Width > 0);
+            string copied = args.DataObject.GetData(DataFormats.UnicodeText) as string ?? string.Empty;
+            Assert.Equal(expected, copied);
         });
     }
 
@@ -682,7 +627,7 @@ public sealed class MetroSyncPresentationTests
 
             // Must NOT stretch to 360px
             Assert.True(tb.DesiredSize.Width < 120, $"Expected shrink-wrap width < 120, but was {tb.DesiredSize.Width}");
-            Assert.True(tb.IsSingleLine);
+            Assert.True(tb.DesiredSize.Height < 28, $"Expected single-line height < 28, but was {tb.DesiredSize.Height}");
         });
     }
 
@@ -700,7 +645,6 @@ public sealed class MetroSyncPresentationTests
             tb.Measure(new Size(340, 600));
 
             // Must fit on a single line and not wrap prematurely at "https://"
-            Assert.True(tb.IsSingleLine);
             Assert.True(tb.DesiredSize.Height < 25);
             Assert.True(tb.DesiredSize.Width > 140 && tb.DesiredSize.Width < 200);
         });
@@ -785,7 +729,6 @@ public sealed class MetroSyncPresentationTests
             Assert.Equal(new Thickness(0), tb.Padding);
             Assert.Equal(appFont, tb.Document.FontFamily);
             Assert.Equal(TextAlignment.Left, tb.Document.TextAlignment);
-            Assert.True(tb.IsSingleLine);
 
             var startRect = tb.Document.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward);
             var endRect = tb.Document.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
@@ -817,13 +760,15 @@ public sealed class MetroSyncPresentationTests
 
             var border = Assert.IsType<Border>(root.Children[0]);
             var stack = Assert.IsType<StackPanel>(border.Child);
-            var bubblePanel = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel>(stack.Children[0]);
-            var contentGrid = Assert.IsType<Grid>(bubblePanel.Children[0]);
+            var bubbleGrid = Assert.IsType<Grid>(stack.Children[0]);
+            var contentGrid = Assert.IsType<Grid>(bubbleGrid.Children[0]);
             var tb = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock>(contentGrid.Children[1]);
-            var timeBlock = Assert.IsType<TextBlock>(bubblePanel.Children[1]);
+            var timeBlock = Assert.IsType<TextBlock>(bubbleGrid.Children[1]);
 
             var firstChar = tb.Document.ContentStart.GetCharacterRect(System.Windows.Documents.LogicalDirection.Forward);
-            var lastChar = tb.Document.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
+            var lastTextInline = ((System.Windows.Documents.Paragraph)tb.Document.Blocks.FirstBlock).Inlines
+                .LastOrDefault(i => i is not System.Windows.Documents.InlineUIContainer);
+            var lastChar = (lastTextInline?.ContentEnd ?? tb.Document.ContentEnd).GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
 
             var textStartInBorder = tb.TranslatePoint(new Point(firstChar.X, 0), border).X;
             var textEndInBorder = tb.TranslatePoint(new Point(lastChar.X, 0), border).X;
@@ -857,8 +802,8 @@ public sealed class MetroSyncPresentationTests
 
             var border = Assert.IsType<Border>(root.Children[0]);
             var stack = Assert.IsType<StackPanel>(border.Child);
-            var bubblePanel = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncBubblePanel>(stack.Children[0]);
-            var contentGrid = Assert.IsType<Grid>(bubblePanel.Children[0]);
+            var bubbleGrid = Assert.IsType<Grid>(stack.Children[0]);
+            var contentGrid = Assert.IsType<Grid>(bubbleGrid.Children[0]);
             var faviconBorder = Assert.IsType<Border>(contentGrid.Children[0]);
             var tb = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock>(contentGrid.Children[1]);
 
@@ -870,6 +815,54 @@ public sealed class MetroSyncPresentationTests
 
             Assert.InRange(iconLeftInBorder, 12.5, 13.5);
             Assert.InRange(iconToTextGap, 7.5, 8.5);
+        });
+    }
+
+    [Theory]
+    [InlineData("https://x.com/Sayanth_rajith/status/2130281108642406873")]
+    [InlineData("https://www.reddit.com/r/foss/comments/1ydxtue/autoscape_bing_wallpaper_alternative_but_h")]
+    [InlineData("https://www.reddit.com/r/foss/comments/1ydxtue/autoscape_bing_wallpaper_alternative_but_how_do_i_set_it/")]
+    public void MetroSyncTemplates_WrappedUrls_TimestampNeverOverlapsText(string urlText)
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dict = new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/MetroHub;component/Widgets/Catalog/MetroSync/MetroSyncTemplates.xaml", UriKind.Absolute)
+            };
+
+            var template = Assert.IsType<DataTemplate>(dict[new DataTemplateKey(typeof(TextPayloadItem))]);
+            var root = Assert.IsType<Grid>(template.LoadContent());
+            root.DataContext = new TextPayloadItem
+            {
+                Text = urlText,
+                IsOutgoing = true,
+                Timestamp = DateTimeOffset.Now
+            };
+
+            root.Measure(new Size(480, 600));
+            root.Arrange(new Rect(0, 0, 480, root.DesiredSize.Height));
+            root.UpdateLayout();
+
+            var border = Assert.IsType<Border>(root.Children[0]);
+            var stack = Assert.IsType<StackPanel>(border.Child);
+            var bubbleGrid = Assert.IsType<Grid>(stack.Children[0]);
+            var contentGrid = Assert.IsType<Grid>(bubbleGrid.Children[0]);
+            var tb = Assert.IsType<MetroHub.Widgets.Catalog.MetroSync.Controls.MetroSyncSelectableTextBlock>(contentGrid.Children[1]);
+            var timeBlock = Assert.IsType<TextBlock>(bubbleGrid.Children[1]);
+
+            var lastTextInline = ((System.Windows.Documents.Paragraph)tb.Document.Blocks.FirstBlock).Inlines
+                .LastOrDefault(i => i is not System.Windows.Documents.InlineUIContainer);
+            var lastChar = (lastTextInline?.ContentEnd ?? tb.Document.ContentEnd).GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward);
+            var textEndPoint = tb.TranslatePoint(new Point(lastChar.Right, lastChar.Bottom), bubbleGrid);
+            var textTopPoint = tb.TranslatePoint(new Point(lastChar.Right, lastChar.Top), bubbleGrid);
+            var timeTopLeft = timeBlock.TranslatePoint(new Point(0, 0), bubbleGrid);
+
+            bool wrappedBelow = timeTopLeft.Y >= textEndPoint.Y - 1.0;
+            bool placedAfterText = timeTopLeft.X >= textEndPoint.X + 6.0;
+
+            Assert.True(wrappedBelow || placedAfterText,
+                $"Timestamp ({timeTopLeft.X:F1},{timeTopLeft.Y:F1}) overlapped URL end ({textEndPoint.X:F1}, top={textTopPoint.Y:F1}, bottom={textEndPoint.Y:F1}) for '{urlText}'");
         });
     }
 }

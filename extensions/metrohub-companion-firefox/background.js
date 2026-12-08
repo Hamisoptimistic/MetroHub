@@ -4,29 +4,19 @@ const CLIENT_HEADER = 'BrowserExtension';
 
 function setupContextMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'metrohub-pin-page',
-      title: 'Send Page to MetroHub',
-      contexts: ['page']
-    });
-
-    chrome.contextMenus.create({
-      id: 'metrohub-pin-link',
-      title: 'Send Link to MetroHub',
-      contexts: ['link']
-    });
-
-    chrome.contextMenus.create({
-      id: 'metrohub-pin-note',
-      title: 'Send Note to MetroHub',
-      contexts: ['selection']
-    });
-
-    chrome.contextMenus.create({
-      id: 'metrohub-pin-image',
-      title: 'Pin Image to MetroHub',
-      contexts: ['image']
-    });
+    const items = [
+      { id: 'metrohub-pin-page', title: 'Pin Page to Canvas', contexts: ['page'] },
+      { id: 'metrohub-sync-page', title: 'Send Page to Phone', contexts: ['page'] },
+      { id: 'metrohub-pin-link', title: 'Pin Link to Canvas', contexts: ['link'] },
+      { id: 'metrohub-sync-link', title: 'Send Link to Phone', contexts: ['link'] },
+      { id: 'metrohub-pin-note', title: 'Save Note to Canvas', contexts: ['selection'] },
+      { id: 'metrohub-sync-text', title: 'Send Text to Phone', contexts: ['selection'] },
+      { id: 'metrohub-pin-image', title: 'Pin Image to Canvas', contexts: ['image'] },
+      { id: 'metrohub-sync-image', title: 'Send Image to Phone', contexts: ['image'] }
+    ];
+    for (const item of items) {
+      chrome.contextMenus.create(item);
+    }
   });
 }
 
@@ -35,32 +25,34 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  console.log('[MetroHub Background] Context menu action triggered:', info.menuItemId, { url: tab?.url, linkUrl: info.linkUrl, hasSelection: Boolean(info.selectionText), hasImage: Boolean(info.srcUrl) });
-  if (info.menuItemId === 'metrohub-pin-page') {
-    if (tab && tab.url) {
-      await pinTile({ url: tab.url, title: tab.title });
-    }
-  } else if (info.menuItemId === 'metrohub-pin-link') {
-    if (info.linkUrl) {
-      await pinTile({ url: info.linkUrl, title: info.linkText || null });
-    }
-  } else if (info.menuItemId === 'metrohub-pin-note') {
-    const selection = (info.selectionText || '').trim();
-    if (selection) {
-      await pinTile({
-        note: selection.slice(0, 4000),
-        url: tab?.url || info.pageUrl || null,
-        title: tab?.title || null
-      });
-    }
-  } else if (info.menuItemId === 'metrohub-pin-image') {
-    if (info.srcUrl) {
-      await pinTile({
-        thumbnailUrl: info.srcUrl,
-        url: tab?.url || info.pageUrl || null,
-        title: tab?.title || 'Pinned Image'
-      });
-    }
+  const selection = (info.selectionText || '').trim();
+  const pageUrl = tab?.url || info.pageUrl || null;
+
+  switch (info.menuItemId) {
+    case 'metrohub-pin-page':
+      if (tab?.url) await pinTile({ url: tab.url, title: tab.title });
+      break;
+    case 'metrohub-sync-page':
+      if (tab?.url) await sendToPhone({ url: tab.url, title: tab.title || null });
+      break;
+    case 'metrohub-pin-link':
+      if (info.linkUrl) await pinTile({ url: info.linkUrl, title: info.linkText || null });
+      break;
+    case 'metrohub-sync-link':
+      if (info.linkUrl) await sendToPhone({ url: info.linkUrl, title: info.linkText || null });
+      break;
+    case 'metrohub-pin-note':
+      if (selection) await pinTile({ note: selection.slice(0, 4000), url: pageUrl, title: tab?.title || null });
+      break;
+    case 'metrohub-sync-text':
+      if (selection) await sendToPhone({ text: selection.slice(0, 4096), url: pageUrl, title: tab?.title || null });
+      break;
+    case 'metrohub-pin-image':
+      if (info.srcUrl) await pinTile({ thumbnailUrl: info.srcUrl, url: pageUrl, title: tab?.title || 'Pinned Image' });
+      break;
+    case 'metrohub-sync-image':
+      if (info.srcUrl) await sendToPhone({ imageUrl: info.srcUrl, url: pageUrl, title: tab?.title || null });
+      break;
   }
 });
 
@@ -74,28 +66,16 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 });
 
-async function pinTile({ url = null, title = null, note = null, thumbnailUrl = null, spanX = 2, spanY = 2 } = {}) {
+async function postToCompanion(endpoint, payload) {
   const port = await getActivePort();
   if (!port) {
-    console.error('[MetroHub Background] Pin failed: No active MetroHub port found (ports 48842-48846 offline).');
+    console.error(`[MetroHub Background] Request to ${endpoint} failed: No active MetroHub port found.`);
     flashBadge('ERR', '#E81123');
-    return;
+    return null;
   }
 
-  const payload = {
-    url: url,
-    title: title,
-    note: note,
-    thumbnailUrl: thumbnailUrl,
-    spanX: spanX,
-    spanY: spanY
-  };
-
-  console.log(`[MetroHub Background] Sending pin request to http://127.0.0.1:${port}/api/tiles:`, payload);
-
   try {
-    const t0 = performance.now();
-    const res = await fetch(`http://127.0.0.1:${port}/api/tiles`, {
+    const res = await fetch(`http://127.0.0.1:${port}${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -103,26 +83,42 @@ async function pinTile({ url = null, title = null, note = null, thumbnailUrl = n
       },
       body: JSON.stringify(payload)
     });
-
-    const elapsed = Math.round(performance.now() - t0);
     const data = await res.json().catch(() => ({}));
-
-    console.log(`[MetroHub Background] Response received (${elapsed}ms, HTTP ${res.status}):`, data);
-
-    if (res.ok && data.success) {
-      if (data.duplicate) {
-        console.warn('[MetroHub Background] Tile already exists in workspace:', data);
-        flashBadge('DUP', '#F39C12');
-      } else {
-        console.log(`[MetroHub Background] Pin successful! Placed at Col ${data.col}, Row ${data.row}, TileId: ${data.tileId}`);
-        flashBadge('OK', '#2ECC71');
-      }
-    } else {
-      console.error(`[MetroHub Background] Pin rejected by desktop app (HTTP ${res.status}):`, data.error || data.message || 'Unknown error');
-      flashBadge('ERR', '#E81123');
-    }
+    return { status: res.status, ok: res.ok, data };
   } catch (err) {
-    console.error('[MetroHub Background] Network error dispatching pin request:', err);
+    console.error(`[MetroHub Background] Network error calling ${endpoint}:`, err);
+    flashBadge('ERR', '#E81123');
+    return null;
+  }
+}
+
+async function pinTile({ url = null, title = null, note = null, thumbnailUrl = null, spanX = 2, spanY = 2 } = {}) {
+  const result = await postToCompanion('/api/tiles', { url, title, note, thumbnailUrl, spanX, spanY });
+  if (!result) return;
+
+  if (result.ok && result.data.success) {
+    if (result.data.duplicate) {
+      flashBadge('DUP', '#F39C12');
+    } else {
+      flashBadge('OK', '#2ECC71');
+    }
+  } else {
+    console.error(`[MetroHub Background] Pin rejected (HTTP ${result.status}):`, result.data.error || result.data.message || 'Unknown error');
+    flashBadge('ERR', '#E81123');
+  }
+}
+
+async function sendToPhone({ text = null, url = null, title = null, imageUrl = null } = {}) {
+  const result = await postToCompanion('/api/metrosync', { text, url, title, imageUrl });
+  if (!result) return;
+
+  if (result.ok && result.data.success) {
+    flashBadge('OK', '#2ECC71');
+  } else if (result.status === 409) {
+    console.warn('[MetroHub Background] MetroSync is not paired.');
+    flashBadge('PAIR', '#F39C12');
+  } else {
+    console.error(`[MetroHub Background] MetroSync rejected (HTTP ${result.status}):`, result.data.error || result.data.message || 'Unknown error');
     flashBadge('ERR', '#E81123');
   }
 }

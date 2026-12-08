@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
@@ -19,6 +20,84 @@ public sealed class MetroSyncOutboundService
     public const long MaxPhotoSizeBytes = 10 * 1024 * 1024; // 10 MB
     public const long MaxDocumentSizeBytes = 50 * 1024 * 1024; // 50 MB
     public const int MaxTextLength = 4096;
+
+    private static readonly Lazy<HttpClient> s_companionHttpClient = new(TelegramHttpTransport.CreateDedicatedClient);
+
+    /// <summary>
+    /// Sends browser-companion content (text, URL, or image URL) via paired MetroSync credentials.
+    /// </summary>
+    public static async Task<(bool Success, int StatusCode, string Message, MetroSyncMessageItem? SentItem)> SendFromCompanionAsync(
+        string? text,
+        string? url,
+        string? imageUrl,
+        Func<string, CancellationToken, Task<byte[]?>>? imageFetcher,
+        CancellationToken ct = default)
+    {
+        if (!MetroSyncSecurity.Default.TryLoadCredentials(out var creds, out _) || creds == null)
+        {
+            return (false, 409, "MetroSync is not paired.", null);
+        }
+
+        try
+        {
+            var transport = new TelegramHttpTransport(
+                s_companionHttpClient.Value,
+                new Uri("https://api.telegram.org"),
+                creds.BotToken);
+            var outbound = new MetroSyncOutboundService(
+                transport,
+                new MetroSyncUpdateNormalizer(),
+                MetroSyncHistoryStore.Default,
+                MetroSyncThumbnails.Default);
+
+            if (!string.IsNullOrWhiteSpace(imageUrl))
+            {
+                byte[]? imgBytes = imageFetcher != null
+                    ? await imageFetcher(imageUrl, ct).ConfigureAwait(false)
+                    : null;
+
+                if (imgBytes is { Length: > 0 })
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(imgBytes, writable: false);
+                        var photoItem = await outbound.SendPhotoAsync(creds.AllowedUserId, ms, caption: null, ct).ConfigureAwait(false);
+                        return (true, 200, "Sent image to phone.", photoItem);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        TelegramHttpTransport.LogRedacted(ex, "MetroSyncOutboundService.CompanionSendPhotoFallback", creds.BotToken);
+                    }
+                }
+
+                var fallbackItem = await outbound.SendTextAsync(creds.AllowedUserId, imageUrl, ct).ConfigureAwait(false);
+                return (true, 200, "Sent image link to phone.", fallbackItem);
+            }
+
+            string payloadText = !string.IsNullOrWhiteSpace(text) ? text : (url ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(payloadText))
+            {
+                return (false, 400, "Nothing to send.", null);
+            }
+
+            if (payloadText.Length > MaxTextLength)
+            {
+                payloadText = payloadText[..MaxTextLength];
+            }
+
+            var sentItem = await outbound.SendTextAsync(creds.AllowedUserId, payloadText, ct).ConfigureAwait(false);
+            return (true, 200, "Sent to phone.", sentItem);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            TelegramHttpTransport.LogRedacted(ex, "MetroSyncOutboundService.CompanionSend", creds.BotToken);
+            return (false, 502, "Failed to send to Telegram.", null);
+        }
+    }
 
     private readonly ITelegramTransport _transport;
     private readonly MetroSyncUpdateNormalizer _normalizer;

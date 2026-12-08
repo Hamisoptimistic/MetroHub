@@ -393,6 +393,20 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
             return await TileManager.PinTileGroupFromCompanionAsync(req, ct);
         };
 
+        service.MetroSyncHandler = async (req, ct) =>
+        {
+            var (success, statusCode, message, sentItem) = await MetroHub.Widgets.Catalog.MetroSync.Services.MetroSyncOutboundService
+                .SendFromCompanionAsync(req.Text, req.Url, req.ImageUrl, CompanionImageDownloader.DownloadImageBytesAsync, ct)
+                .ConfigureAwait(false);
+
+            if (success && sentItem != null)
+            {
+                WidgetMessenger.Send(new MetroSyncOutboundSentMessage(sentItem));
+            }
+
+            return new CompanionMetroSyncResult(success, statusCode, message);
+        };
+
         if (Settings.BrowserExtensionCompanionEnabled)
         {
             service.StartAsync().FireAndForget("MainWindow.StartCompanionService");

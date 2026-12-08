@@ -202,9 +202,9 @@
                     </ContextMenu>
                 </Border.ContextMenu>
 
-                <!-- Telegram Desktop Inline / Trailing Bubble Panel -->
+                <!-- Telegram Desktop Inline / Trailing Bubble Grid -->
                 <StackPanel Tag="InteractiveControl">
-                    <controls:MetroSyncBubblePanel Tag="InteractiveControl">
+                    <Grid Tag="InteractiveControl">
                         <!-- Content Container (Favicon + Selectable Text) -->
                         <Grid VerticalAlignment="Center" Tag="InteractiveControl">
                             <Grid.ColumnDefinitions>
@@ -262,6 +262,7 @@
                             <!-- Selectable Message Text with Clickable Hover-Underline Links -->
                             <controls:MetroSyncSelectableTextBlock Grid.Column="1"
                                                                    Text="{Binding Text}"
+                                                                   TrailingSpacerWidth="28"
                                                                    LinkCommand="{Binding DataContext.OpenLinkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"
@@ -277,9 +278,11 @@
                                    FontSize="10"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Opacity="0.75"
+                                   HorizontalAlignment="Right"
                                    VerticalAlignment="Bottom"
+                                   Margin="0,0,0,1"
                                    IsHitTestVisible="False" />
-                    </controls:MetroSyncBubblePanel>
+                    </Grid>
 
                     <ContentControl Content="{Binding}"
                                     ContentTemplate="{StaticResource OutgoingSendErrorTemplate}"
@@ -530,22 +533,26 @@
                     <Border Padding="8,6,8,3"
                             Visibility="{Binding HasCaption, Converter={StaticResource BoolToVis}}"
                             Tag="InteractiveControl">
-                        <controls:MetroSyncBubblePanel Tag="InteractiveControl">
+                        <Grid Tag="InteractiveControl">
                             <controls:MetroSyncSelectableTextBlock Text="{Binding Caption}"
+                                                                   TrailingSpacerWidth="28"
                                                                    LinkCommand="{Binding DataContext.OpenLinkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                                                    Margin="-5,0,-7,0"
+                                                                   HorizontalAlignment="Left"
                                                                    Tag="InteractiveControl" />
 
                             <TextBlock Text="{Binding TimeDisplay}"
                                        FontSize="10"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        Opacity="0.75"
+                                       HorizontalAlignment="Right"
                                        VerticalAlignment="Bottom"
+                                       Margin="0,0,0,1"
                                        IsHitTestVisible="False" />
-                        </controls:MetroSyncBubblePanel>
+                        </Grid>
                     </Border>
 
                     <!-- Error message if download or open failed (shown when thumbnail is present; placeholder shows error otherwise) -->

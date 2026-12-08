@@ -17,11 +17,13 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using MetroHub.Core.Common;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Widgets.Catalog.MetroSync.Models;
 using MetroHub.Widgets.Catalog.MetroSync.Services;
+using MetroHub.Widgets.Messaging;
 
 namespace MetroHub.Widgets.Catalog.MetroSync;
 
@@ -205,7 +207,31 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         RequestSetupDialog = requestSetupDialog;
         _lifecycleToken = _lifecycleCts.Token;
+        if (baseDirectory == null)
+        {
+            WidgetMessenger.Default.Register<MetroSyncWidgetViewModel, MetroSyncOutboundSentMessage>(
+                this,
+                static (r, msg) => r.OnExternalOutboundSent(msg.Item));
+        }
         InitializationTask = InitializeInternalAsync();
+    }
+
+    private void OnExternalOutboundSent(MetroSyncMessageItem item)
+    {
+        if (IsDisposed) return;
+
+        HydrateFavicon(item);
+        var thumbBmp = TryPrepareThumbnail(item);
+
+        RunOnUIThread(() =>
+        {
+            if (IsDisposed || Items.Any(i => i.MessageId == item.MessageId)) return;
+            if (item is ImagePayloadItem imageItem && thumbBmp != null && imageItem.ThumbnailImage == null)
+            {
+                imageItem.ThumbnailImage = thumbBmp;
+            }
+            AddItemOnUIThread(item);
+        });
     }
 
     private void LogRedacted(Exception ex, string context) =>
@@ -2030,6 +2056,7 @@ public sealed partial class MetroSyncWidgetViewModel : WidgetViewModelBase, IWid
 
         if (disposing)
         {
+            WidgetMessenger.Default.UnregisterAll(this);
             CancelAllTracked(_sendCtsMap);
             CancelAllTracked(_downloadCtsMap);
             var runCts = Interlocked.Exchange(ref _runCts, null);

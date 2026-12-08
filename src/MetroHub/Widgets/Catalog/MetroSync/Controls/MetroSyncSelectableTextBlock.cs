@@ -45,6 +45,12 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         typeof(MetroSyncSelectableTextBlock),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty TrailingSpacerWidthProperty = DependencyProperty.Register(
+        nameof(TrailingSpacerWidth),
+        typeof(double),
+        typeof(MetroSyncSelectableTextBlock),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure, OnTextChanged));
+
     public string Text
     {
         get => (string)GetValue(TextProperty);
@@ -63,15 +69,16 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         set => SetValue(LinkCommandParameterProperty, value);
     }
 
-    public bool IsSingleLine { get; private set; } = true;
-    public double LastLineWidth { get; private set; }
+    public double TrailingSpacerWidth
+    {
+        get => (double)GetValue(TrailingSpacerWidthProperty);
+        set => SetValue(TrailingSpacerWidthProperty, value);
+    }
 
     protected override Size MeasureOverride(Size constraint)
     {
         if (string.IsNullOrEmpty(Text))
         {
-            IsSingleLine = true;
-            LastLineWidth = 0;
             return new Size(0, 0);
         }
 
@@ -92,30 +99,19 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
             ? formattedText.LineHeight
             : FontSize * 1.35;
 
-        IsSingleLine = formattedText.Height <= lineHeight * 1.5;
-
-        if (IsSingleLine)
-        {
-            LastLineWidth = formattedText.Width + CaretSlack;
-        }
-        else
-        {
-            LastLineWidth = CalculateLastLineWidth(Text, textConstraintWidth, typeface, FontSize, dpi, formattedText.Height, lineHeight * 1.5) + CaretSlack;
-        }
-
-        double naturalWidth = Math.Min(maxTextWidth, Math.Ceiling(formattedText.Width) + CaretSlack);
+        bool textFitsSingleLine = formattedText.Height <= lineHeight * 1.5;
+        double contentWidth = formattedText.Width + (textFitsSingleLine ? TrailingSpacerWidth : 0.0);
+        double naturalWidth = Math.Min(maxTextWidth, Math.Ceiling(contentWidth) + CaretSlack);
 
         if (Document != null)
         {
             Document.PageWidth = naturalWidth;
         }
 
-        base.MeasureOverride(new Size(naturalWidth, constraint.Height));
+        Size richBoxSize = base.MeasureOverride(new Size(naturalWidth, constraint.Height));
 
-        double finalWidth = naturalWidth;
-        double finalHeight = Math.Max(base.DesiredSize.Height, Math.Ceiling(formattedText.Height));
-
-        return new Size(finalWidth, finalHeight);
+        double finalHeight = Math.Max(richBoxSize.Height, Math.Ceiling(formattedText.Height));
+        return new Size(naturalWidth, finalHeight);
     }
 
     private static FormattedText CreateFormattedText(
@@ -138,74 +134,6 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         {
             MaxTextWidth = maxTextWidth
         };
-
-    private static double CalculateLastLineWidth(
-        string text,
-        double maxTextWidth,
-        Typeface typeface,
-        double fontSize,
-        double dpi,
-        double totalHeight,
-        double singleLineThreshold)
-    {
-        if (text.Length == 0 || text[^1] is '\n' or '\r')
-        {
-            return 0;
-        }
-
-        // Binary search for the first prefix length whose height reaches totalHeight.
-        int lo = 1;
-        int hi = text.Length;
-        int overflowIdx = text.Length;
-        while (lo <= hi)
-        {
-            int mid = lo + ((hi - lo) / 2);
-            if (CreateFormattedText(text[..mid], maxTextWidth, typeface, fontSize, dpi).Height >= totalHeight)
-            {
-                overflowIdx = mid;
-                hi = mid - 1;
-            }
-            else
-            {
-                lo = mid + 1;
-            }
-        }
-
-        // Walk backward to the nearest whitespace or URL/punctuation break where the word wrapped.
-        int searchFrom = overflowIdx - 1;
-        while (searchFrom > 0)
-        {
-            int breakIdx = text.LastIndexOfAny([' ', '\n', '\r', '\t', '-', '/', '_', '?', '&', '=', '.', ':', ',', ';', '+', '%', '#', '\\'], searchFrom - 1);
-            if (breakIdx < 0)
-            {
-                break;
-            }
-
-            int start = breakIdx + 1;
-            if (CreateFormattedText(text[..start], maxTextWidth, typeface, fontSize, dpi).Height < totalHeight)
-            {
-                string candidate = text[start..].TrimStart();
-                var candidateFt = CreateFormattedText(candidate, maxTextWidth, typeface, fontSize, dpi);
-                if (candidateFt.Height <= singleLineThreshold)
-                {
-                    return candidateFt.Width;
-                }
-
-                // A single unbroken run after the break character wrapped mid-word.
-                break;
-            }
-
-            searchFrom = breakIdx;
-        }
-
-        int wrapStart = Math.Max(0, overflowIdx - 1);
-        if (wrapStart > 0 && char.IsLowSurrogate(text[wrapStart]))
-        {
-            wrapStart--;
-        }
-
-        return CreateFormattedText(text[wrapStart..], maxTextWidth, typeface, fontSize, dpi).Width;
-    }
 
     private static ControlTemplate CreateMinimalTemplate()
     {
@@ -255,7 +183,28 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
 
         Document = CreateDocument();
 
+        DataObject.AddCopyingHandler(this, OnCopying);
         Loaded += OnLoaded;
+    }
+
+    private void OnCopying(object sender, DataObjectCopyingEventArgs e)
+    {
+        if (TrailingSpacerWidth <= 0 || Document?.Blocks.FirstBlock is not Paragraph paragraph)
+            return;
+
+        if (paragraph.Inlines.LastInline is InlineUIContainer spacer &&
+            spacer.ContentStart.CompareTo(Selection.End) <= 0 &&
+            e.DataObject.GetDataPresent(DataFormats.UnicodeText) &&
+            e.DataObject.GetData(DataFormats.UnicodeText) is string copied &&
+            copied.EndsWith(' '))
+        {
+            string trimmed = copied[..^1];
+            e.DataObject.SetData(DataFormats.UnicodeText, trimmed);
+            if (e.DataObject.GetDataPresent(DataFormats.Text))
+            {
+                e.DataObject.SetData(DataFormats.Text, trimmed);
+            }
+        }
     }
 
     private FlowDocument CreateDocument()
@@ -306,6 +255,7 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
         if (matches.Count == 0)
         {
             paragraph.Inlines.Add(new Run(rawText));
+            AppendTrailingSpacer(paragraph);
             doc.Blocks.Add(paragraph);
             Document = doc;
             return;
@@ -366,8 +316,26 @@ public sealed partial class MetroSyncSelectableTextBlock : RichTextBox
             paragraph.Inlines.Add(new Run(rawText[lastIndex..]));
         }
 
+        AppendTrailingSpacer(paragraph);
         doc.Blocks.Add(paragraph);
         Document = doc;
+    }
+
+    private void AppendTrailingSpacer(Paragraph paragraph)
+    {
+        if (TrailingSpacerWidth > 0)
+        {
+            double lineHeight = Math.Ceiling(FontSize * 1.2);
+            paragraph.Inlines.Add(new InlineUIContainer(new Border
+            {
+                Width = TrailingSpacerWidth,
+                Height = lineHeight,
+                IsHitTestVisible = false
+            })
+            {
+                BaselineAlignment = BaselineAlignment.TextBottom
+            });
+        }
     }
 
     private void OnHyperlinkClick(object sender, RoutedEventArgs e)

@@ -89,6 +89,24 @@ public sealed record CompanionTileGroupResult(
     string? Message = null
 );
 
+public sealed record CompanionMetroSyncRequest(
+    [property: JsonPropertyName("text")] string? Text = null,
+    [property: JsonPropertyName("url")] string? Url = null,
+    [property: JsonPropertyName("title")] string? Title = null,
+    [property: JsonPropertyName("imageUrl")] string? ImageUrl = null
+);
+
+public sealed record CompanionMetroSyncResponse(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("message")] string? Message = null
+);
+
+public sealed record CompanionMetroSyncResult(
+    bool Success,
+    int StatusCode = 200,
+    string? Message = null
+);
+
 [JsonSourceGenerationOptions(
     WriteIndented = false,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -99,6 +117,8 @@ public sealed record CompanionTileGroupResult(
 [JsonSerializable(typeof(CompanionPinResponse))]
 [JsonSerializable(typeof(CompanionTileGroupRequest))]
 [JsonSerializable(typeof(CompanionTileGroupResponse))]
+[JsonSerializable(typeof(CompanionMetroSyncRequest))]
+[JsonSerializable(typeof(CompanionMetroSyncResponse))]
 [JsonSerializable(typeof(CompanionErrorResponse))]
 internal partial class CompanionJsonContext : JsonSerializerContext
 {
@@ -155,6 +175,23 @@ public static class CompanionImageDownloader
     };
 
     /// <summary>
+    /// Downloads an image into memory after verifying anti-SSRF boundaries,
+    /// manual redirect hops, 2 MB body cap, and image/* MIME type.
+    /// </summary>
+    public static Task<byte[]?> DownloadImageBytesAsync(string imageUrl, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl)) return Task.FromResult<byte[]?>(null);
+
+        if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out Uri? initialUri) ||
+            (initialUri.Scheme != Uri.UriSchemeHttp && initialUri.Scheme != Uri.UriSchemeHttps))
+        {
+            return Task.FromResult<byte[]?>(null);
+        }
+
+        return FetchImageBytesCoreAsync(imageUrl, initialUri, ct);
+    }
+
+    /// <summary>
     /// Downloads an image from the specified URL after verifying anti-SSRF boundaries,
     /// manual redirect hops, 2 MB body cap, and image/* MIME type.
     /// Returns the absolute cached path on disk or null if invalid/rejected.
@@ -163,8 +200,8 @@ public static class CompanionImageDownloader
     {
         if (string.IsNullOrWhiteSpace(imageUrl)) return null;
 
-        if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out Uri? currentUri) ||
-            (currentUri.Scheme != Uri.UriSchemeHttp && currentUri.Scheme != Uri.UriSchemeHttps))
+        if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out Uri? initialUri) ||
+            (initialUri.Scheme != Uri.UriSchemeHttp && initialUri.Scheme != Uri.UriSchemeHttps))
         {
             return null;
         }
@@ -190,6 +227,35 @@ public static class CompanionImageDownloader
                 }
             }
 
+            byte[]? bytes = await FetchImageBytesCoreAsync(imageUrl, initialUri, ct).ConfigureAwait(false);
+            if (bytes == null) return null;
+
+            string tmpFile = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(tmpFile, bytes, ct).ConfigureAwait(false);
+                File.Move(tmpFile, destinationPath, overwrite: true);
+                return destinationPath;
+            }
+            finally
+            {
+                if (File.Exists(tmpFile))
+                {
+                    try { File.Delete(tmpFile); } catch (Exception ex) { Safe.Ignore(ex, "LocalCompanionService.DeleteTmpFile"); }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, $"[CompanionImageDownloader] Failed to fetch image from '{imageUrl}'");
+            return null;
+        }
+    }
+
+    private static async Task<byte[]?> FetchImageBytesCoreAsync(string imageUrl, Uri currentUri, CancellationToken ct)
+    {
+        try
+        {
             HttpResponseMessage? response = null;
             for (int hop = 0; hop < 3; hop++)
             {
@@ -235,42 +301,22 @@ public static class CompanionImageDownloader
                     return null;
                 }
 
-                string tmpFile = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
-                try
+                await using var responseStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                byte[] buffer = new byte[81920];
+                long totalRead = 0;
+                int read;
+                while ((read = await responseStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
-                    await using (var responseStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-                    await using (var fileStream = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                    {
-                        byte[] buffer = new byte[81920];
-                        long totalRead = 0;
-                        int read;
-                        while ((read = await responseStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-                        {
-                            totalRead += read;
-                            if (totalRead > 2 * 1024 * 1024)
-                            {
-                                return null;
-                            }
-                            await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                        }
-                    }
-
-                    var fi = new FileInfo(tmpFile);
-                    if (!fi.Exists || fi.Length < 100)
+                    totalRead += read;
+                    if (totalRead > 2 * 1024 * 1024)
                     {
                         return null;
                     }
+                    ms.Write(buffer, 0, read);
+                }
 
-                    File.Move(tmpFile, destinationPath, overwrite: true);
-                    return destinationPath;
-                }
-                finally
-                {
-                    if (File.Exists(tmpFile))
-                    {
-                        try { File.Delete(tmpFile); } catch (Exception ex) { Safe.Ignore(ex, "LocalCompanionService.DeleteTmpFile"); }
-                    }
-                }
+                return ms.Length >= 100 ? ms.ToArray() : null;
             }
         }
         catch (Exception ex)
@@ -345,6 +391,11 @@ public sealed class LocalCompanionService : IDisposable, IAsyncDisposable
     /// Pluggable delegate for testing workspace discovery.
     /// </summary>
     public Func<IReadOnlyList<CompanionWorkspaceDto>>? WorkspacesHandler { get; set; }
+
+    /// <summary>
+    /// Pluggable delegate for dispatching browser content straight to MetroSync (PC -> Phone).
+    /// </summary>
+    public Func<CompanionMetroSyncRequest, CancellationToken, Task<CompanionMetroSyncResult>>? MetroSyncHandler { get; set; }
 
     public LocalCompanionService()
     {
@@ -619,44 +670,131 @@ public sealed class LocalCompanionService : IDisposable, IAsyncDisposable
             return;
         }
 
+        if (httpMethod == "POST" && rawPath.Equals("/api/metrosync", StringComparison.OrdinalIgnoreCase))
+        {
+            await HandlePostMetroSyncAsync(request, response, ct).ConfigureAwait(false);
+            return;
+        }
+
         // Route not found
         await SendJsonAsync(response, 404, new CompanionErrorResponse($"Route not found: '{rawPath}'."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
     }
 
-    private async Task HandlePostTilesAsync(HttpListenerRequest request, HttpListenerResponse response, CancellationToken ct)
+    private static bool IsValidHttpUrl(string url) =>
+        (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+         url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? parsed) &&
+        (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps);
+
+    private static async Task<(bool Ok, T? Value)> ReadJsonBodyAsync<T>(
+        HttpListenerRequest request,
+        HttpListenerResponse response,
+        int maxBytes,
+        JsonTypeInfo<T> jsonTypeInfo,
+        CancellationToken ct)
     {
-        // Body reading up to 64 KB cap
-        byte[] buffer = new byte[MaxRequestBodyBytes + 1];
+        byte[] buffer = new byte[maxBytes + 1];
         int totalBytesRead = 0;
         int bytesRead;
 
         while ((bytesRead = await request.InputStream.ReadAsync(buffer.AsMemory(totalBytesRead, buffer.Length - totalBytesRead), ct).ConfigureAwait(false)) > 0)
         {
             totalBytesRead += bytesRead;
-            if (totalBytesRead > MaxRequestBodyBytes)
+            if (totalBytesRead > maxBytes)
             {
-                await SendJsonAsync(response, 413, new CompanionErrorResponse("Payload too large: request body exceeds 64 KB."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
-                return;
+                await SendJsonAsync(response, 413, new CompanionErrorResponse($"Payload too large: request body exceeds {maxBytes / 1024} KB."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+                return (false, default);
             }
         }
 
         if (totalBytesRead == 0)
         {
             await SendJsonAsync(response, 400, new CompanionErrorResponse("Empty request body."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
-            return;
+            return (false, default);
         }
 
-        CompanionPinRequest? pinRequest;
         try
         {
-            pinRequest = JsonSerializer.Deserialize(buffer.AsSpan(0, totalBytesRead), CompanionJsonContext.Default.CompanionPinRequest);
+            T? parsed = JsonSerializer.Deserialize(buffer.AsSpan(0, totalBytesRead), jsonTypeInfo);
+            return (true, parsed);
         }
         catch (JsonException ex)
         {
-            Safe.Log(ex, "LocalCompanionService.HandlePostPinAsync.JsonException");
+            Safe.Log(ex, "LocalCompanionService.ReadJsonBodyAsync.JsonException");
             await SendJsonAsync(response, 400, new CompanionErrorResponse("Invalid JSON payload."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+            return (false, default);
+        }
+    }
+
+    private async Task HandlePostMetroSyncAsync(HttpListenerRequest request, HttpListenerResponse response, CancellationToken ct)
+    {
+        var (ok, syncRequest) = await ReadJsonBodyAsync(
+            request, response, MaxRequestBodyBytes, CompanionJsonContext.Default.CompanionMetroSyncRequest, ct).ConfigureAwait(false);
+        if (!ok) return;
+
+        if (syncRequest == null ||
+            (string.IsNullOrWhiteSpace(syncRequest.Text) &&
+             string.IsNullOrWhiteSpace(syncRequest.Url) &&
+             string.IsNullOrWhiteSpace(syncRequest.ImageUrl)))
+        {
+            await SendJsonAsync(response, 400, new CompanionErrorResponse("Missing required 'text', 'url', or 'imageUrl' field."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
             return;
         }
+
+        string rawUrl = syncRequest.Url?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(rawUrl) && !IsValidHttpUrl(rawUrl))
+        {
+            await SendJsonAsync(response, 400, new CompanionErrorResponse("Invalid url: only http and https are permitted."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+            return;
+        }
+
+        string rawImageUrl = syncRequest.ImageUrl?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(rawImageUrl) && !IsValidHttpUrl(rawImageUrl))
+        {
+            await SendJsonAsync(response, 400, new CompanionErrorResponse("Invalid imageUrl: only http and https are permitted."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (MetroSyncHandler == null)
+        {
+            await SendJsonAsync(response, 503, new CompanionErrorResponse("MetroSync is unavailable."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+            return;
+        }
+
+        string text = syncRequest.Text?.Trim() ?? string.Empty;
+        if (text.Length > 4096) text = text[..4096];
+
+        string title = syncRequest.Title?.Trim() ?? string.Empty;
+        if (title.Length > 256) title = title[..256];
+
+        var sanitized = new CompanionMetroSyncRequest(
+            Text: string.IsNullOrEmpty(text) ? null : text,
+            Url: string.IsNullOrEmpty(rawUrl) ? null : SanitizeUrl(rawUrl),
+            Title: string.IsNullOrEmpty(title) ? null : title,
+            ImageUrl: string.IsNullOrEmpty(rawImageUrl) ? null : rawImageUrl
+        );
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        try
+        {
+            CompanionMetroSyncResult result = await MetroSyncHandler(sanitized, cts.Token).ConfigureAwait(false);
+            var payload = new CompanionMetroSyncResponse(result.Success, result.Message);
+            await SendJsonAsync(response, result.StatusCode, payload, CompanionJsonContext.Default.CompanionMetroSyncResponse, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            Safe.Log(ex, "LocalCompanionService.HandlePostMetroSyncAsync.Timeout");
+            await SendJsonAsync(response, 504, new CompanionErrorResponse("MetroSync send timed out."), CompanionJsonContext.Default.CompanionErrorResponse, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandlePostTilesAsync(HttpListenerRequest request, HttpListenerResponse response, CancellationToken ct)
+    {
+        var (ok, pinRequest) = await ReadJsonBodyAsync(
+            request, response, MaxRequestBodyBytes, CompanionJsonContext.Default.CompanionPinRequest, ct).ConfigureAwait(false);
+        if (!ok) return;
 
         if (pinRequest == null || (string.IsNullOrWhiteSpace(pinRequest.Url) && string.IsNullOrWhiteSpace(pinRequest.Note) && string.IsNullOrWhiteSpace(pinRequest.ThumbnailUrl)))
         {
