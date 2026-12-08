@@ -450,9 +450,9 @@
                                                  ItemTemplate="{StaticResource RadioSearchResultItemTemplate}"
                                                  SelectionChanged="OnRadioSearchResultsSelectionChanged" />
 
-                                        <!-- Search Initial Hint / Empty Text -->
+                                        <!-- Search Initial Hint / Empty Result Text -->
                                         <TextBlock x:Name="RadioSearchPlaceholderText"
-                                                   Text="Start typing to find a station"
+                                                   Text="Search by station or genre"
                                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"

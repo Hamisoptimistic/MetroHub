@@ -993,23 +993,36 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
     [ObservableProperty]
     private Brush _speedTestArcBrush = BlueIndicatorBrush;
 
+    private static string FormatSpeedMbps(double mbps)
+    {
+        double clamped = Math.Max(0.0, mbps);
+        double rounded = Math.Round(clamped, 1, MidpointRounding.AwayFromZero);
+        return rounded >= 100.0 ? $"{rounded:0}" : $"{rounded:0.0}";
+    }
+
+    private static string FormatLatencyMs(double ms)
+    {
+        double clamped = Math.Max(0.0, ms);
+        return $"{Math.Round(clamped, 0, MidpointRounding.AwayFromZero):0}";
+    }
+
     public bool HasSpeedTestPing => SpeedTestPingMs.HasValue;
     public bool HasSpeedTestJitter => SpeedTestJitterMs.HasValue;
-    public string SpeedTestPingDisplay => SpeedTestPingMs.HasValue ? $"{SpeedTestPingMs.Value:0.#} ms" : "--";
-    public string SpeedTestJitterDisplay => SpeedTestJitterMs.HasValue ? $"{SpeedTestJitterMs.Value:0.#} ms" : "--";
-    public string SpeedTestPingNumberDisplay => SpeedTestPingMs.HasValue ? $"{SpeedTestPingMs.Value:0.#}" : "--";
-    public string SpeedTestJitterNumberDisplay => SpeedTestJitterMs.HasValue ? $"{SpeedTestJitterMs.Value:0.#}" : "--";
-    public string SpeedTestDownloadDisplay => SpeedTestDownloadMbps.HasValue ? $"{SpeedTestDownloadMbps.Value:0.#}" : (IsDownloadPhaseActive ? $"{SpeedTestInstantaneousMbps:0.#}" : "--");
-    public string SpeedTestUploadDisplay => SpeedTestUploadMbps.HasValue ? $"{SpeedTestUploadMbps.Value:0.#}" : (IsUploadPhaseActive ? $"{SpeedTestInstantaneousMbps:0.#}" : "--");
-    public string SpeedTestDownloadShortDisplay => SpeedTestDownloadMbps.HasValue ? $"{SpeedTestDownloadMbps.Value:0.#}" : (IsDownloadPhaseActive ? $"{SpeedTestInstantaneousMbps:0.#}" : "--");
-    public string SpeedTestUploadShortDisplay => SpeedTestUploadMbps.HasValue ? $"{SpeedTestUploadMbps.Value:0.#}" : (IsUploadPhaseActive ? $"{SpeedTestInstantaneousMbps:0.#}" : "--");
+    public string SpeedTestPingDisplay => SpeedTestPingMs.HasValue ? $"{FormatLatencyMs(SpeedTestPingMs.Value)} ms" : "--";
+    public string SpeedTestJitterDisplay => SpeedTestJitterMs.HasValue ? $"{FormatLatencyMs(SpeedTestJitterMs.Value)} ms" : "--";
+    public string SpeedTestPingNumberDisplay => SpeedTestPingMs.HasValue ? FormatLatencyMs(SpeedTestPingMs.Value) : "--";
+    public string SpeedTestJitterNumberDisplay => SpeedTestJitterMs.HasValue ? FormatLatencyMs(SpeedTestJitterMs.Value) : "--";
+    public string SpeedTestDownloadDisplay => SpeedTestDownloadMbps.HasValue ? FormatSpeedMbps(SpeedTestDownloadMbps.Value) : (IsDownloadPhaseActive ? FormatSpeedMbps(SpeedTestInstantaneousMbps) : "--");
+    public string SpeedTestUploadDisplay => SpeedTestUploadMbps.HasValue ? FormatSpeedMbps(SpeedTestUploadMbps.Value) : (IsUploadPhaseActive ? FormatSpeedMbps(SpeedTestInstantaneousMbps) : "--");
+    public string SpeedTestDownloadShortDisplay => SpeedTestDownloadDisplay;
+    public string SpeedTestUploadShortDisplay => SpeedTestUploadDisplay;
 
     public string SpeedTestDownloadSubtitle => SpeedTestDownloadMbps.HasValue
-        ? $"Peak: {Math.Max(SpeedTestDownloadMbps.Value, SpeedTestPeakMbps):0.#} Mbps"
+        ? $"Peak: {FormatSpeedMbps(Math.Max(SpeedTestDownloadMbps.Value, SpeedTestPeakMbps))} Mbps"
         : (IsDownloadPhaseActive ? "Measuring..." : "Pending");
 
     public string SpeedTestUploadSubtitle => SpeedTestUploadMbps.HasValue
-        ? $"Peak: {Math.Max(SpeedTestUploadMbps.Value, SpeedTestPeakMbps):0.#} Mbps"
+        ? $"Peak: {FormatSpeedMbps(Math.Max(SpeedTestUploadMbps.Value, SpeedTestPeakMbps))} Mbps"
         : (IsUploadPhaseActive ? "Measuring..." : "Pending");
 
     public string SpeedTestMainNumberDisplay
@@ -1017,11 +1030,11 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
         get
         {
             if (SpeedTestPhase == SpeedTestPhase.Download || SpeedTestPhase == SpeedTestPhase.Upload)
-                return SpeedTestInstantaneousMbps > 0 ? $"{SpeedTestInstantaneousMbps:0.#}" : "0.0";
+                return SpeedTestInstantaneousMbps > 0 ? FormatSpeedMbps(SpeedTestInstantaneousMbps) : "0.0";
             if (SpeedTestPhase == SpeedTestPhase.Completed)
-                return SpeedTestDownloadMbps.HasValue ? $"{SpeedTestDownloadMbps.Value:0.#}" : "0.0";
+                return SpeedTestDownloadMbps.HasValue ? FormatSpeedMbps(SpeedTestDownloadMbps.Value) : "0.0";
             if (SpeedTestPhase == SpeedTestPhase.Ping)
-                return SpeedTestPingMs.HasValue ? $"{SpeedTestPingMs.Value:0.#}" : "...";
+                return SpeedTestPingMs.HasValue ? FormatLatencyMs(SpeedTestPingMs.Value) : "...";
             if (SpeedTestPhase == SpeedTestPhase.Connecting)
                 return "...";
             return "0.0";
@@ -1082,6 +1095,7 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
         SpeedTestArcBrush = BlueIndicatorBrush;
 
         long lastTextUpdateTimestamp = 0;
+        double smoothedDisplayMbps = 0;
         SpeedTestPhase lastReportedPhase = SpeedTestPhase.Connecting;
 
         var progress = new Progress<SpeedTestProgress>(p =>
@@ -1089,6 +1103,7 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
             long now = Stopwatch.GetTimestamp();
             bool phaseChanged = p.Phase != lastReportedPhase;
             lastReportedPhase = p.Phase;
+            if (phaseChanged) smoothedDisplayMbps = 0;
 
             SpeedTestPhase = p.Phase;
             if (!string.IsNullOrEmpty(p.StatusMessage))
@@ -1123,18 +1138,21 @@ public sealed partial class NetworkWidgetViewModel : WidgetViewModelBase
             if (p.FinalDownloadMbps.HasValue) SpeedTestDownloadMbps = p.FinalDownloadMbps.Value;
             if (p.FinalUploadMbps.HasValue) SpeedTestUploadMbps = p.FinalUploadMbps.Value;
 
-            // Decoupled numerical text throttling (~130ms) for human readability and flicker elimination
+            // Decoupled numerical text throttling (~400ms) + display EMA for calm human readability
             bool isCompleted = p.Phase is SpeedTestPhase.Completed or SpeedTestPhase.Failed or SpeedTestPhase.Cancelled;
             double elapsedTextMs = (now - lastTextUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
 
-            if (phaseChanged || isCompleted || elapsedTextMs >= 130.0)
+            if (phaseChanged || isCompleted || elapsedTextMs >= 400.0)
             {
                 lastTextUpdateTimestamp = now;
 
                 if (p.PingMs.HasValue) SpeedTestPingMs = p.PingMs.Value;
                 if (p.JitterMs.HasValue) SpeedTestJitterMs = p.JitterMs.Value;
 
-                SpeedTestInstantaneousMbps = p.InstantaneousMbps;
+                smoothedDisplayMbps = (smoothedDisplayMbps <= 0.05 || p.InstantaneousMbps <= 0.05)
+                    ? p.InstantaneousMbps
+                    : (smoothedDisplayMbps * 0.55 + p.InstantaneousMbps * 0.45);
+                SpeedTestInstantaneousMbps = smoothedDisplayMbps;
 
                 OnPropertyChanged(nameof(SpeedTestMainNumberDisplay));
                 OnPropertyChanged(nameof(SpeedTestMainUnitDisplay));

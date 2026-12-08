@@ -512,4 +512,58 @@ public class XamlViewSanityTests
         Assert.Contains("/K cd /d", startInfos[2].Arguments, StringComparison.Ordinal);
         Assert.Equal(expectedWorkingDir, startInfos[2].WorkingDirectory);
     }
+
+    [Fact]
+    public void NoteViewerDialog_UsesCachedFaviconWhenAvailable()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            string url = "https://en.wikipedia.org/wiki/Main_Page";
+            string cachedPath = MetroHub.Core.Services.WebFaviconService.GetCachedIconPath(url);
+            string? cacheDir = System.IO.Path.GetDirectoryName(cachedPath);
+            if (!string.IsNullOrEmpty(cacheDir))
+            {
+                System.IO.Directory.CreateDirectory(cacheDir);
+            }
+
+            bool createdCache = !System.IO.File.Exists(cachedPath);
+            if (createdCache)
+            {
+                var pixel = new byte[] { 255, 255, 255, 255 };
+                var bmpSource = System.Windows.Media.Imaging.BitmapSource.Create(
+                    1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixel, 4);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmpSource));
+                using var fs = System.IO.File.Create(cachedPath);
+                encoder.Save(fs);
+            }
+
+            try
+            {
+                var dlg = new NoteViewerDialog(new Core.Models.TileModel
+                {
+                    Title = "Wiki Note",
+                    Arguments = url
+                });
+
+                Assert.Equal(Visibility.Visible, dlg.SourceWebButton.Visibility);
+                Assert.Null(dlg.FindName("SourceWebButtonText"));
+                Assert.Equal("https://en.wikipedia.org/wiki/Main_Page", dlg.SourceWebButton.ToolTip);
+                Assert.Equal(Visibility.Visible, dlg.SourceWebFaviconImage.Visibility);
+                Assert.NotNull(dlg.SourceWebFaviconImage.Source);
+                Assert.Equal(Visibility.Collapsed, dlg.SourceWebFallbackIcon.Visibility);
+
+                dlg.Close();
+                Assert.Null(dlg.SourceWebFaviconImage.Source);
+            }
+            finally
+            {
+                if (createdCache && System.IO.File.Exists(cachedPath))
+                {
+                    System.IO.File.Delete(cachedPath);
+                    MetroHub.Presentation.Converters.IconPathToBitmapConverter.InvalidateCache(cachedPath);
+                }
+            }
+        });
+    }
 }

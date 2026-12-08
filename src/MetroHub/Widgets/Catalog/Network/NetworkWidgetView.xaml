@@ -1540,7 +1540,7 @@
                                        Margin="0,0,0,4" />
                             <Grid HorizontalAlignment="Center">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" MinWidth="54" />
+                                    <ColumnDefinition Width="52" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"
@@ -1582,7 +1582,7 @@
                                        Margin="0,0,0,4" />
                             <Grid HorizontalAlignment="Center">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" MinWidth="54" />
+                                    <ColumnDefinition Width="52" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"
@@ -1624,7 +1624,7 @@
                                        Margin="0,0,0,4" />
                             <Grid HorizontalAlignment="Center">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" MinWidth="42" />
+                                    <ColumnDefinition Width="38" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"
@@ -1666,7 +1666,7 @@
                                        Margin="0,0,0,4" />
                             <Grid HorizontalAlignment="Center">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" MinWidth="48" />
+                                    <ColumnDefinition Width="38" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"

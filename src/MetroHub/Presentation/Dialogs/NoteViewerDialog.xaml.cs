@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -9,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
+using MetroHub.Presentation.Converters;
 using MetroHub.Presentation.Views;
 
 namespace MetroHub.Presentation.Dialogs;
@@ -58,6 +60,9 @@ public sealed partial class NoteViewerDialog : MetroDialog
     protected override void OnClosed(EventArgs e)
     {
         _copyTimer.Stop();
+        if (_tile != null)
+            _tile.PropertyChanged -= OnTilePropertyChanged;
+        SourceWebFaviconImage.Source = null;
         NoteContentBox.Document?.Blocks.Clear();
         base.OnClosed(e);
     }
@@ -118,51 +123,42 @@ public sealed partial class NoteViewerDialog : MetroDialog
         }
 
         string normalizedUrl = WebFaviconService.NormalizeUrl(rawUrl);
-        string siteName = ExtractWebsiteName(normalizedUrl);
-
         SourceWebButton.ToolTip = normalizedUrl;
         SourceWebButton.NavigateUri = normalizedUrl;
-        SourceWebButtonText.Text = siteName;
         SourceWebButton.Visibility = Visibility.Visible;
+
+        string? iconPath = _tile?.WebSourceIconPath;
+        if (string.IsNullOrWhiteSpace(iconPath))
+        {
+            string cachedPath = WebFaviconService.GetCachedIconPath(normalizedUrl);
+            if (!string.IsNullOrWhiteSpace(cachedPath) && File.Exists(cachedPath))
+                iconPath = cachedPath;
+        }
+
+        ApplySourceFavicon(iconPath);
+
+        if (_tile != null && _tile.HasWebSource && string.IsNullOrWhiteSpace(iconPath))
+            _tile.PropertyChanged += OnTilePropertyChanged;
     }
 
-    private static string ExtractWebsiteName(string url)
+    private void OnTilePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(url)) return "Website";
-
-        string inferred = WebFaviconService.InferTitleFromUrl(url);
-        if (!string.IsNullOrWhiteSpace(inferred) &&
-            !inferred.Equals("Web Link", StringComparison.OrdinalIgnoreCase) &&
-            !inferred.Contains('.'))
+        if (e.PropertyName == nameof(TileModel.WebSourceIconPath) && !string.IsNullOrWhiteSpace(_tile?.WebSourceIconPath))
         {
-            return inferred;
+            if (Dispatcher.CheckAccess())
+                ApplySourceFavicon(_tile.WebSourceIconPath);
+            else
+                Dispatcher.InvokeAsync(() => ApplySourceFavicon(_tile.WebSourceIconPath)).FireAndForget("NoteViewerDialog.ApplySourceFavicon");
         }
+    }
 
-        string domain = WebFaviconService.ExtractDomain(url);
-        if (string.IsNullOrWhiteSpace(domain)) return "Website";
-
-        var parts = domain.Split('.');
-        if (parts.Length >= 2)
-        {
-            string brand = parts[^2];
-            if ((brand.Equals("co", StringComparison.OrdinalIgnoreCase) ||
-                 brand.Equals("com", StringComparison.OrdinalIgnoreCase) ||
-                 brand.Equals("org", StringComparison.OrdinalIgnoreCase) ||
-                 brand.Equals("net", StringComparison.OrdinalIgnoreCase) ||
-                 brand.Equals("gov", StringComparison.OrdinalIgnoreCase) ||
-                 brand.Equals("edu", StringComparison.OrdinalIgnoreCase)) &&
-                parts.Length >= 3)
-            {
-                brand = parts[^3];
-            }
-
-            if (!string.IsNullOrWhiteSpace(brand))
-            {
-                return char.ToUpperInvariant(brand[0]) + brand[1..].ToLowerInvariant();
-            }
-        }
-
-        return "Website";
+    private void ApplySourceFavicon(string? iconPath)
+    {
+        var bmp = IconPathToBitmapConverter.LoadClampedIcon(iconPath);
+        bool hasIcon = bmp != null;
+        SourceWebFaviconImage.Source = bmp;
+        SourceWebFaviconImage.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
+        SourceWebFallbackIcon.Visibility = hasIcon ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void LoadNoteContent()

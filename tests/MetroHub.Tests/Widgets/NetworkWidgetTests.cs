@@ -45,12 +45,15 @@ public class NetworkWidgetTests
             vm.SpeedTestPingMs = 14.2;
             vm.SpeedTestJitterMs = 2.1;
             vm.SpeedTestDownloadMbps = 124.5;
-            vm.SpeedTestUploadMbps = 50.3;
+            vm.SpeedTestUploadMbps = 50.0;
 
-            Assert.Equal("14.2", vm.SpeedTestPingNumberDisplay);
-            Assert.Equal("2.1", vm.SpeedTestJitterNumberDisplay);
-            Assert.Equal("124.5", vm.SpeedTestDownloadDisplay);
-            Assert.Equal("50.3", vm.SpeedTestUploadDisplay);
+            Assert.Equal("14", vm.SpeedTestPingNumberDisplay);
+            Assert.Equal("2", vm.SpeedTestJitterNumberDisplay);
+            Assert.Equal("125", vm.SpeedTestDownloadDisplay);
+            Assert.Equal("50.0", vm.SpeedTestUploadDisplay);
+
+            vm.SpeedTestDownloadMbps = 99.96;
+            Assert.Equal("100", vm.SpeedTestDownloadDisplay);
         });
     }
 

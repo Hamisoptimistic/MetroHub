@@ -291,34 +291,34 @@
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
-                    <!-- Website HyperlinkButton (visible when Web URL is present, placed to the left of Open With) -->
+                    <!-- Website HyperlinkButton (icon-only, visible when Web URL is present) -->
                     <ui:HyperlinkButton x:Name="SourceWebButton"
+                                        Width="32"
                                         Height="32"
-                                        Padding="10,0"
+                                        Padding="0"
                                         Margin="0,0,8,0"
                                         VerticalAlignment="Center"
                                         Style="{StaticResource NoteViewerHyperlinkButtonStyle}"
                                         Visibility="Collapsed"
                                         TabIndex="1"
                                         Click="OnSourceWebButtonClick">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- Default Fluent Link Icon -->
-                            <ui:SymbolIcon Symbol="Link24"
-                                           FontSize="15"
-                                           Margin="0,0,6,0"
-                                           VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image x:Name="SourceWebFaviconImage"
+                                   Width="18"
+                                   Height="18"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   SnapsToDevicePixels="True"
+                                   Visibility="Collapsed" />
 
-                            <!-- Website Name (14px SemiBold matching Open With and Copy) -->
-                            <TextBlock x:Name="SourceWebButtonText"
-                                       Text="Website"
-                                       FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                       VerticalAlignment="Center"
-                                       MaxWidth="180"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                            <!-- Fallback Fluent Link Icon -->
+                            <ui:SymbolIcon x:Name="SourceWebFallbackIcon"
+                                           Symbol="Link24"
+                                           FontSize="15"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Grid>
                     </ui:HyperlinkButton>
 
                     <!-- Open Button (no glyph, clean text only, placed in the middle) -->

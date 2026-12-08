@@ -177,7 +177,7 @@ public sealed partial class RadioStationDialog : MetroDialog
 
         RadioSearchInput.Text = string.Empty;
         RadioSearchResults.Clear();
-        RadioSearchPlaceholderText.Text = "Start typing to find a station";
+        RadioSearchPlaceholderText.Text = "Search by station or genre";
         RadioSearchPlaceholderText.Visibility = Visibility.Visible;
         RadioSearchStatusMessage.Visibility = Visibility.Collapsed;
         RadioSearchBrowseView.Visibility = Visibility.Visible;
@@ -351,7 +351,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         {
             RadioSearchSpinner.Visibility = Visibility.Collapsed;
             RadioSearchResults.Clear();
-            RadioSearchPlaceholderText.Text = "Start typing to find a station";
+            RadioSearchPlaceholderText.Text = "Search by station or genre";
             RadioSearchPlaceholderText.Visibility = Visibility.Visible;
             _selectedRadioSearchResult = null;
             PrimaryActionButton.IsEnabled = false;
