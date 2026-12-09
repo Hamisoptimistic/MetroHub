@@ -54,12 +54,72 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
     private static readonly HashSet<TileControl> s_activeTileLookup = new();
     public static IReadOnlyList<TileControl> ActiveTiles => s_activeTiles;
     private static readonly object s_shaderMessengerToken = new();
+    private static volatile bool s_tileHoverGlowEnabled;
+    private static volatile bool s_widgetHoverGlowEnabled;
+    private static volatile bool s_defaultColourfulTiles;
 
     static TileControl()
     {
+        var current = SettingsService.Instance.Current;
+        s_tileHoverGlowEnabled = current.EnableTileHoverGlow;
+        s_widgetHoverGlowEnabled = current.EnableWidgetHoverGlow;
+        s_defaultColourfulTiles = current.DefaultColourfulTiles;
+        SettingsService.Instance.SettingChanged += OnAppearanceSettingChanged;
+
         WeakReferenceMessenger.Default.Register<object, ShaderActiveChangedMessage>(
             s_shaderMessengerToken,
             static (_, m) => SetShaderActive(m.IsActive));
+    }
+
+    private static void OnAppearanceSettingChanged(string propertyName)
+    {
+        if (propertyName is nameof(AppSettings.EnableTileHoverGlow) or nameof(AppSettings.EnableWidgetHoverGlow))
+        {
+            var current = SettingsService.Instance.Current;
+            s_tileHoverGlowEnabled = current.EnableTileHoverGlow;
+            s_widgetHoverGlowEnabled = current.EnableWidgetHoverGlow;
+            RunOnUiThread(SyncActiveTileHoverGlow, "TileControl.SyncActiveTileHoverGlow");
+        }
+        else if (propertyName == nameof(AppSettings.DefaultColourfulTiles))
+        {
+            s_defaultColourfulTiles = SettingsService.Instance.Current.DefaultColourfulTiles;
+            RunOnUiThread(SyncActiveTileColors, "TileControl.SyncActiveTileColors");
+        }
+    }
+
+    private static void RunOnUiThread(Action action, string tag)
+    {
+        var app = Application.Current;
+        if (app?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.InvokeAsync(action).FireAndForget(tag);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private static void SyncActiveTileHoverGlow()
+    {
+        for (int i = s_activeTiles.Count - 1; i >= 0; i--)
+        {
+            if (i < s_activeTiles.Count && !s_activeTiles[i].IsRadialFillGlowEnabled())
+            {
+                s_activeTiles[i].ClearRevealFill();
+            }
+        }
+    }
+
+    private static void SyncActiveTileColors()
+    {
+        for (int i = s_activeTiles.Count - 1; i >= 0; i--)
+        {
+            if (i < s_activeTiles.Count)
+            {
+                s_activeTiles[i].ApplyTileStyle(animate: true);
+            }
+        }
     }
 
     /// <summary>
@@ -219,13 +279,25 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         }
     }
 
-    public void SilenceReveals()
+    private bool IsRadialFillGlowEnabled()
+    {
+        return DataContext is TileModel { TileType: TileType.Widget }
+            ? s_widgetHoverGlowEnabled
+            : s_tileHoverGlowEnabled;
+    }
+
+    private void ClearRevealFill()
     {
         if (RevealFillBorder != null && RevealFillBorder.Opacity > 0)
         {
             RevealFillBorder.BeginAnimation(UIElement.OpacityProperty, null);
             RevealFillBorder.Opacity = 0.0;
         }
+    }
+
+    public void SilenceReveals()
+    {
+        ClearRevealFill();
 
         if (RevealEdgeBorder != null && RevealEdgeBorder.Opacity > 0)
         {
@@ -241,7 +313,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         Point pos = Mouse.GetPosition(RootBorder);
         UpdateRevealPositions(pos);
 
-        if (DataContext is not TileModel { TileType: TileType.Widget })
+        if (IsRadialFillGlowEnabled())
         {
             AnimateRevealFill(1.0, 150);
         }
@@ -274,6 +346,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
             if (IsVisible)
             {
                 RegisterActiveTile(this);
+                ApplyTileStyle(animate: false);
             }
             else
             {
@@ -303,7 +376,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         Point pos = e.GetPosition(RootBorder);
         UpdateRevealPositions(pos);
 
-        if (DataContext is not TileModel { TileType: TileType.Widget })
+        if (IsRadialFillGlowEnabled())
         {
             AnimateRevealFill(1.0, 100);
         }
@@ -316,16 +389,19 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
     {
         if (IsRevealSuppressed)
         {
-            RevealFillBorder?.BeginAnimation(UIElement.OpacityProperty, null);
-            if (RevealFillBorder != null) RevealFillBorder.Opacity = 0.0;
+            ClearRevealFill();
             RevealEdgeBorder?.BeginAnimation(UIElement.OpacityProperty, null);
             if (RevealEdgeBorder != null) RevealEdgeBorder.Opacity = 0.0;
             return;
         }
 
-        if (DataContext is not TileModel { TileType: TileType.Widget })
+        if (IsRadialFillGlowEnabled())
         {
             AnimateRevealFill(0.0, 200);
+        }
+        else
+        {
+            ClearRevealFill();
         }
 
         var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(220))
@@ -337,7 +413,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
 
     private void UpdateRevealPositions(Point pos)
     {
-        if (RevealFillBrush != null)
+        if (RevealFillBrush != null && IsRadialFillGlowEnabled())
         {
             RevealFillBrush.Center = pos;
             RevealFillBrush.GradientOrigin = pos;
@@ -351,9 +427,9 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
 
     private void AnimateRevealFill(double targetOpacity, int durationMs)
     {
-        if (DataContext is TileModel { TileType: TileType.Widget })
+        if (targetOpacity > 0 && !IsRadialFillGlowEnabled())
         {
-            RevealFillBorder.Opacity = 0.0;
+            ClearRevealFill();
             return;
         }
         var anim = new DoubleAnimation(targetOpacity, TimeSpan.FromMilliseconds(durationMs))
@@ -505,6 +581,13 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         TileScale.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
     }
 
+    internal static bool ResolveIsColourful(string? tileStyle, bool defaultColourfulTiles)
+    {
+        if (string.Equals(tileStyle, "Colourful", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(tileStyle, "Glass", StringComparison.OrdinalIgnoreCase)) return false;
+        return defaultColourfulTiles;
+    }
+
     public void ApplyTileStyle(bool animate)
     {
         if (DataContext is not TileModel tile) return;
@@ -514,7 +597,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         {
             targetColor = ColorExtractorService.GetDefaultGlassColor();
         }
-        else if (string.Equals(tile.TileStyle, "Colourful", StringComparison.OrdinalIgnoreCase))
+        else if (ResolveIsColourful(tile.TileStyle, s_defaultColourfulTiles))
         {
             if (string.IsNullOrWhiteSpace(tile.AccentColor))
             {
@@ -577,6 +660,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
     private static MenuItem? s_resizeMenuItem;
     private static MenuItem? s_styleMenuItem;
     private static MenuItem? s_styleDefaultMenuItem;
+    private static MenuItem? s_styleGlassMenuItem;
     private static MenuItem? s_styleColourfulMenuItem;
     private static MenuItem? s_groupMenuItem;
     private static MenuItem? s_addToGroupMenuItem;
@@ -637,14 +721,18 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
 
         s_resizeMenuItem = CreateMenuItem("Resize", SymbolRegular.ResizeLarge16);
 
-        s_styleDefaultMenuItem = new MenuItem { Header = "Default", IsCheckable = true };
+        s_styleDefaultMenuItem = new MenuItem { Header = "Auto (From Settings)", IsCheckable = true };
         s_styleDefaultMenuItem.Click += OnSharedStyleDefaultClick;
+
+        s_styleGlassMenuItem = new MenuItem { Header = "Glass", IsCheckable = true };
+        s_styleGlassMenuItem.Click += OnSharedStyleGlassClick;
 
         s_styleColourfulMenuItem = new MenuItem { Header = "Colourful", IsCheckable = true };
         s_styleColourfulMenuItem.Click += OnSharedStyleColourfulClick;
 
         s_styleMenuItem = CreateMenuItem("Style", SymbolRegular.PaintBrush16);
         s_styleMenuItem.Items.Add(s_styleDefaultMenuItem);
+        s_styleMenuItem.Items.Add(s_styleGlassMenuItem);
         s_styleMenuItem.Items.Add(s_styleColourfulMenuItem);
 
         s_groupMenuItem = CreateMenuItem("Create Group from Tiles", SymbolRegular.FolderAdd24, OnSharedGroupTilesClick);
@@ -907,11 +995,18 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
                     : Visibility.Visible;
             }
 
+            bool isGlass = string.Equals(tile.TileStyle, "Glass", StringComparison.OrdinalIgnoreCase);
             bool isColourful = string.Equals(tile.TileStyle, "Colourful", StringComparison.OrdinalIgnoreCase);
+            bool isAuto = !isGlass && !isColourful;
             if (s_styleDefaultMenuItem != null)
             {
                 s_styleDefaultMenuItem.IsCheckable = true;
-                s_styleDefaultMenuItem.IsChecked = !isColourful;
+                s_styleDefaultMenuItem.IsChecked = isAuto;
+            }
+            if (s_styleGlassMenuItem != null)
+            {
+                s_styleGlassMenuItem.IsCheckable = true;
+                s_styleGlassMenuItem.IsChecked = isGlass;
             }
             if (s_styleColourfulMenuItem != null)
             {
@@ -1206,6 +1301,14 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         if (s_activeTargetTile?.DataContext is TileModel tile)
         {
             WeakReferenceMessenger.Default.Send(new TileBatchStyleMessage("Default", tile));
+        }
+    }
+
+    private static void OnSharedStyleGlassClick(object sender, RoutedEventArgs e)
+    {
+        if (s_activeTargetTile?.DataContext is TileModel tile)
+        {
+            WeakReferenceMessenger.Default.Send(new TileBatchStyleMessage("Glass", tile));
         }
     }
 

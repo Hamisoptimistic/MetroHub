@@ -1,0 +1,115 @@
+<UserControl x:Class="MetroHub.Presentation.Views.Settings.Pages.PersonalizePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:vm="clr-namespace:MetroHub.Presentation.Views.Settings.ViewModels"
+             d:DataContext="{d:DesignInstance vm:PersonalizeSettingsViewModel}"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             Background="Transparent">
+
+    <StackPanel>
+        <!-- Hover Glow -->
+        <ui:CardExpander>
+            <ui:CardExpander.Icon>
+                <ui:SymbolIcon Symbol="Color24" FontSize="18" />
+            </ui:CardExpander.Icon>
+            <ui:CardExpander.Header>
+                <StackPanel>
+                    <TextBlock Text="Hover Glow"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Show radial spotlight glow when hovering items"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardExpander.Header>
+
+            <StackPanel>
+                <ui:CardControl>
+                    <ui:CardControl.Icon>
+                        <ui:SymbolIcon Symbol="Grid24" FontSize="18" />
+                    </ui:CardControl.Icon>
+                    <ui:CardControl.Header>
+                        <StackPanel>
+                            <TextBlock Text="Tiles"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="Show radial hover glow on app and shortcut tiles"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </ui:CardControl.Header>
+                    <ui:ToggleSwitch IsChecked="{Binding EnableTileHoverGlow, Mode=TwoWay}" />
+                </ui:CardControl>
+
+                <ui:CardControl Margin="0">
+                    <ui:CardControl.Icon>
+                        <ui:SymbolIcon Symbol="AppGeneric24" FontSize="18" />
+                    </ui:CardControl.Icon>
+                    <ui:CardControl.Header>
+                        <StackPanel>
+                            <TextBlock Text="Widgets"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="Show radial hover glow on live widgets"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </ui:CardControl.Header>
+                    <ui:ToggleSwitch IsChecked="{Binding EnableWidgetHoverGlow, Mode=TwoWay}" />
+                </ui:CardControl>
+            </StackPanel>
+        </ui:CardExpander>
+
+        <!-- Colourful Tiles by Default -->
+        <ui:CardControl>
+            <ui:CardControl.Icon>
+                <ui:SymbolIcon Symbol="PaintBucket24" FontSize="18" />
+            </ui:CardControl.Icon>
+            <ui:CardControl.Header>
+                <StackPanel>
+                    <TextBlock Text="Colourful Tiles by Default"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Tint tile backgrounds using each app icon's accent color unless overridden"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding DefaultColourfulTiles, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <!-- Tile Corners (Placed at bottom to prevent dropdown overlap) -->
+        <ui:CardControl>
+            <ui:CardControl.Icon>
+                <ui:SymbolIcon Symbol="Shapes24" FontSize="18" />
+            </ui:CardControl.Icon>
+            <ui:CardControl.Header>
+                <StackPanel>
+                    <TextBlock Text="Tile Corners"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Choose corner roundness for tiles and controls"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ComboBox MinWidth="160"
+                      ItemsSource="{Binding TileCornerOptions}"
+                      SelectedItem="{Binding SelectedTileCorner, Mode=TwoWay}"
+                      DisplayMemberPath="Label" />
+        </ui:CardControl>
+    </StackPanel>
+</UserControl>

@@ -2,7 +2,6 @@ using System;
 using System.Windows;
 using System.Windows.Media;
 using MetroHub.Core.Common;
-using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using Wpf.Ui.Appearance;
 
@@ -10,7 +9,7 @@ namespace MetroHub.Presentation.Themes;
 
 /// <summary>
 /// Service that dynamically detects and synchronizes the application's accent colors with the Windows system accent color.
-/// Supports artistic style transformations (such as Studio Glass luminous gradients) and listens for OS changes in real-time.
+/// Listens for OS accent color changes in real-time and updates application brushes.
 /// </summary>
 public static class SystemAccentColorService
 {
@@ -21,24 +20,6 @@ public static class SystemAccentColorService
     public static Color CurrentAccentColor { get; private set; } = Color.FromRgb(0x4C, 0xC2, 0xFF);
     public static string CurrentAccentHex { get; private set; } = "#4CC2FF";
     public static Color RawAccentColor { get; private set; } = Color.FromRgb(0x00, 0x78, 0xD4);
-
-    /// <summary>
-    /// Current artistic accent rendering style (e.g. StudioGlass vs Flat). Defaults to Flat.
-    /// </summary>
-    public static AccentStyleMode CurrentStyleMode { get; private set; } = AccentStyleMode.Flat;
-
-    /// <summary>
-    /// Updates the active accent rendering style mode and dynamically repaints application resources.
-    /// </summary>
-    public static void SetStyleMode(AccentStyleMode mode)
-    {
-        if (CurrentStyleMode == mode && _initialized) return;
-        CurrentStyleMode = mode;
-        if (_initialized)
-        {
-            UpdateSystemAccentColors();
-        }
-    }
 
     /// <summary>
     /// Initializes system accent detection and registers dynamic change listeners.
@@ -150,69 +131,6 @@ public static class SystemAccentColorService
         return Color.FromRgb(0x4C, 0xC2, 0xFF);
     }
 
-    /// <summary>
-    /// Creates the primary accent brush based on the active artistic style mode.
-    /// </summary>
-    public static Brush CreatePrimaryAccentBrush(Color accent, AccentStyleMode mode)
-    {
-        if (mode == AccentStyleMode.StudioGlass)
-        {
-            Color specularTop = Lighten(accent, 0.20f);
-            var brush = new LinearGradientBrush(specularTop, accent, new Point(0, 0), new Point(0, 1));
-            brush.Freeze();
-            return brush;
-        }
-
-        return CreateFrozenBrush(accent);
-    }
-
-    /// <summary>
-    /// Creates the secondary (hover) accent brush based on the active artistic style mode.
-    /// </summary>
-    public static Brush CreateSecondaryAccentBrush(Color secondary, AccentStyleMode mode)
-    {
-        if (mode == AccentStyleMode.StudioGlass)
-        {
-            Color specularTop = Lighten(secondary, 0.22f);
-            var brush = new LinearGradientBrush(specularTop, secondary, new Point(0, 0), new Point(0, 1));
-            brush.Freeze();
-            return brush;
-        }
-
-        return CreateFrozenBrush(secondary);
-    }
-
-    /// <summary>
-    /// Creates the tertiary (pressed/active) accent brush based on the active artistic style mode.
-    /// </summary>
-    public static Brush CreateTertiaryAccentBrush(Color accent, Color tertiary, AccentStyleMode mode)
-    {
-        if (mode == AccentStyleMode.StudioGlass)
-        {
-            var brush = new LinearGradientBrush(accent, tertiary, new Point(0, 0), new Point(0, 1));
-            brush.Freeze();
-            return brush;
-        }
-
-        return CreateFrozenBrush(tertiary);
-    }
-
-    /// <summary>
-    /// Creates a specular top-lit glass edge border brush (or solid accent in Flat mode).
-    /// </summary>
-    public static Brush CreateGlassBorderBrush(Color accent, AccentStyleMode mode = AccentStyleMode.Flat)
-    {
-        if (mode == AccentStyleMode.StudioGlass)
-        {
-            Color topEdge = Lighten(accent, 0.35f);
-            var brush = new LinearGradientBrush(topEdge, accent, new Point(0, 0), new Point(0, 1));
-            brush.Freeze();
-            return brush;
-        }
-
-        return CreateFrozenBrush(accent);
-    }
-
     private static void ApplyToResources(Color accent, Color secondary, Color tertiary, Color rawAccent)
     {
         var app = Application.Current;
@@ -230,17 +148,15 @@ public static class SystemAccentColorService
 
         var res = app.Resources;
 
-        var primaryBrush = CreatePrimaryAccentBrush(accent, CurrentStyleMode);
-        var secondaryBrush = CreateSecondaryAccentBrush(secondary, CurrentStyleMode);
-        var tertiaryBrush = CreateTertiaryAccentBrush(accent, tertiary, CurrentStyleMode);
-        var glassBorderBrush = CreateGlassBorderBrush(accent, CurrentStyleMode);
+        var primaryBrush = CreateFrozenBrush(accent);
+        var secondaryBrush = CreateFrozenBrush(secondary);
+        var tertiaryBrush = CreateFrozenBrush(tertiary);
 
         // Core Accent Color & Brushes (MetroHub tokens)
         res["SystemAccentColor"] = accent;
         res["SystemAccentColorPrimaryBrush"] = primaryBrush;
         res["SystemAccentColorSecondaryBrush"] = secondaryBrush;
         res["SystemAccentColorTertiaryBrush"] = tertiaryBrush;
-        res["SystemAccentGlassBorderBrush"] = glassBorderBrush;
         res["SystemAccentColorForegroundBrush"] = CreateFrozenBrush(GetContrastingForeground(accent));
 
         // Raw System Accent (base un-tinted Windows accent)

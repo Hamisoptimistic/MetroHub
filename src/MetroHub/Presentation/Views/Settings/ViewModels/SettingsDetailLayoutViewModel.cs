@@ -50,6 +50,7 @@ public sealed partial class SettingsDetailLayoutViewModel : ObservableObject
             vm = category.Id switch
             {
                 "General" => new GeneralSettingsViewModel(),
+                "Personalize" => new PersonalizeSettingsViewModel(),
                 "Workspaces" => new WorkspacesSettingsViewModel(),
                 "Sidebar" => new SidebarSettingsViewModel(),
                 _ => null

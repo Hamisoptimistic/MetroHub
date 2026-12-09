@@ -38,8 +38,8 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
 
         Categories.Add(new SettingsCategoryItem
         {
-            Id = "Appearance",
-            Title = "Appearance",
+            Id = "Personalize",
+            Title = "Personalize",
             Description = "Themes, backgrounds, wallpapers",
             Symbol = SymbolRegular.PaintBucket24
         });

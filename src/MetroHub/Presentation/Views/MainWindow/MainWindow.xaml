@@ -451,16 +451,6 @@
                                 <MenuItem x:Name="WallpaperEffectRainyGlassItem" Header="Rainy Glass" IsCheckable="True" Click="OnWallpaperEffectRainyGlassClick" />
                             </MenuItem>
                         </MenuItem>
-
-                        <MenuItem x:Name="TileCornersCanvasMenuItem" Header="Tile Corners">
-                            <MenuItem.Icon>
-                                <ui:SymbolIcon Symbol="Shapes24" FontSize="20" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            </MenuItem.Icon>
-                            <MenuItem x:Name="TileCornerSharpItem" Header="Square" IsCheckable="True" Click="OnTileCornerSharpClick" />
-                            <MenuItem x:Name="TileCornerSubtleItem" Header="Subtle" IsCheckable="True" Click="OnTileCornerSubtleClick" />
-                            <MenuItem x:Name="TileCornerMediumItem" Header="Medium" IsCheckable="True" Click="OnTileCornerMediumClick" />
-                            <MenuItem x:Name="TileCornerRoundedItem" Header="Rounded" IsCheckable="True" Click="OnTileCornerRoundedClick" />
-                        </MenuItem>
                     </ContextMenu>
                 </Grid.ContextMenu>
                 <!-- Drop Target Slot Indicator (snaps to grid in real-time) -->

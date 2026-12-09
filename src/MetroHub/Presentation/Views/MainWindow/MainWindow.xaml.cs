@@ -691,7 +691,6 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
     private void LoadData()
     {
         Settings = SettingsService.Instance.Current;
-        SystemAccentColorService.SetStyleMode(Settings.AccentStyle);
         GeometryTokens.ApplyCornerRadius(Settings.TileCornerRadius);
         WorkspaceManager.Instance.Initialize();
         var activeWs = WorkspaceManager.Instance.ActiveWorkspace;

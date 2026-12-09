@@ -198,16 +198,6 @@
                     CornerRadius="{DynamicResource TileCornerRadius}"
                     IsHitTestVisible="False"
                     Opacity="0">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Visibility" Value="Visible" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding TileType}" Value="{x:Static models:TileType.Widget}">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
                 <Border.Background>
                     <RadialGradientBrush x:Name="RevealFillBrush" MappingMode="Absolute" RadiusX="200" RadiusY="200">
                         <GradientStop Color="#35FFFFFF" Offset="0.0" />

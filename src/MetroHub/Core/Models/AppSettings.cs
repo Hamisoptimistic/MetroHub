@@ -7,7 +7,6 @@ public sealed class AppSettings
     public string HotkeyDisplayString { get; set; } = "Ctrl + `";
 
     public string ThemeMode { get; set; } = "System"; // System, Dark, Light
-    public AccentStyleMode AccentStyle { get; set; } = AccentStyleMode.Flat; // Flat, StudioGlass
     public string BackdropType { get; set; } = "Mica"; // Mica, MicaAlt, Acrylic, DesktopWallpaper, Wallpaper, BingDaily, SpotlightDaily, LiveShader
     public string? CustomWallpaperPath { get; set; }
     public double WallpaperDimOpacity { get; set; } = 0.70; // 0.50 (Light), 0.70 (Balanced), 0.85 (Heavy)
@@ -26,6 +25,9 @@ public sealed class AppSettings
     public double AcrylicOpacity { get; set; } = 0.85;
     public int GroupColumnWidth { get; set; } = 8; // Fixed 8 units
     public int TileCornerRadius { get; set; } = 2; // 0 (Metro Sharp), 2 (Subtle Edge), 4 (Medium), 8 (Fluent Rounded)
+    public bool DefaultColourfulTiles { get; set; }
+    public bool EnableTileHoverGlow { get; set; } = true;
+    public bool EnableWidgetHoverGlow { get; set; }
     public bool ShowRunningAppIndicators { get; set; } = true;
 
     public bool SidebarAutoHide { get; set; }
