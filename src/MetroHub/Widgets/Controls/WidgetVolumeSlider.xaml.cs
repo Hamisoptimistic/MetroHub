@@ -4,14 +4,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-using MetroHub.Presentation.Themes;
-
 namespace MetroHub.Presentation.Controls;
 
 public sealed partial class WidgetVolumeSlider : UserControl
 {
-    private static readonly SolidColorBrush DefaultProgressBrush = ThemeTokens.AccentPrimaryBrush;
-
     public static readonly DependencyProperty ValueProperty =
         DependencyProperty.Register(
             nameof(Value),
@@ -32,6 +28,13 @@ public sealed partial class WidgetVolumeSlider : UserControl
             typeof(double),
             typeof(WidgetVolumeSlider),
             new PropertyMetadata(100.0, OnMinMaxChanged));
+
+    public static readonly DependencyProperty StepFrequencyProperty =
+        DependencyProperty.Register(
+            nameof(StepFrequency),
+            typeof(double),
+            typeof(WidgetVolumeSlider),
+            new PropertyMetadata(0.0));
 
     public static readonly DependencyProperty IsMutedProperty =
         DependencyProperty.Register(
@@ -56,6 +59,12 @@ public sealed partial class WidgetVolumeSlider : UserControl
     {
         get => (double)GetValue(MaximumProperty);
         set => SetValue(MaximumProperty, value);
+    }
+
+    public double StepFrequency
+    {
+        get => (double)GetValue(StepFrequencyProperty);
+        set => SetValue(StepFrequencyProperty, value);
     }
 
     public bool IsMuted
@@ -154,14 +163,21 @@ public sealed partial class WidgetVolumeSlider : UserControl
     }
 
     /// <summary>
-    /// Applies the ProgressBrush (or system accent fallback) to the fill track.
+    /// Applies the ProgressBrush (or dynamic system accent resource fallback) to the fill track.
     /// The thumb is a fixed white ring and is not tinted by the accent brush.
     /// </summary>
     private void ApplyProgressBrush()
     {
-        var brush = ProgressBrush ?? DefaultProgressBrush;
+        if (ProgressFill == null) return;
 
-        if (ProgressFill != null) ProgressFill.Background = brush;
+        if (ProgressBrush != null)
+        {
+            ProgressFill.Background = ProgressBrush;
+        }
+        else
+        {
+            ProgressFill.SetResourceReference(Border.BackgroundProperty, "SystemAccentColorPrimaryBrush");
+        }
     }
 
     private void UpdateMutedVisuals()
@@ -230,7 +246,19 @@ public sealed partial class WidgetVolumeSlider : UserControl
         double range = Maximum - Minimum;
         double newVal = Minimum + (ratio * range);
 
-        Value = Math.Round(newVal, 1);
+        Value = SnapValue(newVal);
+    }
+
+    private double SnapValue(double value)
+    {
+        double step = StepFrequency;
+        if (step > 0)
+        {
+            double snapped = Minimum + Math.Round((value - Minimum) / step) * step;
+            return Math.Clamp(Math.Round(snapped, 4), Minimum, Maximum);
+        }
+
+        return Math.Clamp(Math.Round(value, 1), Minimum, Maximum);
     }
 
     private void OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -275,11 +303,11 @@ public sealed partial class WidgetVolumeSlider : UserControl
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         e.Handled = true;
-        double step = (Maximum - Minimum) * 0.02; // 2% step
+        double step = StepFrequency > 0 ? StepFrequency : (Maximum - Minimum) * 0.02;
         if (step <= 0) step = 1.0;
 
         double delta = e.Delta > 0 ? step : -step;
-        Value = Math.Clamp(Value + delta, Minimum, Maximum);
+        Value = SnapValue(Value + delta);
 
         // Flash percentage temporarily on wheel scroll as well
         IsDragging = true;

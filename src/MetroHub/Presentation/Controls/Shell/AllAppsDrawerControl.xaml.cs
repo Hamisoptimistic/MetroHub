@@ -1833,15 +1833,24 @@ namespace MetroHub.Presentation.Controls
             if (sender is not Border card) return;
 
             Point pos = e.GetPosition(card);
-            UpdateTileRevealBrushes(card, pos);
+            bool glowEnabled = SettingsService.Instance.Current.EnableTileHoverGlow;
+            UpdateTileRevealBrushes(card, pos, glowEnabled);
 
             if (card.Child is Grid grid)
             {
                 var fillBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealFillBorder");
                 if (fillBorder != null)
                 {
-                    var anim = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = TileRevealEasing };
-                    fillBorder.BeginAnimation(UIElement.OpacityProperty, anim);
+                    if (glowEnabled)
+                    {
+                        var anim = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = TileRevealEasing };
+                        fillBorder.BeginAnimation(UIElement.OpacityProperty, anim);
+                    }
+                    else
+                    {
+                        fillBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                        fillBorder.Opacity = 0.0;
+                    }
                 }
                 var edgeBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealEdgeBorder");
                 if (edgeBorder != null)
@@ -1869,7 +1878,7 @@ namespace MetroHub.Presentation.Controls
             if (sender is Border card)
             {
                 Point pos = e.GetPosition(card);
-                UpdateTileRevealBrushes(card, pos);
+                UpdateTileRevealBrushes(card, pos, SettingsService.Instance.Current.EnableTileHoverGlow);
             }
 
             OnSearchRowPreviewMouseMove(sender, e);
@@ -1884,8 +1893,11 @@ namespace MetroHub.Presentation.Controls
                 var fillBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealFillBorder");
                 if (fillBorder != null)
                 {
-                    var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = TileRevealEasing };
-                    fillBorder.BeginAnimation(UIElement.OpacityProperty, anim);
+                    if (fillBorder.Opacity > 0)
+                    {
+                        var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = TileRevealEasing };
+                        fillBorder.BeginAnimation(UIElement.OpacityProperty, anim);
+                    }
                 }
                 var edgeBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealEdgeBorder");
                 if (edgeBorder != null)
@@ -1908,20 +1920,23 @@ namespace MetroHub.Presentation.Controls
             }
         }
 
-        private static void UpdateTileRevealBrushes(Border card, Point pos)
+        private static void UpdateTileRevealBrushes(Border card, Point pos, bool glowEnabled)
         {
             if (card.Child is not Grid grid) return;
 
-            var fillBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealFillBorder");
-            if (fillBorder?.Background is RadialGradientBrush fillBrush)
+            if (glowEnabled)
             {
-                if (fillBrush.IsFrozen)
+                var fillBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealFillBorder");
+                if (fillBorder?.Background is RadialGradientBrush fillBrush)
                 {
-                    fillBrush = fillBrush.Clone();
-                    fillBorder.Background = fillBrush;
+                    if (fillBrush.IsFrozen)
+                    {
+                        fillBrush = fillBrush.Clone();
+                        fillBorder.Background = fillBrush;
+                    }
+                    fillBrush.Center = pos;
+                    fillBrush.GradientOrigin = pos;
                 }
-                fillBrush.Center = pos;
-                fillBrush.GradientOrigin = pos;
             }
 
             var edgeBorder = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "RevealEdgeBorder");
@@ -1932,6 +1947,16 @@ namespace MetroHub.Presentation.Controls
                     edgeBrush = edgeBrush.Clone();
                     edgeBorder.BorderBrush = edgeBrush;
                 }
+
+                if (edgeBrush.GradientStops.Count >= 2)
+                {
+                    var (primary, secondary) = TileControl.ResolveEdgeHighlightColors(
+                        SettingsService.Instance.Current.EdgeHighlightStyle,
+                        SystemAccentColorService.CurrentAccentColor);
+                    if (edgeBrush.GradientStops[0].Color != primary) edgeBrush.GradientStops[0].Color = primary;
+                    if (edgeBrush.GradientStops[1].Color != secondary) edgeBrush.GradientStops[1].Color = secondary;
+                }
+
                 edgeBrush.Center = pos;
                 edgeBrush.GradientOrigin = pos;
             }

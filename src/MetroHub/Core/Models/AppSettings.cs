@@ -9,7 +9,11 @@ public sealed class AppSettings
     public string ThemeMode { get; set; } = "System"; // System, Dark, Light
     public string BackdropType { get; set; } = "Mica"; // Mica, MicaAlt, Acrylic, DesktopWallpaper, Wallpaper, BingDaily, SpotlightDaily, LiveShader
     public string? CustomWallpaperPath { get; set; }
-    public double WallpaperDimOpacity { get; set; } = 0.70; // 0.50 (Light), 0.70 (Balanced), 0.85 (Heavy)
+    public double WallpaperDimOpacity { get; set; } = 0.70; // Active dim opacity synced with WallpaperDimPreset
+    public string WallpaperDimPreset { get; set; } = "Balanced"; // Light, Balanced, Heavy
+    public double WallpaperDimLight { get; set; } = 0.50;
+    public double WallpaperDimBalanced { get; set; } = 0.70;
+    public double WallpaperDimHeavy { get; set; } = 0.85;
     public bool WallpaperParallax { get; set; } = true;
     public string WallpaperEffect { get; set; } = "None"; // None, Starfield, CyberTunnel, FluidWaves, etc.
     public string WallpaperOverlayEffect { get; set; } = "None"; // None, RainyGlass, etc. (applied over static/daily/custom wallpapers)
@@ -22,9 +26,10 @@ public sealed class AppSettings
 
     public int GridBaseSize { get; set; } = 64;
     public int TileGap { get; set; } = 8;
-    public double AcrylicOpacity { get; set; } = 0.85;
+    public double AcrylicOpacity { get; set; } = 0.60;
     public int GroupColumnWidth { get; set; } = 8; // Fixed 8 units
     public int TileCornerRadius { get; set; } = 2; // 0 (Metro Sharp), 2 (Subtle Edge), 4 (Medium), 8 (Fluent Rounded)
+    public string EdgeHighlightStyle { get; set; } = "White"; // White, SystemAccent
     public bool DefaultColourfulTiles { get; set; }
     public bool EnableTileHoverGlow { get; set; } = true;
     public bool EnableWidgetHoverGlow { get; set; }

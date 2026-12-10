@@ -237,8 +237,8 @@
                     Opacity="0">
                 <Border.BorderBrush>
                     <RadialGradientBrush x:Name="RevealEdgeBrush" MappingMode="Absolute" RadiusX="160" RadiusY="160">
-                        <GradientStop Color="#FFFFFFFF" Offset="0.0" />
-                        <GradientStop Color="#60FFFFFF" Offset="0.5" />
+                        <GradientStop x:Name="RevealEdgeStop0" Color="#FFFFFFFF" Offset="0.0" />
+                        <GradientStop x:Name="RevealEdgeStop1" Color="#60FFFFFF" Offset="0.5" />
                         <GradientStop Color="#00000000" Offset="1.0" />
                     </RadialGradientBrush>
                 </Border.BorderBrush>

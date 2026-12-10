@@ -22,7 +22,7 @@ public class AppSettingsTests
         Assert.Equal(64, settings.GridBaseSize);
         Assert.Equal(8, settings.TileGap);
         Assert.Equal(2, settings.TileCornerRadius);
-        Assert.Equal(0.85, settings.AcrylicOpacity, 2);
+        Assert.Equal(0.60, settings.AcrylicOpacity, 2);
         Assert.Equal("System", settings.ThemeMode);
         Assert.Equal("Mica", settings.BackdropType);
         Assert.Equal("None", settings.WallpaperEffect);
@@ -123,7 +123,7 @@ public class AppSettingsTests
         Assert.Equal(64, settings.GridBaseSize);
         Assert.Equal(8, settings.TileGap);
         Assert.Equal(2, settings.TileCornerRadius);
-        Assert.Equal(0.85, settings.AcrylicOpacity, 2);
+        Assert.Equal(0.60, settings.AcrylicOpacity, 2);
         Assert.Equal("None", settings.WallpaperEffect);
         Assert.Equal("None", settings.WallpaperOverlayEffect);
         Assert.NotNull(settings.SidebarShortcuts);

@@ -439,7 +439,7 @@
                             <Separator />
                             <MenuItem x:Name="WallpaperDimmingMenuItem" Header="Wallpaper Dimming">
                                 <MenuItem x:Name="DimLightItem" Header="Light" IsCheckable="True" Click="OnWallpaperDimLightClick" />
-                                <MenuItem x:Name="DimBalancedItem" Header="Balanced" IsCheckable="True" Click="OnWallpaperDimBalancedClick" />
+                                <MenuItem x:Name="DimBalancedItem" Header="Medium" IsCheckable="True" Click="OnWallpaperDimBalancedClick" />
                                 <MenuItem x:Name="DimHeavyItem" Header="Heavy" IsCheckable="True" Click="OnWallpaperDimHeavyClick" />
                             </MenuItem>
                             <MenuItem x:Name="WallpaperParallaxMenuItem" Header="Wallpaper Parallax">

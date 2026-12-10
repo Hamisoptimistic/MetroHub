@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using MetroHub.Core.Models;
+
+namespace MetroHub.Presentation.Controllers;
+
+public sealed record BackdropModeOption(string BackdropType, string Label);
+public sealed record BackdropShaderPreset(string Id, string Label);
+public sealed record WallpaperDimPresetOption(string Id, string Label);
+public sealed record WallpaperOverlayOption(string Id, string Label);
+
+/// <summary>
+/// Shared catalog of backdrop modes, live shader presets, dimming levels, and overlay effects.
+/// </summary>
+public static class BackdropCatalog
+{
+    public static IReadOnlyList<BackdropModeOption> Modes { get; } =
+    [
+        new("Mica", "Mica"),
+        new("Acrylic", "Acrylic"),
+        new("DesktopWallpaper", "Desktop Wallpaper"),
+        new("BingDaily", "Bing Daily"),
+        new("SpotlightDaily", "Windows Spotlight"),
+        new("Wallpaper", "Custom Picture / Video"),
+        new("LiveShader", "Live Shader")
+    ];
+
+    public static IReadOnlyList<BackdropShaderPreset> ShaderPresets { get; } =
+    [
+        new("Starfield", "Starfield"),
+        new("DeepSpace", "Deep Space"),
+        new("CyberTunnel", "Cyber Tunnel"),
+        new("FluidWaves", "Fluid Waves"),
+        new("NeonClock", "Neon Clock"),
+        new("Circuit", "Circuit"),
+        new("Ether", "Ether"),
+        new("SmokeFog", "Smoke & Fog"),
+        new("Kaliset", "Kaliset"),
+        new("KoiPond", "Koi Pond"),
+        new("Ink", "Ink Flow"),
+        new("WaterCaustics", "Water Caustics"),
+        new("Plasma", "Plasma"),
+        new("Pebbles_Rose", "Pebbles — Rose"),
+        new("Pebbles_Amber", "Pebbles — Amber"),
+        new("Pebbles_Ice", "Pebbles — Ice"),
+        new("Pebbles_Obsidian", "Pebbles — Obsidian"),
+        new("Pebbles_Rerank", "Pebbles — Violet Neon"),
+        new("Pebbles_Translate", "Pebbles — Teal Coral"),
+        new("Spectrum_NorthSmall", "Light Spectrum — Aurora"),
+        new("Spectrum_Prism", "Light Spectrum — Prism"),
+        new("Spectrum_Sunset", "Light Spectrum — Sunset"),
+        new("Meadow_Dynamic", "Meadow — Daylight Cycle (Auto)"),
+        new("Meadow_Summer", "Meadow — Summer"),
+        new("Meadow_Cottage", "Meadow — Cottage (Golden Hour)"),
+        new("Meadow_PaleBlue", "Meadow — Pale Blue"),
+        new("Meadow_Lonely", "Meadow — Lonely (Foggy)"),
+        new("Meadow_Night", "Meadow — Night (Stars)"),
+        new("Meadow_Mono", "Meadow — Black & White"),
+        new("Earth_Realtime", "Planets — Earth (Live Day & Night)"),
+        new("Earth_Cinematic", "Planets — Earth (Spinning)"),
+        new("Mars", "Planets — Mars"),
+        new("Jupiter", "Planets — Jupiter"),
+        new("Venus", "Planets — Venus"),
+        new("Mercury", "Planets — Mercury"),
+        new("Moon", "Planets — Moon")
+    ];
+
+    public static IReadOnlyList<WallpaperDimPresetOption> DimPresets { get; } =
+    [
+        new("Light", "Light"),
+        new("Balanced", "Medium"),
+        new("Heavy", "Heavy")
+    ];
+
+    public static double GetDimOpacity(AppSettings settings, string? presetId)
+    {
+        if (string.Equals(presetId, "Light", StringComparison.OrdinalIgnoreCase))
+            return settings.WallpaperDimLight;
+        if (string.Equals(presetId, "Heavy", StringComparison.OrdinalIgnoreCase))
+            return settings.WallpaperDimHeavy;
+        return settings.WallpaperDimBalanced;
+    }
+
+    public static string NormalizeDimPreset(string? presetId)
+    {
+        if (string.Equals(presetId, "Light", StringComparison.OrdinalIgnoreCase)) return "Light";
+        if (string.Equals(presetId, "Heavy", StringComparison.OrdinalIgnoreCase)) return "Heavy";
+        return "Balanced";
+    }
+
+    public static IReadOnlyList<WallpaperOverlayOption> OverlayEffects { get; } =
+    [
+        new("None", "None"),
+        new("RainyGlass", "Rainy Glass")
+    ];
+
+    public static string NormalizeShaderId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "Starfield";
+
+        return id switch
+        {
+            var s when s.Equals("Pebbles", StringComparison.OrdinalIgnoreCase) => "Pebbles_Rose",
+            var s when s.Equals("Spectrum", StringComparison.OrdinalIgnoreCase) => "Spectrum_NorthSmall",
+            var s when s.Equals("Meadow", StringComparison.OrdinalIgnoreCase) => "Meadow_Dynamic",
+            var s when s.Equals("Meadow_BlackAndWhite", StringComparison.OrdinalIgnoreCase) => "Meadow_Mono",
+            var s when s.Equals("Earth", StringComparison.OrdinalIgnoreCase) || s.Equals("Planet_Procedural", StringComparison.OrdinalIgnoreCase) => "Earth_Cinematic",
+            _ => id
+        };
+    }
+}

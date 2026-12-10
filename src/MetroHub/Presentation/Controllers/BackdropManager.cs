@@ -20,8 +20,14 @@ namespace MetroHub.Presentation.Controllers;
 /// </summary>
 public sealed class BackdropManager : IDisposable
 {
-    private static readonly SolidColorBrush AcrylicTintBrush = ThemeTokens.CreateFrozenBrush(Color.FromArgb(0x99, 0x0D, 0x0D, 0x11));
     private static readonly SolidColorBrush FallbackDarkBrush = ThemeTokens.CreateFrozenBrush(Color.FromArgb(0xEE, 0x10, 0x10, 0x14));
+
+    private static SolidColorBrush CreateAcrylicTintBrush(double opacity)
+    {
+        double clamped = Math.Clamp(opacity, 0.10, 0.95);
+        byte alpha = (byte)Math.Round(255 * clamped);
+        return ThemeTokens.CreateFrozenBrush(Color.FromArgb(alpha, 0x0D, 0x0D, 0x11));
+    }
 
     private readonly Window _window;
     private readonly Func<AppSettings> _settingsProvider;
@@ -83,6 +89,59 @@ public sealed class BackdropManager : IDisposable
         _updateMenuChecksAction = updateMenuChecksAction;
         _shaderHost = shaderHost;
         _shaderDriver = new BackdropShaderDriver(_window, _customWallpaperHost);
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+    }
+
+    private void OnSettingChanged(string propertyName)
+    {
+        if (propertyName is not (
+            nameof(AppSettings.BackdropType) or
+            nameof(AppSettings.CustomWallpaperPath) or
+            nameof(AppSettings.WallpaperEffect) or
+            nameof(AppSettings.WallpaperDimOpacity) or
+            nameof(AppSettings.WallpaperDimPreset) or
+            nameof(AppSettings.AcrylicOpacity) or
+            nameof(AppSettings.WallpaperParallax) or
+            nameof(AppSettings.WallpaperOverlayEffect)))
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            var settings = _settingsProvider();
+            if (propertyName == nameof(AppSettings.WallpaperParallax))
+            {
+                UpdateWallpaperParallax();
+                _updateMenuChecksAction?.Invoke();
+            }
+            else if (propertyName is nameof(AppSettings.WallpaperDimOpacity) or nameof(AppSettings.WallpaperDimPreset))
+            {
+                ApplyScrim(settings.WallpaperDimOpacity);
+                _updateMenuChecksAction?.Invoke();
+            }
+            else if (propertyName == nameof(AppSettings.AcrylicOpacity))
+            {
+                if (string.Equals(settings.BackdropType, "Acrylic", StringComparison.OrdinalIgnoreCase) && _rootGrid != null)
+                {
+                    _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
+                }
+            }
+            else
+            {
+                ApplyConfiguredBackdrop();
+            }
+        }
+
+        if (_window.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.InvokeAsync(Apply).FireAndForget("BackdropManager.OnSettingChanged");
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     private bool _isBackdropConfigured;
@@ -156,7 +215,7 @@ public sealed class BackdropManager : IDisposable
                 NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW);
                 if (_rootGrid != null)
                 {
-                    _rootGrid.Background = AcrylicTintBrush;
+                    _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
                 }
             }
             else if (string.Equals(settings.BackdropType, "MicaAlt", StringComparison.OrdinalIgnoreCase))
@@ -254,8 +313,7 @@ public sealed class BackdropManager : IDisposable
     {
         var settings = _settingsProvider();
         settings.WallpaperDimOpacity = opacity;
-        StorageService.SaveSettings(settings);
-        ApplyConfiguredBackdrop();
+        SettingsService.Instance.NotifyChanged(nameof(AppSettings.WallpaperDimOpacity));
     }
 
     public void TeardownWallpaperVideo()
@@ -737,7 +795,7 @@ public sealed class BackdropManager : IDisposable
             return;
         }
 
-        double dim = Math.Clamp(opacity, 0.1, 0.9);
+        double dim = Math.Clamp(opacity, 0.0, 0.95);
         byte alpha = (byte)(255 * dim);
         var scrimBrush = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
         scrimBrush.Freeze();
@@ -900,6 +958,7 @@ public sealed class BackdropManager : IDisposable
 
     public void Dispose()
     {
+        SettingsService.Instance.SettingChanged -= OnSettingChanged;
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
         _shaderDriver.Dispose();

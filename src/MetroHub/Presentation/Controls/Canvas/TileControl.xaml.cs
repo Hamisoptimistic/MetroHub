@@ -57,6 +57,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
     private static volatile bool s_tileHoverGlowEnabled;
     private static volatile bool s_widgetHoverGlowEnabled;
     private static volatile bool s_defaultColourfulTiles;
+    private static volatile string s_edgeHighlightStyle = "White";
 
     static TileControl()
     {
@@ -64,11 +65,23 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         s_tileHoverGlowEnabled = current.EnableTileHoverGlow;
         s_widgetHoverGlowEnabled = current.EnableWidgetHoverGlow;
         s_defaultColourfulTiles = current.DefaultColourfulTiles;
+        s_edgeHighlightStyle = current.EdgeHighlightStyle ?? "White";
         SettingsService.Instance.SettingChanged += OnAppearanceSettingChanged;
+        SystemAccentColorService.AccentColorsUpdated += OnSystemAccentColorsUpdated;
 
         WeakReferenceMessenger.Default.Register<object, ShaderActiveChangedMessage>(
             s_shaderMessengerToken,
             static (_, m) => SetShaderActive(m.IsActive));
+    }
+
+    private static void OnSystemAccentColorsUpdated()
+    {
+        if (!string.Equals(s_edgeHighlightStyle, "SystemAccent", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        RunOnUiThread(SyncActiveTileEdgeHighlights, "TileControl.SyncActiveTileEdgeHighlights");
     }
 
     private static void OnAppearanceSettingChanged(string propertyName)
@@ -84,6 +97,11 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         {
             s_defaultColourfulTiles = SettingsService.Instance.Current.DefaultColourfulTiles;
             RunOnUiThread(SyncActiveTileColors, "TileControl.SyncActiveTileColors");
+        }
+        else if (propertyName == nameof(AppSettings.EdgeHighlightStyle))
+        {
+            s_edgeHighlightStyle = SettingsService.Instance.Current.EdgeHighlightStyle ?? "White";
+            RunOnUiThread(SyncActiveTileEdgeHighlights, "TileControl.SyncActiveTileEdgeHighlights");
         }
     }
 
@@ -120,6 +138,38 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
                 s_activeTiles[i].ApplyTileStyle(animate: true);
             }
         }
+    }
+
+    private static void SyncActiveTileEdgeHighlights()
+    {
+        for (int i = s_activeTiles.Count - 1; i >= 0; i--)
+        {
+            if (i < s_activeTiles.Count)
+            {
+                s_activeTiles[i].ApplyEdgeHighlightColor();
+            }
+        }
+    }
+
+    internal static (Color Primary, Color Secondary) ResolveEdgeHighlightColors(string? style, Color accentColor)
+    {
+        if (string.Equals(style, "SystemAccent", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                Color.FromArgb(0xFF, accentColor.R, accentColor.G, accentColor.B),
+                Color.FromArgb(0x60, accentColor.R, accentColor.G, accentColor.B));
+        }
+
+        return (Colors.White, Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF));
+    }
+
+    private void ApplyEdgeHighlightColor()
+    {
+        if (RevealEdgeStop0 == null || RevealEdgeStop1 == null) return;
+
+        var (primary, secondary) = ResolveEdgeHighlightColors(s_edgeHighlightStyle, SystemAccentColorService.CurrentAccentColor);
+        if (RevealEdgeStop0.Color != primary) RevealEdgeStop0.Color = primary;
+        if (RevealEdgeStop1.Color != secondary) RevealEdgeStop1.Color = secondary;
     }
 
     /// <summary>
@@ -332,6 +382,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         {
             if (IsVisible) RegisterActiveTile(this);
             ApplyTileStyle(animate: false);
+            ApplyEdgeHighlightColor();
         };
         Unloaded += (s, e) =>
         {
@@ -347,6 +398,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
             {
                 RegisterActiveTile(this);
                 ApplyTileStyle(animate: false);
+                ApplyEdgeHighlightColor();
             }
             else
             {

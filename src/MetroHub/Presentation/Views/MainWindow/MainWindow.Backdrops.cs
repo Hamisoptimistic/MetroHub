@@ -33,39 +33,16 @@ public sealed partial class MainWindow
         UpdateBackdropMenuChecks,
         ShaderHost);
 
-    private void OnBackdropMicaClick(object sender, RoutedEventArgs e)
-    {
-        Settings.BackdropType = "Mica";
-        StorageService.SaveSettings(Settings);
-        ApplyConfiguredBackdrop();
-    }
+    private void OnBackdropMicaClick(object sender, RoutedEventArgs e) => SetBackdropType("Mica");
+    private void OnBackdropAcrylicClick(object sender, RoutedEventArgs e) => SetBackdropType("Acrylic");
+    private void OnBackdropDesktopWallpaperClick(object sender, RoutedEventArgs e) => SetBackdropType("DesktopWallpaper");
+    private void OnBackdropBingDailyClick(object sender, RoutedEventArgs e) => SetBackdropType("BingDaily");
+    private void OnBackdropSpotlightDailyClick(object sender, RoutedEventArgs e) => SetBackdropType("SpotlightDaily");
 
-    private void OnBackdropAcrylicClick(object sender, RoutedEventArgs e)
+    private void SetBackdropType(string backdropType)
     {
-        Settings.BackdropType = "Acrylic";
-        StorageService.SaveSettings(Settings);
-        ApplyConfiguredBackdrop();
-    }
-
-    private void OnBackdropDesktopWallpaperClick(object sender, RoutedEventArgs e)
-    {
-        Settings.BackdropType = "DesktopWallpaper";
-        StorageService.SaveSettings(Settings);
-        ApplyConfiguredBackdrop();
-    }
-
-    private void OnBackdropBingDailyClick(object sender, RoutedEventArgs e)
-    {
-        Settings.BackdropType = "BingDaily";
-        StorageService.SaveSettings(Settings);
-        ApplyConfiguredBackdrop();
-    }
-
-    private void OnBackdropSpotlightDailyClick(object sender, RoutedEventArgs e)
-    {
-        Settings.BackdropType = "SpotlightDaily";
-        StorageService.SaveSettings(Settings);
-        ApplyConfiguredBackdrop();
+        Settings.BackdropType = backdropType;
+        SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.BackdropType));
     }
 
     private void OnBackdropCustomImageClick(object sender, RoutedEventArgs e)
@@ -81,10 +58,9 @@ public sealed partial class MainWindow
 
             if (dialog.ShowDialog() == true)
             {
-                Settings.BackdropType = "Wallpaper";
                 Settings.CustomWallpaperPath = dialog.FileName;
-                StorageService.SaveSettings(Settings);
-                ApplyConfiguredBackdrop();
+                Settings.BackdropType = "Wallpaper";
+                SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.BackdropType));
             }
         }
         catch (Exception ex)
@@ -98,19 +74,23 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnWallpaperDimLightClick(object sender, RoutedEventArgs e) => SetWallpaperDim(0.50);
-    private void OnWallpaperDimBalancedClick(object sender, RoutedEventArgs e) => SetWallpaperDim(0.70);
-    private void OnWallpaperDimHeavyClick(object sender, RoutedEventArgs e) => SetWallpaperDim(0.85);
+    private void OnWallpaperDimLightClick(object sender, RoutedEventArgs e) => SetWallpaperDimPreset("Light");
+    private void OnWallpaperDimBalancedClick(object sender, RoutedEventArgs e) => SetWallpaperDimPreset("Balanced");
+    private void OnWallpaperDimHeavyClick(object sender, RoutedEventArgs e) => SetWallpaperDimPreset("Heavy");
 
-    private void SetWallpaperDim(double opacity) => BackdropManager.SetWallpaperDim(opacity);
+    private void SetWallpaperDimPreset(string preset)
+    {
+        string normalized = BackdropCatalog.NormalizeDimPreset(preset);
+        Settings.WallpaperDimPreset = normalized;
+        Settings.WallpaperDimOpacity = BackdropCatalog.GetDimOpacity(Settings, normalized);
+        SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.WallpaperDimOpacity));
+    }
 
     private void SetLiveWallpaper(string shaderName)
     {
-        Settings.BackdropType = "LiveShader";
         Settings.WallpaperEffect = shaderName;
-        StorageService.SaveSettings(Settings);
-        UpdateBackdropMenuChecks();
-        ApplyConfiguredBackdrop();
+        Settings.BackdropType = "LiveShader";
+        SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.BackdropType));
     }
 
     private void OnLiveStarfieldClick(object sender, RoutedEventArgs e) => SetLiveWallpaper("Starfield");
@@ -163,10 +143,9 @@ public sealed partial class MainWindow
 
             if (dialog.ShowDialog() == true)
             {
-                Settings.BackdropType = "Wallpaper";
                 Settings.CustomWallpaperPath = dialog.FileName;
-                StorageService.SaveSettings(Settings);
-                ApplyConfiguredBackdrop();
+                Settings.BackdropType = "Wallpaper";
+                SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.BackdropType));
             }
         }
         catch (Exception ex)
@@ -180,20 +159,13 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnParallaxEnabledClick(object sender, RoutedEventArgs e)
-    {
-        Settings.WallpaperParallax = true;
-        StorageService.SaveSettings(Settings);
-        UpdateBackdropMenuChecks();
-        UpdateWallpaperParallax();
-    }
+    private void OnParallaxEnabledClick(object sender, RoutedEventArgs e) => SetWallpaperParallax(true);
+    private void OnParallaxDisabledClick(object sender, RoutedEventArgs e) => SetWallpaperParallax(false);
 
-    private void OnParallaxDisabledClick(object sender, RoutedEventArgs e)
+    private void SetWallpaperParallax(bool enabled)
     {
-        Settings.WallpaperParallax = false;
-        StorageService.SaveSettings(Settings);
-        UpdateBackdropMenuChecks();
-        UpdateWallpaperParallax();
+        Settings.WallpaperParallax = enabled;
+        SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.WallpaperParallax));
     }
 
     private void OnWallpaperEffectNoneClick(object sender, RoutedEventArgs e) => SetWallpaperOverlayEffect("None");
@@ -202,9 +174,7 @@ public sealed partial class MainWindow
     private void SetWallpaperOverlayEffect(string effectName)
     {
         Settings.WallpaperOverlayEffect = effectName;
-        StorageService.SaveSettings(Settings);
-        UpdateBackdropMenuChecks();
-        ApplyConfiguredBackdrop();
+        SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.WallpaperOverlayEffect));
     }
 
     public void ApplyConfiguredBackdrop(bool force = true) => BackdropManager.ApplyConfiguredBackdrop(force);
@@ -332,22 +302,22 @@ public sealed partial class MainWindow
         // Dimming and Parallax
         bool canDim = BackdropManager.SupportsDimming(Settings.BackdropType);
         bool canParallax = BackdropManager.SupportsParallax(Settings.BackdropType);
-        double dim = Settings.WallpaperDimOpacity;
+        string dimPreset = BackdropCatalog.NormalizeDimPreset(Settings.WallpaperDimPreset);
 
         if (WallpaperDimmingMenuItem != null) WallpaperDimmingMenuItem.IsEnabled = canDim;
         if (DimLightItem != null)
         {
-            DimLightItem.IsChecked = Math.Abs(dim - 0.50) < 0.05;
+            DimLightItem.IsChecked = dimPreset == "Light";
             DimLightItem.IsEnabled = canDim;
         }
         if (DimBalancedItem != null)
         {
-            DimBalancedItem.IsChecked = Math.Abs(dim - 0.70) < 0.05;
+            DimBalancedItem.IsChecked = dimPreset == "Balanced";
             DimBalancedItem.IsEnabled = canDim;
         }
         if (DimHeavyItem != null)
         {
-            DimHeavyItem.IsChecked = Math.Abs(dim - 0.85) < 0.05;
+            DimHeavyItem.IsChecked = dimPreset == "Heavy";
             DimHeavyItem.IsEnabled = canDim;
         }
 

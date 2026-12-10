@@ -146,4 +146,198 @@ public class PersonalizeSettingsViewModelTests
         bool actual = MetroHub.Presentation.Controls.TileControl.ResolveIsColourful(tileStyle, defaultColourful);
         Assert.Equal(expected, actual);
     }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_BackdropMode_UpdatesSourceFlagsAndSettings()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string originalEffect = current.WallpaperEffect;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.BackdropType = "Mica";
+            current.WallpaperEffect = "Meadow";
+            var vm = new PersonalizeSettingsViewModel();
+
+            Assert.Equal("Mica", vm.SelectedBackdropMode.BackdropType);
+            Assert.False(vm.IsCustomWallpaperMode);
+            Assert.False(vm.IsLiveShaderMode);
+            Assert.Equal("Meadow_Dynamic", vm.SelectedShaderPreset.Id);
+
+            vm.SelectedBackdropMode = new MetroHub.Presentation.Controllers.BackdropModeOption("LiveShader", "Live Shader");
+            Assert.Equal("LiveShader", current.BackdropType);
+            Assert.Equal("BackdropType", lastChanged);
+            Assert.True(vm.IsLiveShaderMode);
+            Assert.False(vm.IsCustomWallpaperMode);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.WallpaperEffect = originalEffect;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_DimmingPresetsAndAcrylicTint_UpdateActiveOpacityAndNotify()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalPreset = current.WallpaperDimPreset;
+        double originalDim = current.WallpaperDimOpacity;
+        double originalLight = current.WallpaperDimLight;
+        double originalBalanced = current.WallpaperDimBalanced;
+        double originalHeavy = current.WallpaperDimHeavy;
+        double originalAcrylic = current.AcrylicOpacity;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.WallpaperDimPreset = "Balanced";
+            current.WallpaperDimLight = 0.40;
+            current.WallpaperDimBalanced = 0.65;
+            current.WallpaperDimHeavy = 0.90;
+            current.AcrylicOpacity = 0.85;
+
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.Equal("Balanced", vm.SelectedDimPreset.Id);
+            Assert.Equal("40%", vm.DimLightText);
+            Assert.Equal("65%", vm.DimMediumText);
+            Assert.Equal("90%", vm.DimHeavyText);
+            Assert.Equal("85%", vm.AcrylicOpacityText);
+
+            // Editing active preset (Medium) updates both WallpaperDimBalanced and active WallpaperDimOpacity
+            vm.DimMediumPercent = 75;
+            Assert.Equal(0.75, current.WallpaperDimBalanced, 2);
+            Assert.Equal(0.75, current.WallpaperDimOpacity, 2);
+            Assert.Equal("WallpaperDimOpacity", lastChanged);
+
+            // Editing inactive preset (Light) updates WallpaperDimLight without overwriting active WallpaperDimOpacity
+            vm.DimLightPercent = 35;
+            Assert.Equal(0.35, current.WallpaperDimLight, 2);
+            Assert.Equal(0.75, current.WallpaperDimOpacity, 2);
+
+            // Switching active preset applies its custom opacity
+            vm.SelectedDimPreset = new MetroHub.Presentation.Controllers.WallpaperDimPresetOption("Light", "Light");
+            Assert.Equal("Light", current.WallpaperDimPreset);
+            Assert.Equal(0.35, current.WallpaperDimOpacity, 2);
+
+            // Adjusting Acrylic tint updates AcrylicOpacity and notifies
+            vm.AcrylicOpacityPercent = 55;
+            Assert.Equal(0.55, current.AcrylicOpacity, 2);
+            Assert.Equal("55%", vm.AcrylicOpacityText);
+            Assert.Equal("AcrylicOpacity", lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.WallpaperDimPreset = originalPreset;
+            current.WallpaperDimOpacity = originalDim;
+            current.WallpaperDimLight = originalLight;
+            current.WallpaperDimBalanced = originalBalanced;
+            current.WallpaperDimHeavy = originalHeavy;
+            current.AcrylicOpacity = originalAcrylic;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_WallpaperOptionsAndCustomPath_UpdateSettingsAndNotify()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalPath = current.CustomWallpaperPath;
+        string originalEffect = current.WallpaperEffect;
+        bool originalParallax = current.WallpaperParallax;
+        string originalOverlay = current.WallpaperOverlayEffect;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.BackdropType = "Acrylic";
+            current.CustomWallpaperPath = null;
+            current.WallpaperEffect = "Starfield";
+            current.WallpaperOverlayEffect = "None";
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.Equal("No file selected", vm.CustomWallpaperDisplayName);
+
+            vm.SetCustomWallpaperPath(@"C:\Wallpapers\horizon.mp4");
+            Assert.Equal("Wallpaper", current.BackdropType);
+            Assert.Equal(@"C:\Wallpapers\horizon.mp4", current.CustomWallpaperPath);
+            Assert.Equal("horizon.mp4", vm.CustomWallpaperDisplayName);
+            Assert.True(vm.IsCustomWallpaperMode);
+            Assert.Equal("BackdropType", lastChanged);
+
+            vm.SelectedShaderPreset = new MetroHub.Presentation.Controllers.BackdropShaderPreset("DeepSpace", "Deep Space");
+            Assert.Equal("DeepSpace", current.WallpaperEffect);
+            Assert.Equal("WallpaperEffect", lastChanged);
+
+            vm.WallpaperParallax = !vm.WallpaperParallax;
+            Assert.Equal(vm.WallpaperParallax, current.WallpaperParallax);
+            Assert.Equal("WallpaperParallax", lastChanged);
+
+            vm.SelectedOverlayEffect = new MetroHub.Presentation.Controllers.WallpaperOverlayOption("RainyGlass", "Rainy Glass");
+            Assert.Equal("RainyGlass", current.WallpaperOverlayEffect);
+            Assert.Equal("WallpaperOverlayEffect", lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.CustomWallpaperPath = originalPath;
+            current.WallpaperEffect = originalEffect;
+            current.WallpaperParallax = originalParallax;
+            current.WallpaperOverlayEffect = originalOverlay;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_EdgeHighlight_InitializesFallsBackAndNotifies()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalStyle = current.EdgeHighlightStyle;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.EdgeHighlightStyle = "Unknown";
+            var fallbackVm = new PersonalizeSettingsViewModel();
+            Assert.Equal("White", fallbackVm.SelectedEdgeHighlight.Id);
+
+            current.EdgeHighlightStyle = "SystemAccent";
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.Equal("System Accent", vm.SelectedEdgeHighlight.Label);
+
+            vm.SelectedEdgeHighlight = new EdgeHighlightOption("White", "White");
+            Assert.Equal("White", current.EdgeHighlightStyle);
+            Assert.Equal("EdgeHighlightStyle", lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.EdgeHighlightStyle = originalStyle;
+        }
+    }
+
+    [Fact]
+    public void TileControl_ResolveEdgeHighlightColors_ReturnsWhiteOrSystemAccent()
+    {
+        var accent = System.Windows.Media.Color.FromRgb(0x4C, 0xC2, 0xFF);
+
+        var (whitePrimary, whiteSecondary) = MetroHub.Presentation.Controls.TileControl.ResolveEdgeHighlightColors("White", accent);
+        Assert.Equal(System.Windows.Media.Colors.White, whitePrimary);
+        Assert.Equal(System.Windows.Media.Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF), whiteSecondary);
+
+        var (accentPrimary, accentSecondary) = MetroHub.Presentation.Controls.TileControl.ResolveEdgeHighlightColors("SystemAccent", accent);
+        Assert.Equal(System.Windows.Media.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF), accentPrimary);
+        Assert.Equal(System.Windows.Media.Color.FromArgb(0x60, 0x4C, 0xC2, 0xFF), accentSecondary);
+    }
 }

@@ -21,6 +21,8 @@ public static class SystemAccentColorService
     public static string CurrentAccentHex { get; private set; } = "#4CC2FF";
     public static Color RawAccentColor { get; private set; } = Color.FromRgb(0x00, 0x78, 0xD4);
 
+    public static event Action? AccentColorsUpdated;
+
     /// <summary>
     /// Initializes system accent detection and registers dynamic change listeners.
     /// </summary>
@@ -183,6 +185,8 @@ public static class SystemAccentColorService
         ThemeTokens.AccentPrimaryColor = accent;
         ThemeTokens.AccentSecondaryColor = secondary;
         ThemeTokens.AccentPrimaryBrush = CreateFrozenBrush(accent);
+
+        AccentColorsUpdated?.Invoke();
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color c, double opacity = 1.0)

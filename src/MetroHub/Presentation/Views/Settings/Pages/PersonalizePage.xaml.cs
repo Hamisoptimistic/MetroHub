@@ -1,4 +1,7 @@
+using System.Windows;
 using System.Windows.Controls;
+using MetroHub.Presentation.Views.Settings.ViewModels;
+using Microsoft.Win32;
 
 namespace MetroHub.Presentation.Views.Settings.Pages;
 
@@ -11,5 +14,23 @@ public sealed partial class PersonalizePage : UserControl
     public PersonalizePage()
     {
         InitializeComponent();
+    }
+
+    private void OnBrowseWallpaperClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select Custom Picture or Video",
+            Filter = "Media Files (*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.webm;*.mkv;*.mov)|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.webm;*.mkv;*.mov|All Files (*.*)|*.*"
+        };
+
+        var owner = Window.GetWindow(this);
+        bool? picked = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        if (picked == true)
+        {
+            vm.SetCustomWallpaperPath(dialog.FileName);
+        }
     }
 }
