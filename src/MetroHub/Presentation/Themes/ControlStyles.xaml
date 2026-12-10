@@ -650,12 +650,14 @@
                         SnapsToDevicePixels="True"
                         UseLayoutRounding="True">
                     <ScrollViewer x:Name="DropDownScrollViewer"
-                                  CanContentScroll="False"
+                                  CanContentScroll="True"
                                   Focusable="False"
+                                  controls:AutoHideScrollBehavior.SuppressHoverBringIntoView="True"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
-                        <StackPanel IsItemsHost="True"
-                                    KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        <VirtualizingStackPanel IsItemsHost="True"
+                                                Background="Transparent"
+                                                KeyboardNavigation.DirectionalNavigation="Cycle" />
                     </ScrollViewer>
                 </Border>
             </Popup>
@@ -688,7 +690,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="MinWidth" Value="100" />
-        <Setter Property="MaxDropDownHeight" Value="240" />
+        <Setter Property="MaxDropDownHeight" Value="300" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource FluentGlassComboBoxItemStyle}" />

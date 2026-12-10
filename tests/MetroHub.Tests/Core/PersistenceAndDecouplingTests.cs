@@ -106,14 +106,14 @@ public class PersistenceAndDecouplingTests : IDisposable
     public void StorageService_Flush_SynchronouslyWritesPendingSettings()
     {
         var settings = StorageService.LoadSettings();
-        settings.GridBaseSize = 72;
+        settings.AcrylicOpacity = 0.75;
 
         StorageService.SaveSettings(settings);
         StorageService.Flush();
 
         var loaded = StorageService.LoadSettings();
         Assert.NotNull(loaded);
-        Assert.Equal(72, loaded.GridBaseSize);
+        Assert.Equal(0.75, loaded.AcrylicOpacity, 2);
         StorageService.Flush();
     }
 

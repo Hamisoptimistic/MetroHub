@@ -26,6 +26,34 @@ public static class AutoHideScrollBehavior
     public static bool GetIsEnabled(DependencyObject obj) => (bool)obj.GetValue(IsEnabledProperty);
     public static void SetIsEnabled(DependencyObject obj, bool value) => obj.SetValue(IsEnabledProperty, value);
 
+    public static readonly DependencyProperty SuppressHoverBringIntoViewProperty =
+        DependencyProperty.RegisterAttached(
+            "SuppressHoverBringIntoView",
+            typeof(bool),
+            typeof(AutoHideScrollBehavior),
+            new PropertyMetadata(false, OnSuppressHoverBringIntoViewChanged));
+
+    public static bool GetSuppressHoverBringIntoView(DependencyObject obj) => (bool)obj.GetValue(SuppressHoverBringIntoViewProperty);
+    public static void SetSuppressHoverBringIntoView(DependencyObject obj, bool value) => obj.SetValue(SuppressHoverBringIntoViewProperty, value);
+
+    private static void OnSuppressHoverBringIntoViewChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ScrollViewer sv) return;
+        sv.RequestBringIntoView -= OnScrollViewerRequestBringIntoView;
+        if ((bool)e.NewValue) sv.RequestBringIntoView += OnScrollViewerRequestBringIntoView;
+    }
+
+    private static void OnScrollViewerRequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (e.OriginalSource is ComboBoxItem item && item.IsMouseOver && !IsArrowKeyDown())
+            e.Handled = true;
+    }
+
+    private static bool IsArrowKeyDown() =>
+        Keyboard.IsKeyDown(Key.Up) || Keyboard.IsKeyDown(Key.Down) ||
+        Keyboard.IsKeyDown(Key.PageUp) || Keyboard.IsKeyDown(Key.PageDown) ||
+        Keyboard.IsKeyDown(Key.Home) || Keyboard.IsKeyDown(Key.End);
+
     private static readonly DependencyProperty ScrollStateProperty =
         DependencyProperty.RegisterAttached(
             "ScrollState",

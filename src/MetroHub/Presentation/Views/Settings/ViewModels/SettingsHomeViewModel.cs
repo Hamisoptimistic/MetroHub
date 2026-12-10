@@ -48,7 +48,7 @@ public sealed partial class SettingsHomeViewModel : ObservableObject
         {
             Id = "Workspaces",
             Title = "Workspaces & Canvas",
-            Description = "Layout orientation, groups, grid",
+            Description = "Groups, running indicators",
             Symbol = SymbolRegular.Grid24
         });
 

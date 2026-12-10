@@ -19,15 +19,11 @@ public class AppSettingsTests
     {
         var settings = new AppSettings();
 
-        Assert.Equal(64, settings.GridBaseSize);
-        Assert.Equal(8, settings.TileGap);
         Assert.Equal(2, settings.TileCornerRadius);
         Assert.Equal(0.60, settings.AcrylicOpacity, 2);
-        Assert.Equal("System", settings.ThemeMode);
         Assert.Equal("Mica", settings.BackdropType);
         Assert.Equal("None", settings.WallpaperEffect);
         Assert.Equal("None", settings.WallpaperOverlayEffect);
-        Assert.Equal(8, settings.GroupColumnWidth);
         Assert.False(settings.SidebarAutoHide);
         Assert.True(settings.SidebarPinned);
         Assert.True(settings.ShowRunningAppIndicators);
@@ -51,7 +47,6 @@ public class AppSettingsTests
             HotkeyModifiers = 0x0001, // MOD_ALT
             HotkeyKey = 0x41,         // 'A'
             HotkeyDisplayString = "Alt + A",
-            ThemeMode = "Dark",
             BackdropType = "Acrylic",
             CustomWallpaperPath = @"C:\Wallpapers\custom.png",
             WallpaperDimOpacity = 0.85,
@@ -62,11 +57,7 @@ public class AppSettingsTests
             StartMinimized = true,
             CloseOnLaunch = false,
             DismissOnDeactivate = false,
-            Orientation = "Horizontal",
-            GridBaseSize = 72,
-            TileGap = 12,
             AcrylicOpacity = 0.90,
-            GroupColumnWidth = 8,
             TileCornerRadius = 4,
             ShowRunningAppIndicators = false,
             SidebarAutoHide = false,
@@ -80,7 +71,6 @@ public class AppSettingsTests
         Assert.Equal(original.HotkeyModifiers, deserialized.HotkeyModifiers);
         Assert.Equal(original.HotkeyKey, deserialized.HotkeyKey);
         Assert.Equal(original.HotkeyDisplayString, deserialized.HotkeyDisplayString);
-        Assert.Equal(original.ThemeMode, deserialized.ThemeMode);
         Assert.Equal(original.BackdropType, deserialized.BackdropType);
         Assert.Equal(original.CustomWallpaperPath, deserialized.CustomWallpaperPath);
         Assert.Equal(original.WallpaperDimOpacity, deserialized.WallpaperDimOpacity, 2);
@@ -91,11 +81,7 @@ public class AppSettingsTests
         Assert.Equal(original.StartMinimized, deserialized.StartMinimized);
         Assert.Equal(original.CloseOnLaunch, deserialized.CloseOnLaunch);
         Assert.Equal(original.DismissOnDeactivate, deserialized.DismissOnDeactivate);
-        Assert.Equal(original.Orientation, deserialized.Orientation);
-        Assert.Equal(original.GridBaseSize, deserialized.GridBaseSize);
-        Assert.Equal(original.TileGap, deserialized.TileGap);
         Assert.Equal(original.AcrylicOpacity, deserialized.AcrylicOpacity, 2);
-        Assert.Equal(original.GroupColumnWidth, deserialized.GroupColumnWidth);
         Assert.Equal(original.TileCornerRadius, deserialized.TileCornerRadius);
         Assert.False(deserialized.ShowRunningAppIndicators);
         Assert.Equal(original.SidebarAutoHide, deserialized.SidebarAutoHide);
@@ -105,7 +91,7 @@ public class AppSettingsTests
     [Fact]
     public void AppSettings_PartialJsonDeserialization_RetainsDefaultsForMissingFields()
     {
-        // Simulate legacy JSON that only had ThemeMode and BackdropType
+        // Simulate legacy JSON with removed ThemeMode key and BackdropType
         string legacyJson = """
         {
             "ThemeMode": "Light",
@@ -116,12 +102,9 @@ public class AppSettingsTests
         var settings = JsonSerializer.Deserialize<AppSettings>(legacyJson, s_jsonOptions);
 
         Assert.NotNull(settings);
-        Assert.Equal("Light", settings.ThemeMode);
         Assert.Equal("DesktopWallpaper", settings.BackdropType);
         
         // Missing fields should fall back to default property initializers
-        Assert.Equal(64, settings.GridBaseSize);
-        Assert.Equal(8, settings.TileGap);
         Assert.Equal(2, settings.TileCornerRadius);
         Assert.Equal(0.60, settings.AcrylicOpacity, 2);
         Assert.Equal("None", settings.WallpaperEffect);
@@ -134,7 +117,7 @@ public class AppSettingsTests
     {
         string emptyShortcutsJson = """
         {
-            "ThemeMode": "Dark",
+            "BackdropType": "Mica",
             "SidebarShortcuts": []
         }
         """;

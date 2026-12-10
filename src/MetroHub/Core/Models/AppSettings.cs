@@ -6,7 +6,6 @@ public sealed class AppSettings
     public uint HotkeyKey { get; set; } = 0xC0;         // VK_OEM_3 (~)
     public string HotkeyDisplayString { get; set; } = "Ctrl + `";
 
-    public string ThemeMode { get; set; } = "System"; // System, Dark, Light
     public string BackdropType { get; set; } = "Mica"; // Mica, MicaAlt, Acrylic, DesktopWallpaper, Wallpaper, Slideshow, BingDaily, SpotlightDaily, LiveShader
     public string? CustomWallpaperPath { get; set; }
     public string? SlideshowFolderPath { get; set; }
@@ -28,12 +27,8 @@ public sealed class AppSettings
     public bool StartMinimized { get; set; }
     public bool CloseOnLaunch { get; set; } = true;
     public bool DismissOnDeactivate { get; set; } = true;
-    public string Orientation { get; set; } = "Vertical"; // Vertical, Horizontal
 
-    public int GridBaseSize { get; set; } = 64;
-    public int TileGap { get; set; } = 8;
     public double AcrylicOpacity { get; set; } = 0.60;
-    public int GroupColumnWidth { get; set; } = 8; // Fixed 8 units
     public int TileCornerRadius { get; set; } = 2; // 0 (Metro Sharp), 2 (Subtle Edge), 4 (Medium), 8 (Fluent Rounded)
     public string EdgeHighlightStyle { get; set; } = "White"; // White, SystemAccent
     public bool DefaultColourfulTiles { get; set; }
