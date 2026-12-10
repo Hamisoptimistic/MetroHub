@@ -340,4 +340,66 @@ public class PersonalizeSettingsViewModelTests
         Assert.Equal(System.Windows.Media.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF), accentPrimary);
         Assert.Equal(System.Windows.Media.Color.FromArgb(0x60, 0x4C, 0xC2, 0xFF), accentSecondary);
     }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_SlideshowSettings_InitializeUpdateAndNotify()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalFolder = current.SlideshowFolderPath;
+        bool originalSubfolders = current.SlideshowIncludeSubfolders;
+        int originalInterval = current.SlideshowIntervalMinutes;
+        bool originalShuffle = current.SlideshowShuffle;
+        string? originalCurrent = current.SlideshowCurrentPath;
+        System.DateTime? originalLastChanged = current.SlideshowLastChangedUtc;
+
+        var notified = new System.Collections.Generic.List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.BackdropType = "Mica";
+            current.SlideshowFolderPath = null;
+            current.SlideshowIncludeSubfolders = false;
+            current.SlideshowIntervalMinutes = 999; // invalid -> should normalize to 30
+            current.SlideshowShuffle = true;
+
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.False(vm.IsSlideshowMode);
+            Assert.False(vm.HasSlideshowFolder);
+            Assert.Equal("No folder selected", vm.SlideshowFolderDisplayName);
+            Assert.Equal("30 minutes", vm.SelectedSlideshowInterval.Label);
+
+            vm.SetSlideshowFolderPath(@"C:\Pictures\Wallpapers\");
+            Assert.True(vm.IsSlideshowMode);
+            Assert.True(vm.HasSlideshowFolder);
+            Assert.Equal("Wallpapers", vm.SlideshowFolderDisplayName);
+            Assert.Equal("Slideshow", current.BackdropType);
+            Assert.Equal(@"C:\Pictures\Wallpapers\", current.SlideshowFolderPath);
+
+            vm.SlideshowIncludeSubfolders = true;
+            vm.SelectedSlideshowInterval = new MetroHub.Presentation.Controllers.SlideshowIntervalOption(1440, "1 day");
+            vm.SlideshowShuffle = false;
+
+            Assert.True(current.SlideshowIncludeSubfolders);
+            Assert.Equal(1440, current.SlideshowIntervalMinutes);
+            Assert.False(current.SlideshowShuffle);
+            Assert.Contains(nameof(AppSettings.BackdropType), notified);
+            Assert.Contains(nameof(AppSettings.SlideshowIncludeSubfolders), notified);
+            Assert.Contains(nameof(AppSettings.SlideshowIntervalMinutes), notified);
+            Assert.Contains(nameof(AppSettings.SlideshowShuffle), notified);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.SlideshowFolderPath = originalFolder;
+            current.SlideshowIncludeSubfolders = originalSubfolders;
+            current.SlideshowIntervalMinutes = originalInterval;
+            current.SlideshowShuffle = originalShuffle;
+            current.SlideshowCurrentPath = originalCurrent;
+            current.SlideshowLastChangedUtc = originalLastChanged;
+        }
+    }
 }

@@ -7,8 +7,14 @@ public sealed class AppSettings
     public string HotkeyDisplayString { get; set; } = "Ctrl + `";
 
     public string ThemeMode { get; set; } = "System"; // System, Dark, Light
-    public string BackdropType { get; set; } = "Mica"; // Mica, MicaAlt, Acrylic, DesktopWallpaper, Wallpaper, BingDaily, SpotlightDaily, LiveShader
+    public string BackdropType { get; set; } = "Mica"; // Mica, MicaAlt, Acrylic, DesktopWallpaper, Wallpaper, Slideshow, BingDaily, SpotlightDaily, LiveShader
     public string? CustomWallpaperPath { get; set; }
+    public string? SlideshowFolderPath { get; set; }
+    public bool SlideshowIncludeSubfolders { get; set; }
+    public int SlideshowIntervalMinutes { get; set; } = 30; // 1, 10, 30, 60, 360, 1440
+    public bool SlideshowShuffle { get; set; } = true;
+    public string? SlideshowCurrentPath { get; set; }
+    public DateTime? SlideshowLastChangedUtc { get; set; }
     public double WallpaperDimOpacity { get; set; } = 0.70; // Active dim opacity synced with WallpaperDimPreset
     public string WallpaperDimPreset { get; set; } = "Balanced"; // Light, Balanced, Heavy
     public double WallpaperDimLight { get; set; } = 0.50;

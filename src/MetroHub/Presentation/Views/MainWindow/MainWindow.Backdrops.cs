@@ -39,6 +39,29 @@ public sealed partial class MainWindow
     private void OnBackdropBingDailyClick(object sender, RoutedEventArgs e) => SetBackdropType("BingDaily");
     private void OnBackdropSpotlightDailyClick(object sender, RoutedEventArgs e) => SetBackdropType("SpotlightDaily");
 
+    private void OnBackdropSlideshowClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(Settings.SlideshowFolderPath) && Directory.Exists(Settings.SlideshowFolderPath))
+        {
+            SetBackdropType("Slideshow");
+            return;
+        }
+
+        RunBackdropPickerDialog(() =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Select Slideshow Picture Folder" };
+            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FolderName)) return;
+
+            Settings.SlideshowFolderPath = dialog.FolderName;
+            Settings.SlideshowCurrentPath = null;
+            Settings.SlideshowLastChangedUtc = null;
+            WallpaperSlideshowService.Instance.Invalidate();
+            SetBackdropType("Slideshow");
+        }, "MainWindow.SelectSlideshowFolder");
+    }
+
+    private void OnBackdropNextSlideClick(object sender, RoutedEventArgs e) => BackdropManager.AdvanceSlideshow();
+
     private void SetBackdropType(string backdropType)
     {
         Settings.BackdropType = backdropType;
@@ -47,8 +70,7 @@ public sealed partial class MainWindow
 
     private void OnBackdropCustomImageClick(object sender, RoutedEventArgs e)
     {
-        IsDialogOpen = true;
-        try
+        RunBackdropPickerDialog(() =>
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
@@ -59,19 +81,17 @@ public sealed partial class MainWindow
             if (dialog.ShowDialog() == true)
             {
                 Settings.CustomWallpaperPath = dialog.FileName;
-                Settings.BackdropType = "Wallpaper";
-                SettingsService.Instance.NotifyChanged(nameof(Core.Models.AppSettings.BackdropType));
+                SetBackdropType("Wallpaper");
             }
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "MainWindow.SelectCustomPicture");
-        }
-        finally
-        {
-            IsDialogOpen = false;
-            Activate();
-        }
+        }, "MainWindow.SelectCustomPicture");
+    }
+
+    private void RunBackdropPickerDialog(Action action, string logContext)
+    {
+        IsDialogOpen = true;
+        try { action(); }
+        catch (Exception ex) { Safe.Log(ex, logContext); }
+        finally { IsDialogOpen = false; Activate(); }
     }
 
     private void OnWallpaperDimLightClick(object sender, RoutedEventArgs e) => SetWallpaperDimPreset("Light");
@@ -253,6 +273,13 @@ public sealed partial class MainWindow
             BackdropSpotlightDailyItem.IsChecked = string.Equals(Settings.BackdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase);
         if (BackdropCustomImageItem != null)
             BackdropCustomImageItem.IsChecked = isStatic && !isVideo && string.Equals(Settings.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase);
+        bool isSlideshow = string.Equals(Settings.BackdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
+        if (BackdropSlideshowItem != null)
+            BackdropSlideshowItem.IsChecked = isSlideshow;
+        if (BackdropNextSlideItem != null)
+            BackdropNextSlideItem.Visibility = isSlideshow && !string.IsNullOrWhiteSpace(Settings.SlideshowFolderPath)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         // Live Wallpapers
         string currentLiveShader = Settings.WallpaperEffect ?? "Starfield";

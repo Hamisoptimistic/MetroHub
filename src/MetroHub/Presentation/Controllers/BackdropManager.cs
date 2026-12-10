@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Shaders;
@@ -50,6 +51,7 @@ public sealed class BackdropManager : IDisposable
     private TranslateTransform? _hostTranslateTransform;
     private BitmapSource? _blurredCacheSource;
     private ImageBrush? _blurredCacheBrush;
+    private DispatcherTimer? _slideshowTimer;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -91,6 +93,7 @@ public sealed class BackdropManager : IDisposable
         _shaderDriver = new BackdropShaderDriver(_window, _customWallpaperHost);
 
         SettingsService.Instance.SettingChanged += OnSettingChanged;
+        _window.IsVisibleChanged += OnWindowIsVisibleChanged;
     }
 
     private void OnSettingChanged(string propertyName)
@@ -98,6 +101,11 @@ public sealed class BackdropManager : IDisposable
         if (propertyName is not (
             nameof(AppSettings.BackdropType) or
             nameof(AppSettings.CustomWallpaperPath) or
+            nameof(AppSettings.SlideshowFolderPath) or
+            nameof(AppSettings.SlideshowIncludeSubfolders) or
+            nameof(AppSettings.SlideshowIntervalMinutes) or
+            nameof(AppSettings.SlideshowShuffle) or
+            nameof(AppSettings.SlideshowCurrentPath) or
             nameof(AppSettings.WallpaperEffect) or
             nameof(AppSettings.WallpaperDimOpacity) or
             nameof(AppSettings.WallpaperDimPreset) or
@@ -111,26 +119,39 @@ public sealed class BackdropManager : IDisposable
         void Apply()
         {
             var settings = _settingsProvider();
-            if (propertyName == nameof(AppSettings.WallpaperParallax))
+            switch (propertyName)
             {
-                UpdateWallpaperParallax();
-                _updateMenuChecksAction?.Invoke();
-            }
-            else if (propertyName is nameof(AppSettings.WallpaperDimOpacity) or nameof(AppSettings.WallpaperDimPreset))
-            {
-                ApplyScrim(settings.WallpaperDimOpacity);
-                _updateMenuChecksAction?.Invoke();
-            }
-            else if (propertyName == nameof(AppSettings.AcrylicOpacity))
-            {
-                if (string.Equals(settings.BackdropType, "Acrylic", StringComparison.OrdinalIgnoreCase) && _rootGrid != null)
-                {
-                    _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
-                }
-            }
-            else
-            {
-                ApplyConfiguredBackdrop();
+                case nameof(AppSettings.WallpaperParallax):
+                    UpdateWallpaperParallax();
+                    _updateMenuChecksAction?.Invoke();
+                    break;
+                case nameof(AppSettings.WallpaperDimOpacity) or nameof(AppSettings.WallpaperDimPreset):
+                    ApplyScrim(settings.WallpaperDimOpacity);
+                    _updateMenuChecksAction?.Invoke();
+                    break;
+                case nameof(AppSettings.AcrylicOpacity):
+                    if (string.Equals(settings.BackdropType, "Acrylic", StringComparison.OrdinalIgnoreCase) && _rootGrid != null)
+                        _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
+                    break;
+                case nameof(AppSettings.SlideshowShuffle):
+                    WallpaperSlideshowService.Instance.Invalidate();
+                    break;
+                case nameof(AppSettings.SlideshowCurrentPath):
+                    AdvanceSlideshow();
+                    break;
+                case nameof(AppSettings.SlideshowIntervalMinutes) when IsSlideshowBackdrop(settings.BackdropType):
+                    if (ShouldRefreshSlideshow(settings, DateTime.UtcNow)) ApplyConfiguredBackdrop();
+                    else SyncSlideshowTimer(settings);
+                    break;
+                case nameof(AppSettings.SlideshowFolderPath) or nameof(AppSettings.SlideshowIncludeSubfolders):
+                    WallpaperSlideshowService.Instance.Invalidate();
+                    if (IsSlideshowBackdrop(settings.BackdropType)) ApplyConfiguredBackdrop();
+                    break;
+                case nameof(AppSettings.SlideshowIntervalMinutes):
+                    break;
+                default:
+                    ApplyConfiguredBackdrop();
+                    break;
             }
         }
 
@@ -149,9 +170,26 @@ public sealed class BackdropManager : IDisposable
     private bool _dailyWallpaperUpToDate;
     private DateTime _lastDailyAttemptLocal;
 
+    public static bool IsSlideshowBackdrop(string? backdropType) =>
+        string.Equals(backdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsDailyBackdrop(string? backdropType) =>
         string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase);
+
+    internal static TimeSpan GetSlideshowRemaining(AppSettings settings, DateTime utcNow)
+    {
+        if (!IsSlideshowBackdrop(settings.BackdropType) || string.IsNullOrWhiteSpace(settings.SlideshowFolderPath))
+            return Timeout.InfiniteTimeSpan;
+        if (string.IsNullOrWhiteSpace(settings.SlideshowCurrentPath) || !settings.SlideshowLastChangedUtc.HasValue || !File.Exists(settings.SlideshowCurrentPath))
+            return TimeSpan.Zero;
+
+        TimeSpan remaining = TimeSpan.FromMinutes(Math.Max(1, settings.SlideshowIntervalMinutes)) - (utcNow - settings.SlideshowLastChangedUtc.Value);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
+    internal static bool ShouldRefreshSlideshow(AppSettings settings, DateTime utcNow) =>
+        GetSlideshowRemaining(settings, utcNow) == TimeSpan.Zero;
 
     internal static bool ShouldRefreshDailyBackdrop(
         string? backdropType,
@@ -180,6 +218,20 @@ public sealed class BackdropManager : IDisposable
 
         if (!force && _isBackdropConfigured)
         {
+            if (IsSlideshowBackdrop(settings.BackdropType))
+            {
+                if (ShouldRefreshSlideshow(settings, DateTime.UtcNow))
+                {
+                    UpdateWallpaperDisplayAsync(forceAdvanceSlideshow: true, BeginNewWallpaperGeneration())
+                        .FireAndForget("BackdropManager.RefreshSlideshow");
+                }
+                else
+                {
+                    SyncSlideshowTimer(settings);
+                }
+                return;
+            }
+
             if (!ShouldRefreshDailyBackdrop(
                 settings.BackdropType,
                 _isBackdropConfigured,
@@ -212,6 +264,7 @@ public sealed class BackdropManager : IDisposable
 
         if (isLiveShader)
         {
+            _slideshowTimer?.Stop();
             var ct = BeginNewWallpaperGeneration();
             NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_NONE);
             if (_rootGrid != null)
@@ -232,6 +285,7 @@ public sealed class BackdropManager : IDisposable
         }
         else
         {
+            _slideshowTimer?.Stop();
             _shaderDriver.Detach();
             CancelPendingWallpaperLoad();
             TeardownWallpaperVideo();
@@ -458,7 +512,18 @@ public sealed class BackdropManager : IDisposable
         return Task.CompletedTask;
     }
 
-    public async Task UpdateWallpaperDisplayAsync(CancellationToken ct)
+    public void AdvanceSlideshow()
+    {
+        var settings = _settingsProvider();
+        if (!IsSlideshowBackdrop(settings.BackdropType)) return;
+        UpdateWallpaperDisplayAsync(forceAdvanceSlideshow: true, BeginNewWallpaperGeneration())
+            .FireAndForget("BackdropManager.AdvanceSlideshow");
+    }
+
+    public Task UpdateWallpaperDisplayAsync(CancellationToken ct) =>
+        UpdateWallpaperDisplayAsync(forceAdvanceSlideshow: false, ct);
+
+    private async Task UpdateWallpaperDisplayAsync(bool forceAdvanceSlideshow, CancellationToken ct)
     {
         if (_customWallpaperHost == null || _wallpaperImage == null || _wallpaperScrim == null) return;
 
@@ -473,6 +538,7 @@ public sealed class BackdropManager : IDisposable
         int currentGen = _wallpaperLoadGeneration;
         var settings = _settingsProvider();
         string backdropType = settings.BackdropType;
+        if (!IsSlideshowBackdrop(backdropType)) _slideshowTimer?.Stop();
 
         // Apply scrim dim opacity immediately with frozen Freezable brush
         ApplyScrim(settings.WallpaperDimOpacity);
@@ -492,6 +558,33 @@ public sealed class BackdropManager : IDisposable
             else if (string.Equals(backdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase))
             {
                 imagePath = settings.CustomWallpaperPath;
+            }
+            else if (string.Equals(backdropType, "Slideshow", StringComparison.OrdinalIgnoreCase))
+            {
+                DateTime utcNow = DateTime.UtcNow;
+                var request = new SlideshowRequest(
+                    settings.SlideshowFolderPath,
+                    settings.SlideshowIncludeSubfolders,
+                    settings.SlideshowIntervalMinutes,
+                    settings.SlideshowShuffle,
+                    settings.SlideshowCurrentPath,
+                    settings.SlideshowLastChangedUtc);
+
+                var resolution = await WallpaperSlideshowService.Instance
+                    .ResolveSlideAsync(request, utcNow, forceAdvanceSlideshow, ct)
+                    .ConfigureAwait(true);
+
+                if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
+
+                imagePath = resolution.FilePath;
+                if (resolution.StateChanged)
+                {
+                    settings.SlideshowCurrentPath = imagePath;
+                    settings.SlideshowLastChangedUtc = imagePath != null ? utcNow : null;
+                    SettingsService.Instance.Save();
+                }
+
+                SyncSlideshowTimer(settings);
             }
             else if (string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase))
             {
@@ -515,7 +608,7 @@ public sealed class BackdropManager : IDisposable
 
             if (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath))
             {
-                if (DailyWallpaperService.IsVideoWallpaper(imagePath))
+                if (!IsSlideshowBackdrop(backdropType) && DailyWallpaperService.IsVideoWallpaper(imagePath))
                 {
                     _shaderDriver.Detach();
                     if (_wallpaperVideo == null) return;
@@ -625,6 +718,12 @@ public sealed class BackdropManager : IDisposable
         if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
 
         // Fallback to dark background if no image or video could be loaded
+        if (IsSlideshowBackdrop(backdropType) && !string.IsNullOrEmpty(settings.SlideshowCurrentPath))
+        {
+            settings.SlideshowCurrentPath = null;
+            settings.SlideshowLastChangedUtc = null;
+            SettingsService.Instance.Save();
+        }
         _currentLoadedWallpaperPath = null;
         _shaderDriver.Detach();
         ClearStaticWallpaperImage();
@@ -658,6 +757,7 @@ public sealed class BackdropManager : IDisposable
 
     public static bool IsStaticWallpaper(string? backdropType) =>
         string.Equals(backdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(backdropType, "Slideshow", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "DesktopWallpaper", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase);
@@ -1016,9 +1116,50 @@ public sealed class BackdropManager : IDisposable
     public static string GetMissingCodecMessage(string path) =>
         "This video format is not supported. Try an .mp4 video instead.";
 
+    private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_window.IsVisible) SyncSlideshowTimer(_settingsProvider());
+        else _slideshowTimer?.Stop();
+    }
+
+    private void SyncSlideshowTimer(AppSettings settings)
+    {
+        TimeSpan remaining = _window.IsVisible ? GetSlideshowRemaining(settings, DateTime.UtcNow) : Timeout.InfiniteTimeSpan;
+        if (remaining == Timeout.InfiniteTimeSpan)
+        {
+            _slideshowTimer?.Stop();
+            return;
+        }
+
+        _slideshowTimer ??= CreateSlideshowTimer();
+        _slideshowTimer.Stop();
+        _slideshowTimer.Interval = remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(1);
+        _slideshowTimer.Start();
+    }
+
+    private DispatcherTimer CreateSlideshowTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, _window.Dispatcher);
+        timer.Tick += OnSlideshowTimerTick;
+        return timer;
+    }
+
+    private void OnSlideshowTimerTick(object? sender, EventArgs e)
+    {
+        _slideshowTimer?.Stop();
+        if (_window.IsVisible) AdvanceSlideshow();
+    }
+
     public void Dispose()
     {
         SettingsService.Instance.SettingChanged -= OnSettingChanged;
+        _window.IsVisibleChanged -= OnWindowIsVisibleChanged;
+        _slideshowTimer?.Stop();
+        if (_slideshowTimer != null)
+        {
+            _slideshowTimer.Tick -= OnSlideshowTimerTick;
+            _slideshowTimer = null;
+        }
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
         _shaderDriver.Dispose();

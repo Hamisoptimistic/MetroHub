@@ -387,6 +387,8 @@
                             <MenuItem x:Name="BackdropBingDailyItem" Header="Bing Daily" IsCheckable="True" Click="OnBackdropBingDailyClick" />
                             <MenuItem x:Name="BackdropSpotlightDailyItem" Header="Windows Spotlight" IsCheckable="True" Click="OnBackdropSpotlightDailyClick" />
                             <MenuItem x:Name="BackdropCustomImageItem" Header="Custom Picture..." IsCheckable="True" Click="OnBackdropCustomImageClick" />
+                            <MenuItem x:Name="BackdropSlideshowItem" Header="Slideshow" IsCheckable="True" Click="OnBackdropSlideshowClick" />
+                            <MenuItem x:Name="BackdropNextSlideItem" Header="Next Wallpaper" Click="OnBackdropNextSlideClick" Visibility="Collapsed" />
                             <Separator />
                             <MenuItem x:Name="LiveWallpapersMenu" Header="Live Wallpapers">
                                 <MenuItem x:Name="LiveStarfieldItem" Header="Starfield" IsCheckable="True" Click="OnLiveStarfieldClick" />

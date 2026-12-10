@@ -44,6 +44,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     public IReadOnlyList<BackdropShaderPreset> ShaderPresets => BackdropCatalog.ShaderPresets;
     public IReadOnlyList<WallpaperDimPresetOption> DimPresets => BackdropCatalog.DimPresets;
     public IReadOnlyList<WallpaperOverlayOption> OverlayEffects => BackdropCatalog.OverlayEffects;
+    public IReadOnlyList<SlideshowIntervalOption> SlideshowIntervals => BackdropCatalog.SlideshowIntervals;
 
     [ObservableProperty]
     private TileCornerOption _selectedTileCorner;
@@ -62,6 +63,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCustomWallpaperMode))]
+    [NotifyPropertyChangedFor(nameof(IsSlideshowMode))]
     [NotifyPropertyChangedFor(nameof(IsLiveShaderMode))]
     private BackdropModeOption _selectedBackdropMode;
 
@@ -96,11 +98,30 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _customWallpaperDisplayName = "No file selected";
 
+    [ObservableProperty]
+    private SlideshowIntervalOption _selectedSlideshowInterval;
+
+    [ObservableProperty]
+    private bool _slideshowIncludeSubfolders;
+
+    [ObservableProperty]
+    private bool _slideshowShuffle = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SlideshowFolderDisplayName), nameof(HasSlideshowFolder))]
+    private string? _slideshowFolderPath;
+
     public bool IsCustomWallpaperMode =>
         string.Equals(SelectedBackdropMode.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsSlideshowMode =>
+        string.Equals(SelectedBackdropMode.BackdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
+
     public bool IsLiveShaderMode =>
         BackdropManager.IsLiveShader(SelectedBackdropMode.BackdropType);
+
+    public string SlideshowFolderDisplayName => FormatFolderName(SlideshowFolderPath);
+    public bool HasSlideshowFolder => !string.IsNullOrWhiteSpace(SlideshowFolderPath);
 
     public string DimLightText => $"{DimLightPercent}%";
     public string DimMediumText => $"{DimMediumPercent}%";
@@ -154,6 +175,15 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
                 OverlayEffects[0]);
 
             _customWallpaperDisplayName = FormatWallpaperName(current.CustomWallpaperPath);
+
+            int normalizedInterval = BackdropCatalog.NormalizeSlideshowIntervalMinutes(current.SlideshowIntervalMinutes);
+            _selectedSlideshowInterval = FindOption(
+                SlideshowIntervals,
+                i => i.Minutes == normalizedInterval,
+                SlideshowIntervals[2]);
+            _slideshowIncludeSubfolders = current.SlideshowIncludeSubfolders;
+            _slideshowShuffle = current.SlideshowShuffle;
+            _slideshowFolderPath = current.SlideshowFolderPath;
         }
         finally
         {
@@ -168,21 +198,49 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         _settingsService.Current.CustomWallpaperPath = filePath;
         _settingsService.Current.BackdropType = "Wallpaper";
         CustomWallpaperDisplayName = FormatWallpaperName(filePath);
+        SelectBackdropModeSilently("Wallpaper");
+        _settingsService.NotifyChanged(nameof(AppSettings.BackdropType));
+    }
 
+    public void SetSlideshowFolderPath(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+
+        bool backdropChanged = !string.Equals(_settingsService.Current.BackdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
+        _settingsService.Current.SlideshowFolderPath = folderPath;
+        _settingsService.Current.SlideshowCurrentPath = null;
+        _settingsService.Current.SlideshowLastChangedUtc = null;
+        _settingsService.Current.BackdropType = "Slideshow";
+
+        SlideshowFolderPath = folderPath;
+        SelectBackdropModeSilently("Slideshow");
+        _settingsService.NotifyChanged(backdropChanged
+            ? nameof(AppSettings.BackdropType)
+            : nameof(AppSettings.SlideshowFolderPath));
+    }
+
+    private void SelectBackdropModeSilently(string backdropType)
+    {
         _isInitializing = true;
         try
         {
             SelectedBackdropMode = FindOption(
                 BackdropModes,
-                m => string.Equals(m.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase),
+                m => string.Equals(m.BackdropType, backdropType, StringComparison.OrdinalIgnoreCase),
                 BackdropModes[0]);
         }
         finally
         {
             _isInitializing = false;
         }
+    }
 
-        _settingsService.NotifyChanged(nameof(AppSettings.BackdropType));
+    public void NextSlideshowWallpaper()
+    {
+        if (!HasSlideshowFolder) return;
+
+        _settingsService.Current.SlideshowLastChangedUtc = null;
+        _settingsService.NotifyChanged(nameof(AppSettings.SlideshowCurrentPath));
     }
 
     private static int ToPercent(double opacity, int minPercent, int maxPercent) =>
@@ -192,6 +250,14 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(path)) return "No file selected";
         string name = Path.GetFileName(path);
+        return string.IsNullOrWhiteSpace(name) ? path : name;
+    }
+
+    private static string FormatFolderName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "No folder selected";
+        string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string name = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(name) ? path : name;
     }
 
@@ -332,5 +398,28 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 
         _settingsService.Current.WallpaperOverlayEffect = value.Id;
         _settingsService.NotifyChanged(nameof(AppSettings.WallpaperOverlayEffect));
+    }
+
+    partial void OnSelectedSlideshowIntervalChanged(SlideshowIntervalOption value)
+    {
+        if (_isInitializing || value is null) return;
+        if (_settingsService.Current.SlideshowIntervalMinutes == value.Minutes) return;
+
+        _settingsService.Current.SlideshowIntervalMinutes = value.Minutes;
+        _settingsService.NotifyChanged(nameof(AppSettings.SlideshowIntervalMinutes));
+    }
+
+    partial void OnSlideshowIncludeSubfoldersChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.SlideshowIncludeSubfolders = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.SlideshowIncludeSubfolders));
+    }
+
+    partial void OnSlideshowShuffleChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.SlideshowShuffle = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.SlideshowShuffle));
     }
 }

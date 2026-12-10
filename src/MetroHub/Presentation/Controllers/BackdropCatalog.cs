@@ -8,6 +8,7 @@ public sealed record BackdropModeOption(string BackdropType, string Label);
 public sealed record BackdropShaderPreset(string Id, string Label);
 public sealed record WallpaperDimPresetOption(string Id, string Label);
 public sealed record WallpaperOverlayOption(string Id, string Label);
+public sealed record SlideshowIntervalOption(int Minutes, string Label);
 
 /// <summary>
 /// Shared catalog of backdrop modes, live shader presets, dimming levels, and overlay effects.
@@ -22,8 +23,28 @@ public static class BackdropCatalog
         new("BingDaily", "Bing Daily"),
         new("SpotlightDaily", "Windows Spotlight"),
         new("Wallpaper", "Custom Picture / Video"),
+        new("Slideshow", "Slideshow"),
         new("LiveShader", "Live Shader")
     ];
+
+    public static IReadOnlyList<SlideshowIntervalOption> SlideshowIntervals { get; } =
+    [
+        new(1, "1 minute"),
+        new(10, "10 minutes"),
+        new(30, "30 minutes"),
+        new(60, "1 hour"),
+        new(360, "6 hours"),
+        new(1440, "1 day")
+    ];
+
+    public static int NormalizeSlideshowIntervalMinutes(int minutes)
+    {
+        foreach (var option in SlideshowIntervals)
+        {
+            if (option.Minutes == minutes) return minutes;
+        }
+        return 30;
+    }
 
     public static IReadOnlyList<BackdropShaderPreset> ShaderPresets { get; } =
     [

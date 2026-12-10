@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using MetroHub.Presentation.Views.Settings.ViewModels;
@@ -32,5 +33,31 @@ public sealed partial class PersonalizePage : UserControl
         {
             vm.SetCustomWallpaperPath(dialog.FileName);
         }
+    }
+
+    private void OnBrowseSlideshowFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Select Picture Folder for Slideshow",
+            InitialDirectory = !string.IsNullOrWhiteSpace(vm.SlideshowFolderPath) && Directory.Exists(vm.SlideshowFolderPath)
+                ? vm.SlideshowFolderPath
+                : null
+        };
+
+        var owner = Window.GetWindow(this);
+        bool? picked = owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        if (picked == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            vm.SetSlideshowFolderPath(dialog.FolderName);
+        }
+    }
+
+    private void OnNextSlideshowClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+        vm.NextSlideshowWallpaper();
     }
 }

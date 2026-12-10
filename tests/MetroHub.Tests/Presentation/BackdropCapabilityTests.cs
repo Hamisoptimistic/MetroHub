@@ -13,6 +13,7 @@ public class BackdropCapabilityTests
     [InlineData("BingDaily", true)]
     [InlineData("SpotlightDaily", true)]
     [InlineData("Wallpaper", true)]
+    [InlineData("Slideshow", true)]
     [InlineData("LiveShader", true)]
     public void SupportsDimming_MatchesBackdropCapabilities(string backdropType, bool expected)
     {
@@ -28,6 +29,7 @@ public class BackdropCapabilityTests
     [InlineData("BingDaily", true)]
     [InlineData("SpotlightDaily", true)]
     [InlineData("Wallpaper", true)]
+    [InlineData("Slideshow", true)]
     public void SupportsParallax_MatchesBackdropCapabilities(string backdropType, bool expected)
     {
         Assert.Equal(expected, BackdropManager.SupportsParallax(backdropType));
@@ -42,6 +44,7 @@ public class BackdropCapabilityTests
     [InlineData("BingDaily", true)]
     [InlineData("SpotlightDaily", true)]
     [InlineData("Wallpaper", true)]
+    [InlineData("Slideshow", true)]
     public void SupportsOverlayEffects_MatchesBackdropCapabilities(string backdropType, bool expected)
     {
         Assert.Equal(expected, BackdropManager.SupportsOverlayEffects(backdropType));
