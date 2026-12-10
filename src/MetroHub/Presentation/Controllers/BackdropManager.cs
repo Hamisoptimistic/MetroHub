@@ -145,15 +145,57 @@ public sealed class BackdropManager : IDisposable
     }
 
     private bool _isBackdropConfigured;
+    private DateTime _dailyRefreshDate;
+    private bool _dailyWallpaperUpToDate;
+    private DateTime _lastDailyAttemptLocal;
+
+    public static bool IsDailyBackdrop(string? backdropType) =>
+        string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ShouldRefreshDailyBackdrop(
+        string? backdropType,
+        bool isBackdropConfigured,
+        DateTime loadedEffectiveDate,
+        bool upToDate,
+        DateTime lastAttemptLocal,
+        DateTime nowLocal)
+    {
+        if (!isBackdropConfigured) return true;
+        if (!IsDailyBackdrop(backdropType)) return false;
+        if (DailyWallpaperService.GetEffectiveDailyDate(nowLocal) != loadedEffectiveDate.Date) return true;
+        return !upToDate && (nowLocal - lastAttemptLocal) >= TimeSpan.FromMinutes(15);
+    }
 
     public void InvalidateBackdrop()
     {
         _isBackdropConfigured = false;
+        _dailyWallpaperUpToDate = false;
     }
 
     public void ApplyConfiguredBackdrop(bool force = true)
     {
-        if (!force && _isBackdropConfigured) return;
+        var settings = _settingsProvider();
+        DateTime nowLocal = DateTime.Now;
+
+        if (!force && _isBackdropConfigured)
+        {
+            if (!ShouldRefreshDailyBackdrop(
+                settings.BackdropType,
+                _isBackdropConfigured,
+                _dailyRefreshDate,
+                _dailyWallpaperUpToDate,
+                _lastDailyAttemptLocal,
+                nowLocal))
+            {
+                return;
+            }
+
+            _dailyRefreshDate = DailyWallpaperService.GetEffectiveDailyDate(nowLocal);
+            _lastDailyAttemptLocal = nowLocal;
+            UpdateWallpaperDisplayAsync(BeginNewWallpaperGeneration()).FireAndForget("BackdropManager.RefreshDailyWallpaper");
+            return;
+        }
 
         IntPtr hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero) return;
@@ -165,7 +207,6 @@ public sealed class BackdropManager : IDisposable
             hs.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
         }
 
-        var settings = _settingsProvider();
         bool isLiveShader = IsLiveShader(settings.BackdropType);
         bool isStaticWallpaper = IsStaticWallpaper(settings.BackdropType);
 
@@ -454,11 +495,19 @@ public sealed class BackdropManager : IDisposable
             }
             else if (string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase))
             {
-                imagePath = await DailyWallpaperService.Instance.GetBingDailyWallpaperAsync(ct).ConfigureAwait(true);
+                bool isConfirmedToday;
+                (imagePath, isConfirmedToday) = await DailyWallpaperService.Instance.GetBingDailyWallpaperAsync(ct).ConfigureAwait(true);
+                RecordDailyAttempt(imagePath, isConfirmedToday);
             }
             else if (string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase))
             {
-                imagePath = await DailyWallpaperService.Instance.GetSpotlightDailyWallpaperAsync(ct).ConfigureAwait(true);
+                bool isConfirmedToday;
+                (imagePath, isConfirmedToday) = await DailyWallpaperService.Instance.GetSpotlightDailyWallpaperAsync(ct).ConfigureAwait(true);
+                RecordDailyAttempt(imagePath, isConfirmedToday);
+            }
+            else
+            {
+                _dailyWallpaperUpToDate = false;
             }
 
             // If user switched backdrop while awaiting, discard this stale result
@@ -594,6 +643,17 @@ public sealed class BackdropManager : IDisposable
         {
             _toastAction(lastError, true);
         }
+    }
+
+    private void RecordDailyAttempt(string? imagePath, bool isConfirmedToday)
+    {
+        DateTime nowLocal = DateTime.Now;
+        _dailyRefreshDate = DailyWallpaperService.GetEffectiveDailyDate(nowLocal);
+        _lastDailyAttemptLocal = nowLocal;
+        _dailyWallpaperUpToDate =
+            isConfirmedToday &&
+            !string.IsNullOrEmpty(imagePath) &&
+            File.Exists(imagePath);
     }
 
     public static bool IsStaticWallpaper(string? backdropType) =>

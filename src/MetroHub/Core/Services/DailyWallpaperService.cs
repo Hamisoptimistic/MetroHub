@@ -87,58 +87,39 @@ public sealed class DailyWallpaperService
     }
 
     /// <summary>
-    /// Asynchronously retrieves today's Bing 4K wallpaper.
-    /// Checks local disk cache first; if missing, fetches metadata and downloads 4K UHD off-thread.
+    /// Returns the effective local calendar date for daily wallpapers, shifted by a 2-minute
+    /// midnight buffer (12:02 AM local) to avoid exact 00:00:00 server rollover races.
     /// </summary>
-    public async Task<string?> GetBingDailyWallpaperAsync(CancellationToken ct = default)
+    public static DateTime GetEffectiveDailyDate(DateTime localNow) => localNow.AddMinutes(-2).Date;
+
+    /// <summary>
+    /// Evaluates whether a newly fetched feed URL represents a fresh wallpaper or a lagged yesterday feed.
+    /// </summary>
+    internal static bool IsNewDailyImageUrl(string? fetchedUrl, string? savedUrl) =>
+        !string.IsNullOrWhiteSpace(fetchedUrl) &&
+        !string.Equals(fetchedUrl, savedUrl, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Asynchronously retrieves today's Bing 4K wallpaper.
+    /// Checks local disk cache + last URL state first; avoids locking onto yesterday's image if server lags behind midnight.
+    /// </summary>
+    public Task<(string? FilePath, bool IsConfirmedToday)> GetBingDailyWallpaperAsync(CancellationToken ct = default)
     {
-        return await Task.Run(async () =>
-        {
-            EnsureCacheDirectory();
-            string market = GetCurrentMarket();
-            string dateKey = DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-            string cachePath = Path.Combine(CacheDirectory, $"bing_{dateKey}_{market}.jpg");
-
-            // 1. Instant cache hit check (size > 20KB ensures non-corrupt download)
-            if (File.Exists(cachePath) && new FileInfo(cachePath).Length > 20_000)
+        string market = GetCurrentMarket();
+        return GetDailyWallpaperCoreAsync(
+            feedKey: "bing",
+            regionTag: market,
+            fetchImageUrlAsync: async token =>
             {
-                return cachePath;
-            }
-
-            // 2. Fetch Bing Wallpaper of the Day metadata
-            string? uhdUrl = null;
-
-            try
-            {
-                string apiUrl = $"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt={market}";
-                uhdUrl = await FetchBingImageUrlAsync(apiUrl, ct);
-
-                if (string.IsNullOrEmpty(uhdUrl) && !string.Equals(market, "en-US", StringComparison.OrdinalIgnoreCase))
+                string? url = await FetchBingImageUrlAsync($"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt={market}", token);
+                if (string.IsNullOrEmpty(url) && !string.Equals(market, "en-US", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Fallback to en-US market if localized market yields no result
-                    string fallbackApiUrl = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-US";
-                    uhdUrl = await FetchBingImageUrlAsync(fallbackApiUrl, ct);
+                    url = await FetchBingImageUrlAsync("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-US", token);
                 }
-            }
-            catch (Exception ex)
-            {
-                Safe.Log(ex, "DailyWallpaperService.GetBingWallpaperAsync.Metadata");
-            }
-
-            // 3. Download high-resolution image
-            if (!string.IsNullOrEmpty(uhdUrl))
-            {
-                bool downloaded = await HttpHelper.DownloadFileAsync(uhdUrl, cachePath, minimumBytes: 20_000, ct: ct);
-                if (downloaded)
-                {
-                    PruneOldCacheFiles();
-                    return cachePath;
-                }
-            }
-
-            // 4. Offline fallback: use newest cached Bing wallpaper if available
-            return GetNewestCachedWallpaper("bing_*.jpg") ?? cachePath;
-        }, ct).ConfigureAwait(false);
+                return url;
+            },
+            logContext: "DailyWallpaperService.GetBingWallpaperAsync",
+            ct);
     }
 
     private static async Task<string?> FetchBingImageUrlAsync(string apiUrl, CancellationToken ct)
@@ -180,56 +161,118 @@ public sealed class DailyWallpaperService
 
     /// <summary>
     /// Asynchronously retrieves today's Windows Spotlight 4K image via Peapix Spotlight API.
-    /// Checks local disk cache first; if missing, fetches metadata and downloads 4K master off-thread.
+    /// Checks local disk cache + last URL state first; avoids locking onto yesterday's image if server lags behind midnight.
     /// </summary>
-    public async Task<string?> GetSpotlightDailyWallpaperAsync(CancellationToken ct = default)
+    public Task<(string? FilePath, bool IsConfirmedToday)> GetSpotlightDailyWallpaperAsync(CancellationToken ct = default)
+    {
+        string country = GetCurrentCountryCode();
+        return GetDailyWallpaperCoreAsync(
+            feedKey: "spotlight",
+            regionTag: country,
+            fetchImageUrlAsync: async token =>
+            {
+                string? url = await FetchPeapixImageUrlAsync($"https://peapix.com/spotlight/feed?country={country}&n=1", token);
+                if (string.IsNullOrEmpty(url) && !string.Equals(country, "us", StringComparison.OrdinalIgnoreCase))
+                {
+                    url = await FetchPeapixImageUrlAsync("https://peapix.com/spotlight/feed?country=us&n=1", token);
+                }
+                return url;
+            },
+            logContext: "DailyWallpaperService.GetSpotlightWallpaperAsync",
+            ct);
+    }
+
+    private static async Task<(string? FilePath, bool IsConfirmedToday)> GetDailyWallpaperCoreAsync(
+        string feedKey,
+        string regionTag,
+        Func<CancellationToken, Task<string?>> fetchImageUrlAsync,
+        string logContext,
+        CancellationToken ct)
     {
         return await Task.Run(async () =>
         {
             EnsureCacheDirectory();
-            string country = GetCurrentCountryCode();
-            string dateKey = DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-            string cachePath = Path.Combine(CacheDirectory, $"spotlight_{dateKey}_{country}.jpg");
+            string dateKey = GetEffectiveDailyDate(DateTime.Now).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            string cachePath = Path.Combine(CacheDirectory, $"{feedKey}_{dateKey}_{regionTag}.jpg");
+            string statePath = Path.Combine(CacheDirectory, $"{feedKey}_state.txt");
+            var (savedDate, savedUrl) = ReadFeedState(statePath);
 
-            // 1. Instant cache hit check
-            if (File.Exists(cachePath) && new FileInfo(cachePath).Length > 20_000)
+            // 1. Instant cache hit only if today's date was already confirmed with a fresh URL
+            if (string.Equals(savedDate, dateKey, StringComparison.Ordinal) &&
+                File.Exists(cachePath) &&
+                new FileInfo(cachePath).Length > 20_000)
             {
-                return cachePath;
+                return (cachePath, true);
             }
 
-            // 2. Fetch Peapix Spotlight metadata
+            // 2. Fetch feed metadata (~500 bytes)
             string? imageUrl = null;
             try
             {
-                string apiUrl = $"https://peapix.com/spotlight/feed?country={country}&n=1";
-                imageUrl = await FetchPeapixImageUrlAsync(apiUrl, ct);
-
-                if (string.IsNullOrEmpty(imageUrl) && !string.Equals(country, "us", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Fallback to "us" if localized country returns empty
-                    string fallbackApiUrl = "https://peapix.com/spotlight/feed?country=us&n=1";
-                    imageUrl = await FetchPeapixImageUrlAsync(fallbackApiUrl, ct);
-                }
+                imageUrl = await fetchImageUrlAsync(ct);
             }
             catch (Exception ex)
             {
-                Safe.Log(ex, "DailyWallpaperService.GetSpotlightWallpaperAsync.Metadata");
+                Safe.Log(ex, logContext + ".Metadata");
             }
 
-            // 3. Download high-resolution master image
+            // 3. Download only if the server actually returned a new image URL (or no fallback file exists)
+            string pattern = $"{feedKey}_*.jpg";
             if (!string.IsNullOrEmpty(imageUrl))
             {
+                bool isNewImage = IsNewDailyImageUrl(imageUrl, savedUrl);
+                string? existingCached = GetNewestCachedWallpaper(pattern);
+
+                if (!isNewImage && existingCached != null)
+                {
+                    // Server still serves yesterday's image: reuse existing cache and keep today pending for retry
+                    return (existingCached, false);
+                }
+
                 bool downloaded = await HttpHelper.DownloadFileAsync(imageUrl, cachePath, minimumBytes: 20_000, ct: ct);
                 if (downloaded)
                 {
+                    if (isNewImage)
+                    {
+                        WriteFeedState(statePath, dateKey, imageUrl);
+                    }
                     PruneOldCacheFiles();
-                    return cachePath;
+                    return (cachePath, isNewImage);
                 }
             }
 
-            // 4. Offline fallback: use newest cached Spotlight wallpaper if available
-            return GetNewestCachedWallpaper("spotlight_*.jpg") ?? cachePath;
+            // 4. Offline / download failure fallback
+            return (GetNewestCachedWallpaper(pattern), false);
         }, ct).ConfigureAwait(false);
+    }
+
+    private static (string? DateKey, string? ImageUrl) ReadFeedState(string statePath)
+    {
+        try
+        {
+            if (!File.Exists(statePath)) return (null, null);
+            string[] lines = File.ReadAllLines(statePath);
+            string? date = lines.Length > 0 ? lines[0].Trim() : null;
+            string? url = lines.Length > 1 ? lines[1].Trim() : null;
+            return (date, url);
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "DailyWallpaperService.ReadFeedState");
+            return (null, null);
+        }
+    }
+
+    private static void WriteFeedState(string statePath, string dateKey, string imageUrl)
+    {
+        try
+        {
+            File.WriteAllLines(statePath, [dateKey, imageUrl]);
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "DailyWallpaperService.WriteFeedState");
+        }
     }
 
     private static async Task<string?> FetchPeapixImageUrlAsync(string apiUrl, CancellationToken ct)
