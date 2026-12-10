@@ -54,11 +54,13 @@ public static class SmoothPhysicsScrollBehavior
     public static double GetSmoothness(DependencyObject obj) => (double)obj.GetValue(SmoothnessProperty);
     public static void SetSmoothness(DependencyObject obj, double value) => obj.SetValue(SmoothnessProperty, value);
 
+    private static int _activeScrollingCount;
+
     /// <summary>
     /// Global flag indicating whether smooth scrolling motion is currently active.
     /// Used by child controls (e.g. AtmosphericAuraControl) to pause expensive animations.
     /// </summary>
-    public static bool IsScrolling { get; private set; }
+    public static bool IsScrolling => _activeScrollingCount > 0;
 
     private static readonly DependencyProperty ControllerProperty =
         DependencyProperty.RegisterAttached(
@@ -77,21 +79,16 @@ public static class SmoothPhysicsScrollBehavior
         }
         else if (d is FrameworkElement fe)
         {
+            fe.Loaded -= OnElementLoaded;
+            fe.IsVisibleChanged -= OnElementIsVisibleChanged;
+
             if (enable)
             {
-                if (fe.IsLoaded)
+                fe.Loaded += OnElementLoaded;
+                fe.IsVisibleChanged += OnElementIsVisibleChanged;
+                if (fe.IsLoaded || fe.IsVisible)
                 {
                     AttachToChild(fe);
-                }
-                else
-                {
-                    RoutedEventHandler? loaded = null;
-                    loaded = (s, args) =>
-                    {
-                        fe.Loaded -= loaded;
-                        AttachToChild(fe);
-                    };
-                    fe.Loaded += loaded;
                 }
             }
             else
@@ -105,8 +102,26 @@ public static class SmoothPhysicsScrollBehavior
         }
     }
 
+    private static void OnElementLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && GetIsEnabled(fe))
+        {
+            AttachToChild(fe);
+        }
+    }
+
+    private static void OnElementIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.IsVisible && GetIsEnabled(fe))
+        {
+            AttachToChild(fe);
+        }
+    }
+
     private static void AttachToChild(FrameworkElement parent)
     {
+        if (!GetIsEnabled(parent)) return;
+
         parent.ApplyTemplate();
         var sv = AutoHideScrollBehavior.FindChild<ScrollViewer>(parent);
         if (sv != null)
@@ -118,6 +133,8 @@ public static class SmoothPhysicsScrollBehavior
         {
             parent.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
             {
+                if (!GetIsEnabled(parent)) return;
+
                 var deferredSv = AutoHideScrollBehavior.FindChild<ScrollViewer>(parent);
                 if (deferredSv != null)
                 {
@@ -262,23 +279,14 @@ public static class SmoothPhysicsScrollBehavior
         private double _velocity;
 
         private bool _isRenderingHooked;
+        private bool _isCountedAsScrolling;
         private bool _isInternalScrollUpdate;
+        private double? _pendingInternalOffset;
         private bool _isSurfaceCacheHeld;
         private TimeSpan _lastRenderArgsTime = TimeSpan.Zero;
         private long _lastWheelTimestamp;
         private bool _isTouchpadGestureActive;
         private System.Windows.Threading.DispatcherTimer? _cacheSettleTimer;
-
-        // TEMPORARY scroll frame-pacing probe. Remove once scroll jank is diagnosed.
-        private const int PacingCapacity = 4096;
-        private readonly double[] _pacingFrameMs = new double[PacingCapacity];
-        private int _pacingCount;
-        private double _pacingWorstFrameMs;
-        private double _lastTickWallMs;
-        private double _pacingWorstDispatchMs;
-        private int _pacingUiStalls;
-        private double _pacingHandlerSumMs;
-        private double _pacingHandlerWorstMs;
 
         public PhysicsScrollController(ScrollViewer scrollViewer)
         {
@@ -297,7 +305,9 @@ public static class SmoothPhysicsScrollBehavior
             _scrollViewer.MouseWheel += OnMouseWheel;
             _scrollViewer.PreviewMouseDown += OnPreviewMouseDown;
             _scrollViewer.ScrollChanged += OnExternalScrollChanged;
+            _scrollViewer.Loaded += OnLoaded;
             _scrollViewer.Unloaded += OnUnloaded;
+            _scrollViewer.IsVisibleChanged += OnIsVisibleChanged;
 
             // Scrollbar thumb dragging bypasses the spring entirely (native WPF pixel scrolling).
             // Keep the surface cache hot for the duration of the drag so it re-composites one
@@ -305,9 +315,6 @@ public static class SmoothPhysicsScrollBehavior
             _scrollViewer.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler(OnThumbDragStarted), true);
             _scrollViewer.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler(OnThumbDragCompleted), true);
             _scrollViewer.AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(OnLostMouseCapture), true);
-
-            // TEMPORARY: proves the diagnostic sink is live even before the first scroll burst.
-            ScrollTrace.Write(FormattableString.Invariant($"[ScrollProbe] attached extent={_scrollViewer.ExtentHeight:F0} viewport={_scrollViewer.ViewportHeight:F0} scrollable={_scrollViewer.ScrollableHeight:F0} trace={ScrollTrace.FilePath}"));
         }
 
         public void CancelMomentumAndFreeze()
@@ -326,32 +333,32 @@ public static class SmoothPhysicsScrollBehavior
 
         public void ResetOffset(double offset)
         {
-            _cacheSettleTimer?.Stop();
-            DetachRenderLoop();
+            DetachRenderLoop(releaseCacheWithDebounce: false);
+            ClearSurfaceCacheImmediate();
             _velocity = 0.0;
             double maxScroll = _scrollViewer.ScrollableHeight;
+            if (double.IsNaN(offset)) offset = 0.0;
+            else if (double.IsPositiveInfinity(offset)) offset = maxScroll;
             double clamped = maxScroll > 0 ? Math.Clamp(offset, 0.0, maxScroll) : Math.Max(0.0, offset);
             _currentOffset = clamped;
             _rawTargetOffset = clamped;
             _targetOffset = clamped;
 
-            _isInternalScrollUpdate = true;
-            try
+            bool differsFromCurrent = Math.Abs(_scrollViewer.VerticalOffset - clamped) > 1e-6;
+            bool differsFromPending = _pendingInternalOffset.HasValue && Math.Abs(_pendingInternalOffset.Value - clamped) > 1e-6;
+            _pendingInternalOffset = (maxScroll > 0 && differsFromCurrent)
+                ? clamped
+                : null;
+            if (differsFromCurrent || differsFromPending || maxScroll <= 0)
             {
-                _scrollViewer.ScrollToVerticalOffset(clamped);
-            }
-            finally
-            {
-                _isInternalScrollUpdate = false;
-            }
-
-            if (_scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-                if (content.RenderTransform == _overscrollTransform)
+                _isInternalScrollUpdate = true;
+                try
                 {
-                    _overscrollTransform.Y = 0.0;
-                    content.RenderTransform = null;
+                    _scrollViewer.ScrollToVerticalOffset(clamped);
+                }
+                finally
+                {
+                    _isInternalScrollUpdate = false;
                 }
             }
         }
@@ -424,19 +431,51 @@ public static class SmoothPhysicsScrollBehavior
 
         private void OnExternalScrollChanged(object sender, ScrollChangedEventArgs e)
         {
-            if (_isInternalScrollUpdate) return;
+            if (!ReferenceEquals(e.OriginalSource, _scrollViewer)) return;
+
+            if (_isInternalScrollUpdate)
+            {
+                _pendingInternalOffset = null;
+                return;
+            }
 
             if (!_isRenderingHooked && e.VerticalChange != 0)
             {
+                _pendingInternalOffset = null;
                 _currentOffset = _scrollViewer.VerticalOffset;
                 _rawTargetOffset = _currentOffset;
                 _targetOffset = _currentOffset;
             }
-            else if (_isRenderingHooked && e.ExtentHeightChange != 0)
+            else if (_isRenderingHooked)
             {
-                double maxScroll = _scrollViewer.ScrollableHeight;
-                _rawTargetOffset = Math.Clamp(_rawTargetOffset, 0.0, maxScroll);
-                _targetOffset = Math.Clamp(_targetOffset, 0.0, maxScroll);
+                if (e.ExtentHeightChange != 0)
+                {
+                    if (e.VerticalChange != 0)
+                    {
+                        _pendingInternalOffset = null;
+                    }
+                    double maxScroll = _scrollViewer.ScrollableHeight;
+                    _rawTargetOffset = Math.Clamp(_rawTargetOffset, 0.0, maxScroll);
+                    _targetOffset = Math.Clamp(_targetOffset, 0.0, maxScroll);
+                }
+                else if (e.VerticalChange != 0)
+                {
+                    if (_pendingInternalOffset.HasValue &&
+                        Math.Abs(_scrollViewer.VerticalOffset - _pendingInternalOffset.Value) <= 0.01)
+                    {
+                        _pendingInternalOffset = null;
+                        return;
+                    }
+
+                    // Yield to external navigation (e.g. ScrollIntoView, PageDown) instead of snapping back
+                    _pendingInternalOffset = null;
+                    DetachRenderLoop(releaseCacheWithDebounce: false);
+                    ClearSurfaceCacheImmediate();
+                    _velocity = 0.0;
+                    _currentOffset = _scrollViewer.VerticalOffset;
+                    _rawTargetOffset = _currentOffset;
+                    _targetOffset = _currentOffset;
+                }
             }
         }
 
@@ -484,7 +523,7 @@ public static class SmoothPhysicsScrollBehavior
 
             if (!_isRenderingHooked)
             {
-                _currentOffset = _scrollViewer.VerticalOffset;
+                _currentOffset = Math.Clamp(_pendingInternalOffset ?? _scrollViewer.VerticalOffset, 0.0, maxScroll);
                 _rawTargetOffset = _currentOffset;
                 _targetOffset = _currentOffset;
                 _velocity = 0.0;
@@ -583,38 +622,14 @@ public static class SmoothPhysicsScrollBehavior
 
         private void OnRendering(object? sender, EventArgs e)
         {
-            // TEMPORARY scroll frame-pacing probe. Remove once scroll jank is diagnosed.
-            long handlerStart = Stopwatch.GetTimestamp();
-            try
-            {
-                RenderTick(e);
-            }
-            finally
-            {
-                RecordHandlerCost(handlerStart);
-            }
-        }
-
-        private void RenderTick(EventArgs e)
-        {
             if (e is not RenderingEventArgs renderingArgs) return;
 
             if (renderingArgs.RenderingTime == _lastRenderArgsTime) return;
 
-            double dt;
-            bool hasPreviousFrame = _lastRenderArgsTime != TimeSpan.Zero;
-            if (!hasPreviousFrame)
-            {
-                dt = 1.0 / 120.0;
-            }
-            else
-            {
-                dt = (renderingArgs.RenderingTime - _lastRenderArgsTime).TotalSeconds;
-            }
+            double dt = _lastRenderArgsTime == TimeSpan.Zero
+                ? 1.0 / 120.0
+                : (renderingArgs.RenderingTime - _lastRenderArgsTime).TotalSeconds;
             _lastRenderArgsTime = renderingArgs.RenderingTime;
-
-            // TEMPORARY scroll frame-pacing probe. Remove once scroll jank is diagnosed.
-            RecordPacingSample(hasPreviousFrame, dt);
 
             dt = Math.Clamp(dt, 0.001, 0.05);
 
@@ -681,8 +696,11 @@ public static class SmoothPhysicsScrollBehavior
             double layoutOffset = isFinalSettle ? inBounds : Math.Floor(inBounds);
             double transformY = isFinalSettle ? 0.0 : -((inBounds - layoutOffset) + overscroll);
 
-            if (Math.Abs(_scrollViewer.VerticalOffset - layoutOffset) > 1e-6)
+            bool differsFromCurrent = Math.Abs(_scrollViewer.VerticalOffset - layoutOffset) > 1e-6;
+            bool differsFromPending = _pendingInternalOffset.HasValue && Math.Abs(_pendingInternalOffset.Value - layoutOffset) > 1e-6;
+            if (differsFromCurrent || differsFromPending)
             {
+                _pendingInternalOffset = differsFromCurrent ? layoutOffset : null;
                 _isInternalScrollUpdate = true;
                 try
                 {
@@ -718,7 +736,11 @@ public static class SmoothPhysicsScrollBehavior
 
             if (_isRenderingHooked) return;
 
-            IsScrolling = true;
+            if (!_isCountedAsScrolling)
+            {
+                _isCountedAsScrolling = true;
+                _activeScrollingCount++;
+            }
             TileControl.SuppressRevealForScrolling();
 
             _lastRenderArgsTime = TimeSpan.Zero;
@@ -733,8 +755,6 @@ public static class SmoothPhysicsScrollBehavior
         private void AttachSurfaceCache()
         {
             _cacheSettleTimer?.Stop();
-
-            if (_isSurfaceCacheHeld) return;
 
             if (_scrollViewer.Content is UIElement content)
             {
@@ -779,100 +799,40 @@ public static class SmoothPhysicsScrollBehavior
             _cacheSettleTimer.Start();
         }
 
-        private void DetachRenderLoop()
+        private void DetachRenderLoop(bool releaseCacheWithDebounce = true)
         {
             if (!_isRenderingHooked) return;
 
             CompositionTarget.Rendering -= OnRendering;
             _isRenderingHooked = false;
             _lastRenderArgsTime = TimeSpan.Zero;
-            IsScrolling = false;
-
-            FlushPacingProbe();
-            ReleaseSurfaceCache();
-        }
-
-        // ---------------------------------------------------------------------------------
-        // TEMPORARY scroll frame-pacing probe. Remove once scroll jank is diagnosed.
-        // Logs one line per scroll burst:
-        //   frame  = CompositionTarget.Rendering RenderingTime delta (render thread pace)
-        //   dispatch = wall-clock delta between our callbacks (UI thread pace)
-        // If frame p95 is high but dispatch is clean -> render thread (too much to draw).
-        // If dispatch is much higher than frame   -> UI thread is blocked between frames.
-        // ---------------------------------------------------------------------------------
-        private void RecordPacingSample(bool hasPreviousFrame, double dtSeconds)
-        {
-            if (!hasPreviousFrame) return;
-
-            if (_pacingCount < _pacingFrameMs.Length)
+            if (_isCountedAsScrolling)
             {
-                double ms = dtSeconds * 1000.0;
-                _pacingFrameMs[_pacingCount++] = ms;
-                if (ms > _pacingWorstFrameMs) _pacingWorstFrameMs = ms;
+                _isCountedAsScrolling = false;
+                if (_activeScrollingCount > 0) _activeScrollingCount--;
             }
 
-            double wallMs = Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
-            if (_lastTickWallMs > 0.0)
+            if (releaseCacheWithDebounce)
             {
-                double dispatchMs = wallMs - _lastTickWallMs;
-                if (dispatchMs > _pacingWorstDispatchMs) _pacingWorstDispatchMs = dispatchMs;
-                if (dispatchMs > (dtSeconds * 1000.0) + 8.0) _pacingUiStalls++;
+                ReleaseSurfaceCache();
             }
-            _lastTickWallMs = wallMs;
         }
 
-        private void FlushPacingProbe()
+        private void ClearSurfaceCacheImmediate()
         {
-            int count = _pacingCount;
-            _pacingCount = 0;
-            _lastTickWallMs = 0.0;
-            double worstFrame = _pacingWorstFrameMs;
-            _pacingWorstFrameMs = 0.0;
-            double worstDispatch = _pacingWorstDispatchMs;
-            _pacingWorstDispatchMs = 0.0;
-            int uiStalls = _pacingUiStalls;
-            _pacingUiStalls = 0;
-            double handlerSum = _pacingHandlerSumMs;
-            _pacingHandlerSumMs = 0.0;
-            double handlerWorst = _pacingHandlerWorstMs;
-            _pacingHandlerWorstMs = 0.0;
+            _cacheSettleTimer?.Stop();
+            _isSurfaceCacheHeld = false;
 
-            if (count < 8) return;
-
-            var samples = _pacingFrameMs.AsSpan(0, count);
-            samples.Sort();
-            double p50 = samples[count / 2];
-            double p95 = samples[Math.Min(count - 1, (int)(count * 0.95))];
-            double p99 = samples[Math.Min(count - 1, (int)(count * 0.99))];
-
-            int over17 = 0, over25 = 0, over50 = 0;
-            for (int i = 0; i < count; i++)
+            if (_scrollViewer.Content is UIElement content)
             {
-                double s = samples[i];
-                if (s > 16.7) over17++;
-                if (s > 25.0) over25++;
-                if (s > 50.0) over50++;
+                content.CacheMode = null;
+                content.IsHitTestVisible = true;
+                if (content.RenderTransform == _overscrollTransform)
+                {
+                    _overscrollTransform.Y = 0.0;
+                    content.RenderTransform = null;
+                }
             }
-
-            int tier = RenderCapability.Tier >> 16;
-            double dpi = 1.0;
-            try { dpi = VisualTreeHelper.GetDpi(_scrollViewer).DpiScaleX; }
-            catch (Exception ex) { Safe.Ignore(ex, "SmoothPhysicsScrollBehavior.PacingDpi"); }
-
-            bool cached = _scrollViewer.Content is UIElement content && content.CacheMode != null;
-
-            string message = FormattableString.Invariant($"[ScrollPacing] frames={count} p50={p50:F1}ms p95={p95:F1}ms p99={p99:F1}ms worst={worstFrame:F1}ms over17={over17} over25={over25} over50={over50} worstDispatch={worstDispatch:F1}ms uiStalls={uiStalls} handlerAvg={(count > 0 ? handlerSum / count : 0.0):F2}ms handlerMax={handlerWorst:F2}ms tier={tier} dpi={dpi:F2} viewport={_scrollViewer.ViewportHeight:F0} extent={_scrollViewer.ExtentHeight:F0} scrollable={_scrollViewer.ScrollableHeight:F0} cached={cached} wpCached={MetroHub.Presentation.Controllers.BackdropManager.WallpaperLayerCached}");
-
-            ScrollTrace.Write(message);
-            Serilog.Log.Information("{PacingLine}", message);
-        }
-
-        // TEMPORARY scroll frame-pacing probe. Remove once scroll jank is diagnosed.
-        private void RecordHandlerCost(long startTimestamp)
-        {
-            double ms = (Stopwatch.GetTimestamp() - startTimestamp) * 1000.0 / Stopwatch.Frequency;
-            _pacingHandlerSumMs += ms;
-            if (ms > _pacingHandlerWorstMs) _pacingHandlerWorstMs = ms;
         }
 
         private void OnCacheSettleTimerTick(object? sender, EventArgs e)
@@ -888,39 +848,68 @@ public static class SmoothPhysicsScrollBehavior
             }
         }
 
+        private void SyncOffsetFromScrollViewer()
+        {
+            if (_isRenderingHooked) return;
+            _currentOffset = _scrollViewer.VerticalOffset;
+            _rawTargetOffset = _currentOffset;
+            _targetOffset = _currentOffset;
+            _velocity = 0.0;
+        }
+
+        private void Suspend()
+        {
+            DetachRenderLoop(releaseCacheWithDebounce: false);
+            _pendingInternalOffset = null;
+            ClearSurfaceCacheImmediate();
+            _velocity = 0.0;
+            double maxScroll = Math.Max(0.0, _scrollViewer.ScrollableHeight);
+            _currentOffset = Math.Clamp(_scrollViewer.VerticalOffset, 0.0, maxScroll);
+            _rawTargetOffset = _currentOffset;
+            _targetOffset = _currentOffset;
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            SyncOffsetFromScrollViewer();
+        }
+
+        private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (_scrollViewer.IsVisible)
+            {
+                SyncOffsetFromScrollViewer();
+            }
+            else
+            {
+                Suspend();
+            }
+        }
+
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            Dispose();
+            Suspend();
         }
 
         public void Dispose()
         {
-            DetachRenderLoop();
-            _cacheSettleTimer?.Stop();
-            _cacheSettleTimer = null;
+            Suspend();
+            if (_cacheSettleTimer != null)
+            {
+                _cacheSettleTimer.Tick -= OnCacheSettleTimerTick;
+                _cacheSettleTimer = null;
+            }
 
             _scrollViewer.PreviewMouseWheel -= OnPreviewMouseWheel;
             _scrollViewer.MouseWheel -= OnMouseWheel;
             _scrollViewer.PreviewMouseDown -= OnPreviewMouseDown;
             _scrollViewer.ScrollChanged -= OnExternalScrollChanged;
+            _scrollViewer.Loaded -= OnLoaded;
             _scrollViewer.Unloaded -= OnUnloaded;
+            _scrollViewer.IsVisibleChanged -= OnIsVisibleChanged;
             _scrollViewer.RemoveHandler(Thumb.DragStartedEvent, new DragStartedEventHandler(OnThumbDragStarted));
             _scrollViewer.RemoveHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler(OnThumbDragCompleted));
             _scrollViewer.RemoveHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(OnLostMouseCapture));
-
-            _isSurfaceCacheHeld = false;
-
-            IsScrolling = false;
-            if (_scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-                content.IsHitTestVisible = true;
-                if (content.RenderTransform == _overscrollTransform)
-                {
-                    _overscrollTransform.Y = 0.0;
-                    content.RenderTransform = null;
-                }
-            }
         }
     }
 }

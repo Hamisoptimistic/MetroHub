@@ -50,7 +50,7 @@ public sealed record RadioBrowserStationDto
 
 /// <summary>
 /// Zero-dependency, resilient client for the free community Radio-Browser API (radio-browser.info).
-/// Features 3-second timeouts, round-robin DNS mirror failover (de1, nl1, at1),
+/// Features 3.5-second timeouts, round-robin mirror failover (de1, fi1, all),
 /// and desktop User-Agent headers to prevent CDN/Cloudflare rate-limits.
 /// </summary>
 public sealed class RadioBrowserClient
@@ -61,8 +61,8 @@ public sealed class RadioBrowserClient
     private static readonly string[] DefaultMirrors = new[]
     {
         "https://de1.api.radio-browser.info",
-        "https://nl1.api.radio-browser.info",
-        "https://at1.api.radio-browser.info"
+        "https://fi1.api.radio-browser.info",
+        "https://all.api.radio-browser.info"
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new()

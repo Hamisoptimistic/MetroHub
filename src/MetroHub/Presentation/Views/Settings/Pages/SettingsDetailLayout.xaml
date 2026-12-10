@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:vm="clr-namespace:MetroHub.Presentation.Views.Settings.ViewModels"
+             xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
              xmlns:behaviors="clr-namespace:MetroHub.Presentation.Controls.Behaviors"
              d:DataContext="{d:DesignInstance vm:SettingsDetailLayoutViewModel}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -149,6 +150,7 @@
             <!-- Dynamic Content Host (ScrollViewer with 4px Floating Scrollbar) -->
             <ScrollViewer Grid.Row="1"
                           Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
+                          controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                           Padding="36,0,36,24"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">

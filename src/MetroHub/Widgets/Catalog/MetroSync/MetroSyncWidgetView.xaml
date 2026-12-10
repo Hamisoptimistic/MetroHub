@@ -153,6 +153,7 @@
                               Tag="InteractiveControl"
                               Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
                               controls:AutoHideScrollBehavior.IsEnabled="True"
+                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="16,6,16,6">

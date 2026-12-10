@@ -446,6 +446,7 @@
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                                  controls:AutoHideScrollBehavior.IsEnabled="True"
+                                                 controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                                                  ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
                                                  ItemTemplate="{StaticResource RadioSearchResultItemTemplate}"
                                                  SelectionChanged="OnRadioSearchResultsSelectionChanged" />
@@ -1095,6 +1096,7 @@
                                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled"
                                               controls:AutoHideScrollBehavior.IsEnabled="True"
+                                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                                               Focusable="False">
                                     <ItemsControl x:Name="CategoriesItemsControl"
                                                   ItemsSource="{Binding Categories}">

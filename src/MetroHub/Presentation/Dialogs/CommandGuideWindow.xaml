@@ -169,6 +169,7 @@
             <ScrollViewer Grid.Row="1"
                           Style="{StaticResource FloatingScrollViewerStyle}"
                           controls:AutoHideScrollBehavior.IsEnabled="True"
+                          controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                           Padding="36,0,36,24">
                 <Grid>
                     <Grid.RowDefinitions>

@@ -632,6 +632,7 @@
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          controls:AutoHideScrollBehavior.IsEnabled="True"
+                         controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                          Visibility="Collapsed"
                          Background="Transparent"
                          BorderThickness="0"

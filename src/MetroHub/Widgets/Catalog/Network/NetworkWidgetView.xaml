@@ -729,6 +729,7 @@
                         <!-- Available Networks ListView (using ui:ListView with AutoHide ScrollBar) -->
                         <ui:ListView x:Name="AvailableNetworksListView"
                                      controls:AutoHideScrollBehavior.IsEnabled="True"
+                                     controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                                      Visibility="{Binding HasAvailableNetworks, Converter={StaticResource BoolToVis}}"
                                      ItemsSource="{Binding AvailableNetworks}"
                                      Background="Transparent"
@@ -1263,6 +1264,7 @@
                         <!-- 1. Adapter List with Floating Scrollbar -->
                         <ScrollViewer Visibility="{Binding HasPhysicalAdapters, Converter={StaticResource BoolToVis}}"
                                       Style="{StaticResource WidgetFloatingScrollViewerStyle}"
+                                      controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
                                       Focusable="False"

@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using MetroHub.Core.Services;
+using MetroHub.Presentation.Controls;
 using MetroHub.Widgets.Catalog.MetroSync.Models;
 using MetroHub.Widgets.Catalog.MetroSync.Services;
 
@@ -165,7 +166,10 @@ public sealed partial class MetroSyncWidgetView : UserControl
         Dispatcher.InvokeAsync(() =>
         {
             _scrollPending = false;
-            FeedScrollViewer?.ScrollToBottom();
+            if (FeedScrollViewer != null)
+            {
+                SmoothPhysicsScrollBehavior.ResetOffset(FeedScrollViewer, FeedScrollViewer.ScrollableHeight);
+            }
         }, DispatcherPriority.Loaded).FireAndForget("MetroSyncWidgetView.ScrollToBottom");
     }
 

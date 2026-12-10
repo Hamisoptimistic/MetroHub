@@ -438,7 +438,8 @@
                 <ScrollViewer Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
-                              controls:AutoHideScrollBehavior.IsEnabled="True">
+                              controls:AutoHideScrollBehavior.IsEnabled="True"
+                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True">
                     <ItemsControl ItemsSource="{Binding ActiveTodos}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -575,7 +576,8 @@
             <ScrollViewer Visibility="{Binding IsHistoryTodoView, Converter={StaticResource BoolToVis}}"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
-                          controls:AutoHideScrollBehavior.IsEnabled="True">
+                          controls:AutoHideScrollBehavior.IsEnabled="True"
+                          controls:SmoothPhysicsScrollBehavior.IsEnabled="True">
                 <ItemsControl ItemsSource="{Binding CompletedTodos}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>

@@ -118,6 +118,7 @@
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          controls:AutoHideScrollBehavior.IsEnabled="True"
+                         controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                          ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
                          ItemTemplate="{StaticResource SuggestionItemTemplate}"
                          SelectionChanged="OnSuggestionsSelectionChanged"
