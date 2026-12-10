@@ -34,7 +34,7 @@
             <!-- ROW 0: MEDIA PLAYER SLIM CONTROLLER                           -->
             <!-- [ ▷ Play ] ========== Track Title / Artist ========== [ < > ] -->
             <!-- ============================================================= -->
-            <Grid Grid.Row="0" Margin="14,0,14,0" Background="Transparent" VerticalAlignment="Center">
+            <Grid Grid.Row="0" Margin="14,0,14,0" Background="Transparent" ClipToBounds="True">
                 <Grid.ColumnDefinitions>
                     <!-- Col 0: Play/Pause Button -->
                     <ColumnDefinition Width="Auto" />
@@ -102,13 +102,15 @@
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    FontFamily="{DynamicResource AppDisplayFontFamily}"
                                    TextTrimming="CharacterEllipsis"
-                                   TextWrapping="NoWrap" />
+                                   TextWrapping="NoWrap"
+                                   ToolTip="{Binding Media.Title}" />
                         <TextBlock Text="{Binding Media.Artist}"
                                    FontSize="{DynamicResource TypeCaptionFontSize}"
                                    FontWeight="Normal"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap"
+                                   ToolTip="{Binding Media.Artist}"
                                    Margin="0,1,0,0">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">

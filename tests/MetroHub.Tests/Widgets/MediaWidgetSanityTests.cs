@@ -53,4 +53,14 @@ public class MediaWidgetSanityTests
         Assert.True(vm.CanSkipNext);
         Assert.True(vm.CanSkipPrevious);
     }
+
+    [Theory]
+    [InlineData("Gemini 4 Neon created a real halo\n\nBefore Neon launched", "Gemini 4 Neon created a real halo Before Neon launched")]
+    [InlineData("  Line 1\r\n\tLine 2\u2028Line 3  ", "Line 1 Line 2 Line 3")]
+    [InlineData("   \r\n\t ", "")]
+    [InlineData(null, "")]
+    public void NormalizeMetadataText_CollapsesLineBreaksAndWhitespace(string? input, string expected)
+    {
+        Assert.Equal(expected, MediaWidgetViewModel.NormalizeMetadataText(input));
+    }
 }

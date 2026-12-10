@@ -18,6 +18,13 @@ public static class GridPlacementService
     public static int MaxCols { get; set; } = 28;
     public static HashSet<int> ActiveGroupTracks { get; } = new();
 
+    public static (int SpanX, int SpanY) ResolveDefaultTileSpan(string? sizeId)
+    {
+        if (string.Equals(sizeId, "Small", StringComparison.OrdinalIgnoreCase)) return (1, 1);
+        if (string.Equals(sizeId, "Wide", StringComparison.OrdinalIgnoreCase)) return (4, 2);
+        return (2, 2);
+    }
+
     public static void SetActiveGroups(IEnumerable<TileGroupModel>? groups)
     {
         ActiveGroupTracks.Clear();

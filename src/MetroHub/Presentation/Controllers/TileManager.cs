@@ -568,6 +568,9 @@ public sealed class TileManager
         _updateExposedAddSlotsAction();
     }
 
+    private static (int SpanX, int SpanY) GetDefaultPinSpan() =>
+        GridPlacementService.ResolveDefaultTileSpan(SettingsService.Instance.Current.DefaultTileSize);
+
     public void AddFileAsTile(string filePath, double x = 0, double y = 0, bool recordHistory = true)
     {
         if (!File.Exists(filePath) && !Directory.Exists(filePath)) return;
@@ -606,6 +609,8 @@ public sealed class TileManager
             }
         }
 
+        var (spanX, spanY) = GetDefaultPinSpan();
+
         if (targetGroup != null)
         {
             var tile = new TileModel
@@ -614,8 +619,8 @@ public sealed class TileManager
                 TargetPath = filePath,
                 IconPath = iconPath,
                 TileType = TileType.App,
-                SpanX = 2,
-                SpanY = 2,
+                SpanX = spanX,
+                SpanY = spanY,
                 Group = targetGroup.Id,
                 SectionHeader = targetGroup.Title
             };
@@ -647,8 +652,9 @@ public sealed class TileManager
             return;
         }
 
+        int clampedCol = Math.Max(0, Math.Min(col, maxCols - spanX));
         var (freeCol, freeRow) = GridPlacementService.FindNearestAvailableSlot(
-            col, Math.Max(1, row), 2, 2, tiles, null, maxCols, groups);
+            clampedCol, Math.Max(1, row), spanX, spanY, tiles, null, maxCols, groups);
 
         var tileUngrouped = new TileModel
         {
@@ -656,8 +662,8 @@ public sealed class TileManager
             TargetPath = filePath,
             IconPath = iconPath,
             TileType = TileType.App,
-            SpanX = 2,
-            SpanY = 2,
+            SpanX = spanX,
+            SpanY = spanY,
             Col = freeCol,
             Row = freeRow,
             X = GridPlacementService.PixelXFromCol(freeCol),
@@ -721,6 +727,7 @@ public sealed class TileManager
             }
         }
 
+        var (spanX, spanY) = GetDefaultPinSpan();
         TileModel tile;
 
         if (targetGroup != null)
@@ -731,8 +738,8 @@ public sealed class TileManager
                 TargetPath = normalized,
                 IconPath = iconPath,
                 TileType = TileType.WebUrl,
-                SpanX = 2,
-                SpanY = 2,
+                SpanX = spanX,
+                SpanY = spanY,
                 Group = targetGroup.Id,
                 SectionHeader = targetGroup.Title
             };
@@ -764,8 +771,9 @@ public sealed class TileManager
         }
         else
         {
+            int clampedCol = Math.Max(0, Math.Min(col, maxCols - spanX));
             var (freeCol, freeRow) = GridPlacementService.FindNearestAvailableSlot(
-                col, Math.Max(1, row), 2, 2, tiles, null, maxCols, groups);
+                clampedCol, Math.Max(1, row), spanX, spanY, tiles, null, maxCols, groups);
 
             tile = new TileModel
             {
@@ -773,8 +781,8 @@ public sealed class TileManager
                 TargetPath = normalized,
                 IconPath = iconPath,
                 TileType = TileType.WebUrl,
-                SpanX = 2,
-                SpanY = 2,
+                SpanX = spanX,
+                SpanY = spanY,
                 Col = freeCol,
                 Row = freeRow,
                 X = GridPlacementService.PixelXFromCol(freeCol),
@@ -1077,13 +1085,13 @@ public sealed class TileManager
             }
         }
 
+        var (pinSpanX, pinSpanY) = GetDefaultPinSpan();
+
         if (targetGroup != null)
         {
             string? iconPathG = item.TileType == TileType.WebUrl
                 ? null
                 : IconExtractorService.ExtractAndCacheIcon(item.TargetPath);
-            int pinSpanX = Math.Min(item.SpanX > 0 ? item.SpanX : 2, 4);
-            int pinSpanY = item.SpanY > 0 ? item.SpanY : 2;
             var groupTile = new TileModel
             {
                 Title = item.Name,
@@ -1142,8 +1150,8 @@ public sealed class TileManager
             return;
         }
 
-        int spanX = item.SpanX > 0 ? item.SpanX : 2;
-        int spanY = item.SpanY > 0 ? item.SpanY : 2;
+        int spanX = pinSpanX;
+        int spanY = pinSpanY;
 
         int clampedCol = Math.Max(0, Math.Min(col, maxCols - spanX));
         int clampedRow = Math.Max(1, row);

@@ -553,9 +553,13 @@ public sealed partial class MediaWidgetViewModel : WidgetViewModelBase, IWidgetC
     {
         if (props == null) return;
 
-        string cleanTitle = props.Title?.Trim() ?? string.Empty;
-        string cleanArtist = props.Artist?.Trim() ?? string.Empty;
-        string cleanAlbum = props.AlbumTitle?.Trim() ?? props.AlbumArtist?.Trim() ?? string.Empty;
+        string cleanTitle = NormalizeMetadataText(props.Title);
+        string cleanArtist = NormalizeMetadataText(props.Artist);
+        string cleanAlbum = NormalizeMetadataText(props.AlbumTitle);
+        if (cleanAlbum.Length == 0)
+        {
+            cleanAlbum = NormalizeMetadataText(props.AlbumArtist);
+        }
 
         if (string.IsNullOrWhiteSpace(cleanTitle) && string.IsNullOrWhiteSpace(cleanArtist))
         {
@@ -1425,6 +1429,16 @@ public sealed partial class MediaWidgetViewModel : WidgetViewModelBase, IWidgetC
         int decodeWidth)
     {
         return DecodeArtwork(bytes, decodeWidth, out _, out _);
+    }
+
+    /// <summary>
+    /// Collapses embedded line breaks, tabs, and repeated whitespace from SMTC
+    /// metadata into single spaces so compact widget labels stay single-line.
+    /// </summary>
+    public static string NormalizeMetadataText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        return string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     public static string ResolveSourceName(string? appId, string? title, string? artist)

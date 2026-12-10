@@ -32,7 +32,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Row 0: Top Section (Track Info + Elevated Album Art) -->
-                <Grid Grid.Row="0">
+                <Grid Grid.Row="0" ClipToBounds="True">
                     <!-- Album Art Container on Right Side -->
                     <Grid HorizontalAlignment="Right"
                           VerticalAlignment="Center"
@@ -93,6 +93,7 @@
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap"
+                                       ToolTip="{Binding Title}"
                                        Margin="0,0,0,3" />
 
                             <!-- Artist Name -->
@@ -103,6 +104,7 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap"
+                                       ToolTip="{Binding Artist}"
                                        Margin="0,0,0,4">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
@@ -136,6 +138,7 @@
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            TextTrimming="CharacterEllipsis"
                                            TextWrapping="NoWrap"
+                                           ToolTip="{Binding Album}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </StackPanel>
@@ -223,8 +226,7 @@
             <!-- ============================================================= -->
             <Grid Visibility="{Binding IsSlimMode, Converter={StaticResource BoolToVis}}"
                   Margin="14,0,14,0"
-                  VerticalAlignment="Center"
-                  >
+                  ClipToBounds="True">
                 <Grid.ColumnDefinitions>
                     <!-- Col 0: Single Play/Pause Button -->
                     <ColumnDefinition Width="Auto" />
@@ -292,7 +294,8 @@
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    FontFamily="{DynamicResource AppDisplayFontFamily}"
                                    TextTrimming="CharacterEllipsis"
-                                   TextWrapping="NoWrap" />
+                                   TextWrapping="NoWrap"
+                                   ToolTip="{Binding Title}" />
                         <TextBlock Text="{Binding Artist}"
                                    FontSize="{DynamicResource TypeCaptionFontSize}"
                                    FontWeight="Normal"
@@ -300,6 +303,7 @@
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap"
+                                   ToolTip="{Binding Artist}"
                                    Margin="0,1,0,0">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -433,8 +437,8 @@
                 <!-- ROW 1: TRANSLUCENT ACRYLIC CHIN (PHYSICAL CONTROLS)       -->
                 <!-- ========================================================= -->
                 <Border Grid.Row="1"
-                        CornerRadius="{DynamicResource ControlCornerRadiusBottom}"
-                        >
+                        ClipToBounds="True"
+                        CornerRadius="{DynamicResource ControlCornerRadiusBottom}">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#1CFFFFFF" Offset="0.0" />

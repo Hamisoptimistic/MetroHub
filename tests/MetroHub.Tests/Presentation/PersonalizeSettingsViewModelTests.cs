@@ -402,4 +402,44 @@ public class PersonalizeSettingsViewModelTests
             current.SlideshowLastChangedUtc = originalLastChanged;
         }
     }
+
+    [Theory]
+    [InlineData("Small", 1, 1)]
+    [InlineData("Medium", 2, 2)]
+    [InlineData("Wide", 4, 2)]
+    [InlineData("Unknown", 2, 2)]
+    [InlineData(null, 2, 2)]
+    public void GridPlacementService_ResolveDefaultTileSpan_MapsKnownSizesAndFallsBackToMedium(string? sizeId, int expectedX, int expectedY)
+    {
+        var (spanX, spanY) = GridPlacementService.ResolveDefaultTileSpan(sizeId);
+        Assert.Equal(expectedX, spanX);
+        Assert.Equal(expectedY, spanY);
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_DefaultTileSize_InitializesFallsBackAndNotifies()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSize = current.DefaultTileSize;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.DefaultTileSize = "Unknown";
+            var fallbackVm = new PersonalizeSettingsViewModel();
+            Assert.Equal("Medium", fallbackVm.SelectedDefaultTileSize.Id);
+            Assert.Equal("Medium (2x2)", fallbackVm.SelectedDefaultTileSize.Label);
+
+            fallbackVm.SelectedDefaultTileSize = new TileSizeOption("Wide", "Wide (4x2)");
+            Assert.Equal("Wide", current.DefaultTileSize);
+            Assert.Equal(nameof(AppSettings.DefaultTileSize), lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.DefaultTileSize = originalSize;
+        }
+    }
 }

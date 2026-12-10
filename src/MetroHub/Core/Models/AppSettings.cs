@@ -30,6 +30,7 @@ public sealed class AppSettings
 
     public double AcrylicOpacity { get; set; } = 0.60;
     public int TileCornerRadius { get; set; } = 2; // 0 (Metro Sharp), 2 (Subtle Edge), 4 (Medium), 8 (Fluent Rounded)
+    public string DefaultTileSize { get; set; } = "Medium"; // Small, Medium, Wide
     public string EdgeHighlightStyle { get; set; } = "White"; // White, SystemAccent
     public bool DefaultColourfulTiles { get; set; }
     public bool EnableTileHoverGlow { get; set; } = true;

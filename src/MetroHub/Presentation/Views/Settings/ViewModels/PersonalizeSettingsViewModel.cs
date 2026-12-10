@@ -14,6 +14,11 @@ namespace MetroHub.Presentation.Views.Settings.ViewModels;
 public sealed record TileCornerOption(string Label, int Radius);
 
 /// <summary>
+/// Represents a selectable default pin tile size in Personalize settings.
+/// </summary>
+public sealed record TileSizeOption(string Id, string Label);
+
+/// <summary>
 /// Represents a selectable tile edge highlight style in Personalize settings.
 /// </summary>
 public sealed record EdgeHighlightOption(string Id, string Label);
@@ -34,6 +39,13 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         new("Rounded", 8)
     ];
 
+    public IReadOnlyList<TileSizeOption> TileSizeOptions { get; } =
+    [
+        new("Small", "Small (1x1)"),
+        new("Medium", "Medium (2x2)"),
+        new("Wide", "Wide (4x2)")
+    ];
+
     public IReadOnlyList<EdgeHighlightOption> EdgeHighlightOptions { get; } =
     [
         new("White", "White"),
@@ -48,6 +60,9 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private TileCornerOption _selectedTileCorner;
+
+    [ObservableProperty]
+    private TileSizeOption _selectedDefaultTileSize;
 
     [ObservableProperty]
     private EdgeHighlightOption _selectedEdgeHighlight;
@@ -137,6 +152,10 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         try
         {
             _selectedTileCorner = FindOption(TileCornerOptions, o => o.Radius == current.TileCornerRadius, TileCornerOptions[1]);
+            _selectedDefaultTileSize = FindOption(
+                TileSizeOptions,
+                s => string.Equals(s.Id, current.DefaultTileSize, StringComparison.OrdinalIgnoreCase),
+                TileSizeOptions[1]);
             _selectedEdgeHighlight = FindOption(
                 EdgeHighlightOptions,
                 e => string.Equals(e.Id, current.EdgeHighlightStyle, StringComparison.OrdinalIgnoreCase),
@@ -421,5 +440,14 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         if (_isInitializing) return;
         _settingsService.Current.SlideshowShuffle = value;
         _settingsService.NotifyChanged(nameof(AppSettings.SlideshowShuffle));
+    }
+
+    partial void OnSelectedDefaultTileSizeChanged(TileSizeOption value)
+    {
+        if (_isInitializing || value is null) return;
+        if (string.Equals(_settingsService.Current.DefaultTileSize, value.Id, StringComparison.OrdinalIgnoreCase)) return;
+
+        _settingsService.Current.DefaultTileSize = value.Id;
+        _settingsService.NotifyChanged(nameof(AppSettings.DefaultTileSize));
     }
 }

@@ -546,6 +546,29 @@
                       DisplayMemberPath="Label" />
         </ui:CardControl>
 
+        <!-- Default Tile Size -->
+        <ui:CardControl>
+            <ui:CardControl.Icon>
+                <ui:SymbolIcon Symbol="Grid24" FontSize="18" />
+            </ui:CardControl.Icon>
+            <ui:CardControl.Header>
+                <StackPanel>
+                    <TextBlock Text="Default Tile Size"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Default size for newly pinned tiles"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ComboBox MinWidth="160"
+                      ItemsSource="{Binding TileSizeOptions}"
+                      SelectedItem="{Binding SelectedDefaultTileSize, Mode=TwoWay}"
+                      DisplayMemberPath="Label" />
+        </ui:CardControl>
+
         <!-- Tile Corners (Placed at bottom to prevent dropdown overlap) -->
         <ui:CardControl>
             <ui:CardControl.Icon>
