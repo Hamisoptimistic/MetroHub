@@ -43,6 +43,9 @@ public sealed record RadioBrowserStationDto
     [JsonPropertyName("lastcheckok")]
     public int LastCheckOk { get; init; }
 
+    [JsonPropertyName("clickcount")]
+    public int ClickCount { get; init; }
+
     /// <summary>Best direct stream URL available (resolved edge endpoint or raw URL).</summary>
     [JsonIgnore]
     public string BestStreamUrl => !string.IsNullOrWhiteSpace(UrlResolved) ? UrlResolved : Url;
@@ -83,22 +86,50 @@ public sealed class RadioBrowserClient
     }
 
     /// <summary>
-    /// Searches for online radio stations by name or tag with automatic mirror failover and debounced cancellation.
+    /// Searches for online radio stations by name and tag with automatic mirror failover,
+    /// broken-stream filtering, deduplication, and popularity ranking.
     /// </summary>
     /// <param name="query">Search term (e.g. "Lofi", "SomaFM", "Chill").</param>
-    /// <param name="limit">Maximum number of results (default: 20).</param>
+    /// <param name="limit">Maximum number of results (default: 20, max: 100).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>List of matching stations.</returns>
-    public async Task<IReadOnlyList<RadioBrowserStationDto>> SearchStationsAsync(string query, int limit = 20, CancellationToken ct = default)
+    public Task<IReadOnlyList<RadioBrowserStationDto>> SearchStationsAsync(
+        string query,
+        int limit = 20,
+        CancellationToken ct = default)
+        => SearchStationsCoreAsync(query, limit, includeTags: true, ct);
+
+    private async Task<IReadOnlyList<RadioBrowserStationDto>> SearchStationsCoreAsync(
+        string query,
+        int limit,
+        bool includeTags,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
             return Array.Empty<RadioBrowserStationDto>();
         }
 
+        int clampedLimit = Math.Clamp(limit, 1, 100);
         string encodedQuery = Uri.EscapeDataString(query.Trim());
-        string endpointPath = $"/json/stations/byname/{encodedQuery}?limit={Math.Clamp(limit, 1, 100)}&order=clickcount&reverse=true";
+        string queryParams = $"?limit={clampedLimit}&order=clickcount&reverse=true&hidebroken=true";
+        string namePath = $"/json/stations/byname/{encodedQuery}{queryParams}";
 
+        if (!includeTags)
+        {
+            return await FetchStationsAsync(namePath, ct).ConfigureAwait(false);
+        }
+
+        string tagPath = $"/json/stations/bytag/{encodedQuery}{queryParams}";
+        var nameTask = FetchStationsAsync(namePath, ct);
+        var tagTask = FetchStationsAsync(tagPath, ct);
+        var batches = await Task.WhenAll(nameTask, tagTask).ConfigureAwait(false);
+
+        return MergeStationResults(batches[0], batches[1], clampedLimit);
+    }
+
+    private async Task<List<RadioBrowserStationDto>> FetchStationsAsync(string endpointPath, CancellationToken ct)
+    {
         var results = await ExecuteWithMirrorFailoverAsync(async (baseUrl, linkedCt) =>
         {
             string url = baseUrl + endpointPath;
@@ -109,7 +140,48 @@ public sealed class RadioBrowserClient
             return await JsonSerializer.DeserializeAsync<List<RadioBrowserStationDto>>(stream, JsonOptions, linkedCt).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
 
-        return results ?? (IReadOnlyList<RadioBrowserStationDto>)Array.Empty<RadioBrowserStationDto>();
+        return results ?? [];
+    }
+
+    private static List<RadioBrowserStationDto> MergeStationResults(
+        List<RadioBrowserStationDto> nameResults,
+        List<RadioBrowserStationDto> tagResults,
+        int limit)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<RadioBrowserStationDto>(Math.Min(limit * 2, nameResults.Count + tagResults.Count));
+
+        AddUnique(nameResults);
+        AddUnique(tagResults);
+
+        merged.Sort((a, b) =>
+        {
+            int okCmp = (b.LastCheckOk == 1).CompareTo(a.LastCheckOk == 1);
+            if (okCmp != 0) return okCmp;
+            return b.ClickCount.CompareTo(a.ClickCount);
+        });
+
+        if (merged.Count > limit)
+        {
+            merged.RemoveRange(limit, merged.Count - limit);
+        }
+
+        return merged;
+
+        void AddUnique(List<RadioBrowserStationDto> source)
+        {
+            foreach (var station in source)
+            {
+                if (string.IsNullOrWhiteSpace(station.BestStreamUrl)) continue;
+                string key = !string.IsNullOrWhiteSpace(station.StationUuid)
+                    ? station.StationUuid.Trim()
+                    : station.BestStreamUrl.Trim();
+                if (seen.Add(key))
+                {
+                    merged.Add(station);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -141,7 +213,7 @@ public sealed class RadioBrowserClient
         // 2. Fallback resolution by exact or closest station name
         if (!string.IsNullOrWhiteSpace(stationName))
         {
-            var searchResults = await SearchStationsAsync(stationName, limit: 3, ct).ConfigureAwait(false);
+            var searchResults = await SearchStationsCoreAsync(stationName, limit: 3, includeTags: false, ct).ConfigureAwait(false);
             var match = searchResults.FirstOrDefault(s => s.LastCheckOk == 1 && !string.IsNullOrWhiteSpace(s.BestStreamUrl));
             if (match != null)
             {

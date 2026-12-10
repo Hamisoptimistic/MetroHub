@@ -261,4 +261,83 @@ public class RadioStationDialogTests
             dlg.Close();
         });
     }
+
+    [Fact]
+    public void RadioStationDialog_PreviewAndValidationErrors_ClearOnNextActionAndInput()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dlg = new RadioStationDialog
+            {
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Left = -20000,
+                Top = -20000
+            };
+            dlg.Setup("ambient");
+
+            var badItem = new RadioSearchResultItem
+            {
+                Name = "Broken Station",
+                Subtitle = "Ambient",
+                BitrateDisplay = "Stream",
+                ResolvedStreamUrl = string.Empty,
+                StationUuid = "bad-1",
+                BitrateKbps = 128
+            };
+            var secondItem = new RadioSearchResultItem
+            {
+                Name = "Next Station",
+                Subtitle = "Ambient",
+                BitrateDisplay = "128 kbps",
+                ResolvedStreamUrl = "http://127.0.0.1:1/stream.mp3",
+                StationUuid = "next-2",
+                BitrateKbps = 128
+            };
+            dlg.RadioSearchResults.Add(badItem);
+            dlg.RadioSearchResults.Add(secondItem);
+
+            dlg.Show();
+            dlg.UpdateLayout();
+
+            try
+            {
+                var firstContainer = dlg.RadioSearchResultsList.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
+                var secondContainer = dlg.RadioSearchResultsList.ItemContainerGenerator.ContainerFromIndex(1) as ListBoxItem;
+                Assert.NotNull(firstContainer);
+                Assert.NotNull(secondContainer);
+
+                var firstPlayBtn = AutoHideScrollBehavior.FindChild<Button>(firstContainer!);
+                var secondPlayBtn = AutoHideScrollBehavior.FindChild<Button>(secondContainer!);
+                Assert.NotNull(firstPlayBtn);
+                Assert.NotNull(secondPlayBtn);
+
+                // 1. Clicking preview on broken item shows preview error
+                firstPlayBtn!.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                dlg.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioSearchStatusMessage.Visibility);
+                Assert.Equal("Preview unavailable (stream URL is empty)", dlg.RadioSearchStatusMessage.Text);
+
+                // 2. Clicking preview on next station clears the stale error immediately
+                secondPlayBtn!.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchStatusMessage.Visibility);
+
+                // 3. Editing name fields clears validation errors in Search Editor & Direct URL tabs
+                dlg.SelectRadioSearchResult(secondItem);
+                dlg.RadioSearchEditorStatusMessage.Text = "Please enter a station name.";
+                dlg.RadioSearchEditorStatusMessage.Visibility = System.Windows.Visibility.Visible;
+                dlg.RadioSearchNameInput.Text = "Updated Name";
+                Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchEditorStatusMessage.Visibility);
+
+                dlg.RadioDirectStatusMessage.Text = "Please enter a station name.";
+                dlg.RadioDirectStatusMessage.Visibility = System.Windows.Visibility.Visible;
+                dlg.RadioDirectNameInput.Text = "Custom Name";
+                Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioDirectStatusMessage.Visibility);
+            }
+            finally
+            {
+                dlg.Close();
+            }
+        });
+    }
 }

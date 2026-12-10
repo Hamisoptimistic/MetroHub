@@ -434,4 +434,87 @@ public class RadioBrowserAndProbeTests
         Assert.Equal("https://usa9.fastcast4u.com/proxy/arnifm?mp=/1", res2.ResolvedStreamUrl);
         Assert.Equal("audio/aacp", res2.ContentType);
     }
+
+    [Fact]
+    public async Task RadioBrowserClient_SearchStations_FiltersBrokenAndMergesNameAndTagByPopularity()
+    {
+        bool sawNameHideBroken = false;
+        bool sawTagHideBroken = false;
+
+        var handler = new MockHttpMessageHandler(req =>
+        {
+            string uri = req.RequestUri!.ToString();
+            if (uri.Contains("/byname/"))
+            {
+                sawNameHideBroken = uri.Contains("hidebroken=true");
+                string nameJson = """
+                [
+                  { "stationuuid": "spam-1", "name": "Spam Synthwave Hits", "url_resolved": "https://spam.fm/1", "clickcount": 5, "lastcheckok": 1 },
+                  { "stationuuid": "shared-1", "name": "Nightride FM", "url_resolved": "https://nightride.fm/1", "clickcount": 400, "lastcheckok": 1 },
+                  { "stationuuid": "dead-1", "name": "Dead Station", "url_resolved": "https://dead.fm/1", "clickcount": 9999, "lastcheckok": 0 }
+                ]
+                """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(nameJson, System.Text.Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (uri.Contains("/bytag/"))
+            {
+                sawTagHideBroken = uri.Contains("hidebroken=true");
+                string tagJson = """
+                [
+                  { "stationuuid": "shared-1", "name": "Nightride FM", "url_resolved": "https://nightride.fm/1", "clickcount": 400, "lastcheckok": 1 },
+                  { "stationuuid": "tag-1", "name": "NEU RADIO", "url_resolved": "https://neuradio.fm/1", "clickcount": 900, "lastcheckok": 1 }
+                ]
+                """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(tagJson, System.Text.Encoding.UTF8, "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var client = new RadioBrowserClient(new HttpClient(handler));
+        var results = await client.SearchStationsAsync("synthwave", limit: 3);
+
+        Assert.True(sawNameHideBroken);
+        Assert.True(sawTagHideBroken);
+        Assert.Equal(3, results.Count);
+        Assert.Equal("NEU RADIO", results[0].Name);
+        Assert.Equal("Nightride FM", results[1].Name);
+        Assert.Equal("Spam Synthwave Hits", results[2].Name);
+    }
+
+    [Fact]
+    public async Task RadioBrowserClient_SearchStations_SurvivesSingleEndpointFailure()
+    {
+        var handler = new MockHttpMessageHandler(req =>
+        {
+            string uri = req.RequestUri!.ToString();
+            if (uri.Contains("/bytag/"))
+            {
+                string tagJson = """
+                [
+                  { "stationuuid": "tag-only", "name": "Pure Ambient FM", "url_resolved": "https://ambient.fm/live", "clickcount": 250, "lastcheckok": 1 }
+                ]
+                """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(tagJson, System.Text.Encoding.UTF8, "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+
+        var client = new RadioBrowserClient(new HttpClient(handler));
+        var results = await client.SearchStationsAsync("ambient", limit: 50);
+
+        Assert.Single(results);
+        Assert.Equal("Pure Ambient FM", results[0].Name);
+    }
 }
