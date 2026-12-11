@@ -212,6 +212,20 @@ public static class SmoothPhysicsScrollBehavior
         }
     }
 
+    internal static double CalculateFallbackNotchStep(double viewportHeight, int wheelScrollLines)
+    {
+        if (wheelScrollLines < 0)
+        {
+            return viewportHeight > 0 ? viewportHeight * 0.85 : 300.0;
+        }
+
+        double baseStep = viewportHeight > 0
+            ? Math.Clamp(viewportHeight * 0.12, 56.0, 110.0)
+            : 76.0;
+        double lineFactor = wheelScrollLines > 0 ? (wheelScrollLines / 3.0) : 1.0;
+        return baseStep * lineFactor;
+    }
+
     internal static bool IsOverNestedScrollContainer(DependencyObject? source, ScrollViewer parent)
     {
         DependencyObject? current = source;
@@ -507,7 +521,7 @@ public static class SmoothPhysicsScrollBehavior
         private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             double maxScroll = _scrollViewer.ScrollableHeight;
-            if (!s_isGloballyEnabled || e.Handled || maxScroll <= 0) return;
+            if (e.Handled || maxScroll <= 0) return;
 
             // Do not intercept if Ctrl is pressed (e.g. zoom in Notepad / Photos)
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return;
@@ -515,6 +529,28 @@ public static class SmoothPhysicsScrollBehavior
             // Do not intercept if cursor is over a nested scroll container (e.g. Radio, Notepad, Network)
             if (IsOverNestedScrollContainer(e.OriginalSource as DependencyObject, _scrollViewer))
             {
+                return;
+            }
+
+            if (!s_isGloballyEnabled)
+            {
+                // Precision Touchpad sends sub-detent deltas: let WPF handle them natively
+                if (e.Delta == 0 || (Math.Abs(e.Delta) % Mouse.MouseWheelDeltaForOneLine) != 0)
+                {
+                    return;
+                }
+
+                double fallbackStep = -Math.Sign(e.Delta)
+                    * CalculateFallbackNotchStep(_scrollViewer.ViewportHeight, SystemParameters.WheelScrollLines)
+                    * (Math.Abs(e.Delta) / (double)Mouse.MouseWheelDeltaForOneLine);
+                double nextOffset = Math.Clamp(_scrollViewer.VerticalOffset + fallbackStep, 0.0, maxScroll);
+                if (Math.Abs(nextOffset - _scrollViewer.VerticalOffset) < 0.01)
+                {
+                    return;
+                }
+
+                _scrollViewer.ScrollToVerticalOffset(nextOffset);
+                e.Handled = true;
                 return;
             }
 

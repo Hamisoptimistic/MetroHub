@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controls;
@@ -1332,7 +1333,8 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
                 Assert.NotNull(content.CacheMode);
 
-                // Reset momentum, then turn setting off: wheel events pass through and no BitmapCache is attached
+                // Reset momentum, then turn setting off: mouse wheel uses direct fallback scroll with no GPU cache,
+                // while Precision Touchpad sub-detents pass straight through to WPF.
                 SmoothPhysicsScrollBehavior.ResetOffset(sv, 0.0);
                 SettingsService.Instance.Current.EnableSmoothScrolling = false;
                 SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
@@ -1342,7 +1344,19 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                     RoutedEvent = UIElement.PreviewMouseWheelEvent
                 };
                 sv.RaiseEvent(standardWheelArgs);
-                Assert.False(standardWheelArgs.Handled);
+                sv.UpdateLayout();
+                Assert.True(standardWheelArgs.Handled);
+                Assert.True(sv.VerticalOffset > 0.0);
+                Assert.False(SmoothPhysicsScrollBehavior.IsScrolling);
+                Assert.Null(content.CacheMode);
+                Assert.Same(Transform.Identity, content.RenderTransform);
+
+                var touchpadWheelArgs = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -15)
+                {
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent
+                };
+                sv.RaiseEvent(touchpadWheelArgs);
+                Assert.False(touchpadWheelArgs.Handled);
                 Assert.False(SmoothPhysicsScrollBehavior.IsScrolling);
                 Assert.Null(content.CacheMode);
 
@@ -1366,6 +1380,21 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 window.Close();
             }
         });
+    }
+
+    [Theory]
+    [InlineData(200.0, 3, 56.0)]     // Small widget clamped to floor
+    [InlineData(800.0, 3, 96.0)]     // Laptop viewport 12%
+    [InlineData(2160.0, 3, 110.0)]   // 4K @ 100% clamped to ceiling
+    [InlineData(800.0, 6, 192.0)]    // Respects Windows WheelScrollLines multiplier
+    [InlineData(800.0, -1, 680.0)]   // Respects Windows "One screen at a time"
+    public void CalculateFallbackNotchStep_ClampsViewportAndScalesWithSystemLines(
+        double viewportHeight,
+        int wheelScrollLines,
+        double expectedStep)
+    {
+        double step = SmoothPhysicsScrollBehavior.CalculateFallbackNotchStep(viewportHeight, wheelScrollLines);
+        Assert.Equal(expectedStep, step, 3);
     }
 }
 
