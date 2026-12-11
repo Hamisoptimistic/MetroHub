@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using MetroHub.Core.Models;
+using MetroHub.Core.Services;
 using MetroHub.Presentation.Controls;
 using MetroHub.Widgets.Catalog.Radio;
 using MetroHub.Widgets.Catalog.Radio.Services;
@@ -1287,6 +1289,80 @@ public sealed class SmoothPhysicsScrollBehaviorTests
             }
             finally
             {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void GlobalEnableSmoothScrollingSetting_TogglesPhysicsAndCacheLive_OnSta()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            bool originalSetting = SettingsService.Instance.Current.EnableSmoothScrolling;
+            var content = new Border { Width = 300, Height = 1000 };
+            var sv = new ScrollViewer { Width = 300, Height = 300, Content = content };
+
+            var window = new Window
+            {
+                Width = 300,
+                Height = 300,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Left = -20000,
+                Top = -20000,
+                Content = sv
+            };
+            window.Show();
+            window.UpdateLayout();
+
+            try
+            {
+                SettingsService.Instance.Current.EnableSmoothScrolling = true;
+                SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
+                SmoothPhysicsScrollBehavior.SetIsEnabled(sv, true);
+
+                // Physics scroll engages when enabled
+                var wheelArgs = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
+                {
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent
+                };
+                sv.RaiseEvent(wheelArgs);
+                Assert.True(wheelArgs.Handled);
+                Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
+                Assert.NotNull(content.CacheMode);
+
+                // Reset momentum, then turn setting off: wheel events pass through and no BitmapCache is attached
+                SmoothPhysicsScrollBehavior.ResetOffset(sv, 0.0);
+                SettingsService.Instance.Current.EnableSmoothScrolling = false;
+                SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
+
+                var standardWheelArgs = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
+                {
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent
+                };
+                sv.RaiseEvent(standardWheelArgs);
+                Assert.False(standardWheelArgs.Handled);
+                Assert.False(SmoothPhysicsScrollBehavior.IsScrolling);
+                Assert.Null(content.CacheMode);
+
+                // Re-enabling restores physics scrolling without re-attaching XAML
+                SettingsService.Instance.Current.EnableSmoothScrolling = true;
+                SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
+                var restoredWheelArgs = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
+                {
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent
+                };
+                sv.RaiseEvent(restoredWheelArgs);
+                Assert.True(restoredWheelArgs.Handled);
+                Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
+
+                SmoothPhysicsScrollBehavior.SetIsEnabled(sv, false);
+            }
+            finally
+            {
+                SettingsService.Instance.Current.EnableSmoothScrolling = originalSetting;
+                SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
                 window.Close();
             }
         });

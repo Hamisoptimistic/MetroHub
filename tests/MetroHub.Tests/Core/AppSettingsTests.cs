@@ -35,6 +35,7 @@ public class AppSettingsTests
         Assert.True(settings.DismissOnDeactivate);
         Assert.False(settings.StartMinimized);
         Assert.False(settings.LaunchAtStartup);
+        Assert.True(settings.EnableSmoothScrolling);
         Assert.NotNull(settings.SidebarShortcuts);
         Assert.NotEmpty(settings.SidebarShortcuts);
     }
@@ -55,6 +56,7 @@ public class AppSettingsTests
             WallpaperOverlayEffect = "RainyGlass",
             LaunchAtStartup = true,
             StartMinimized = true,
+            EnableSmoothScrolling = false,
             CloseOnLaunch = false,
             DismissOnDeactivate = false,
             AcrylicOpacity = 0.90,
@@ -79,6 +81,7 @@ public class AppSettingsTests
         Assert.Equal(original.WallpaperOverlayEffect, deserialized.WallpaperOverlayEffect);
         Assert.Equal(original.LaunchAtStartup, deserialized.LaunchAtStartup);
         Assert.Equal(original.StartMinimized, deserialized.StartMinimized);
+        Assert.False(deserialized.EnableSmoothScrolling);
         Assert.Equal(original.CloseOnLaunch, deserialized.CloseOnLaunch);
         Assert.Equal(original.DismissOnDeactivate, deserialized.DismissOnDeactivate);
         Assert.Equal(original.AcrylicOpacity, deserialized.AcrylicOpacity, 2);
@@ -109,6 +112,7 @@ public class AppSettingsTests
         Assert.Equal(0.60, settings.AcrylicOpacity, 2);
         Assert.Equal("None", settings.WallpaperEffect);
         Assert.Equal("None", settings.WallpaperOverlayEffect);
+        Assert.True(settings.EnableSmoothScrolling);
         Assert.NotNull(settings.SidebarShortcuts);
     }
 

@@ -13,6 +13,7 @@ public class GeneralSettingsViewModelTests
         var vm = new GeneralSettingsViewModel();
 
         Assert.Equal(SettingsService.Instance.Current.StartMinimized, vm.StartMinimized);
+        Assert.Equal(SettingsService.Instance.Current.EnableSmoothScrolling, vm.EnableSmoothScrolling);
         Assert.Equal("Follow Mouse", vm.SelectedTargetDisplay);
         Assert.True(vm.ShowTrayIcon);
         Assert.Contains("Follow Mouse", vm.TargetDisplays);
@@ -24,11 +25,15 @@ public class GeneralSettingsViewModelTests
     {
         var vm = new GeneralSettingsViewModel();
         bool initialMinimized = vm.StartMinimized;
+        bool initialSmoothScrolling = vm.EnableSmoothScrolling;
 
         try
         {
             vm.StartMinimized = !initialMinimized;
             Assert.Equal(!initialMinimized, SettingsService.Instance.Current.StartMinimized);
+
+            vm.EnableSmoothScrolling = !initialSmoothScrolling;
+            Assert.Equal(!initialSmoothScrolling, SettingsService.Instance.Current.EnableSmoothScrolling);
 
             vm.SelectedTargetDisplay = "Primary Display";
             Assert.Equal("Primary Display", vm.SelectedTargetDisplay);
@@ -39,6 +44,7 @@ public class GeneralSettingsViewModelTests
         finally
         {
             vm.StartMinimized = initialMinimized;
+            vm.EnableSmoothScrolling = initialSmoothScrolling;
         }
     }
 }

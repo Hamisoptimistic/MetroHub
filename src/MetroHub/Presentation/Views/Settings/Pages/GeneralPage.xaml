@@ -97,6 +97,26 @@
             </StackPanel>
         </ui:CardControl>
 
+        <!-- Card: Smooth Scrolling -->
+        <ui:CardControl>
+            <ui:CardControl.Icon>
+                <ui:SymbolIcon Symbol="ArrowAutofitHeight24" FontSize="18" />
+            </ui:CardControl.Icon>
+            <ui:CardControl.Header>
+                <StackPanel>
+                    <TextBlock Text="Smooth Scrolling"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Use smooth physics scrolling instead of standard Windows scrolling"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding EnableSmoothScrolling, Mode=TwoWay}" />
+        </ui:CardControl>
+
         <!-- Card 4: Display (Placed at bottom to prevent dropdown overlap) -->
         <ui:CardControl>
             <ui:CardControl.Icon>

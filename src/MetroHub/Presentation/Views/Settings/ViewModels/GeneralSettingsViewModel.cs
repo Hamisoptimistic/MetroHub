@@ -24,6 +24,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _showTrayIcon = true;
 
+    [ObservableProperty]
+    private bool _enableSmoothScrolling = true;
+
     // --- Windows Hibernation Integration ---
     [ObservableProperty]
     private bool _isHibernateEnabled;
@@ -61,6 +64,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
 
             _launchAtStartup = current.LaunchAtStartup;
             _startMinimized = current.StartMinimized;
+            _enableSmoothScrolling = current.EnableSmoothScrolling;
             UpdateHibernateState();
         }
         finally
@@ -143,5 +147,12 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         if (_isInitializing) return;
         _settingsService.Current.StartMinimized = value;
         _settingsService.NotifyChanged(nameof(AppSettings.StartMinimized));
+    }
+
+    partial void OnEnableSmoothScrollingChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.EnableSmoothScrolling = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
     }
 }

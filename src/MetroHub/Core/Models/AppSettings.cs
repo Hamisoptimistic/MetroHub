@@ -25,6 +25,7 @@ public sealed class AppSettings
     
     public bool LaunchAtStartup { get; set; }
     public bool StartMinimized { get; set; }
+    public bool EnableSmoothScrolling { get; set; } = true;
     public bool CloseOnLaunch { get; set; } = true;
     public bool DismissOnDeactivate { get; set; } = true;
 

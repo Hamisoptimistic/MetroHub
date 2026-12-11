@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 
 namespace MetroHub.Presentation.Controls;
@@ -55,6 +56,19 @@ public static class SmoothPhysicsScrollBehavior
     public static void SetSmoothness(DependencyObject obj, double value) => obj.SetValue(SmoothnessProperty, value);
 
     private static int _activeScrollingCount;
+    private static volatile bool s_isGloballyEnabled;
+
+    static SmoothPhysicsScrollBehavior()
+    {
+        s_isGloballyEnabled = SettingsService.Instance.Current.EnableSmoothScrolling;
+        SettingsService.Instance.SettingChanged += propertyName =>
+        {
+            if (string.Equals(propertyName, nameof(AppSettings.EnableSmoothScrolling), StringComparison.Ordinal))
+            {
+                s_isGloballyEnabled = SettingsService.Instance.Current.EnableSmoothScrolling;
+            }
+        };
+    }
 
     /// <summary>
     /// Global flag indicating whether smooth scrolling motion is currently active.
@@ -373,7 +387,7 @@ public static class SmoothPhysicsScrollBehavior
 
         private void OnThumbDragStarted(object sender, DragStartedEventArgs e)
         {
-            if (_isRenderingHooked) return;
+            if (!s_isGloballyEnabled || _isRenderingHooked) return;
             if (!IsOwnScrollBarThumb(e.OriginalSource)) return;
 
             AttachSurfaceCache();
@@ -493,7 +507,7 @@ public static class SmoothPhysicsScrollBehavior
         private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             double maxScroll = _scrollViewer.ScrollableHeight;
-            if (e.Handled || maxScroll <= 0) return;
+            if (!s_isGloballyEnabled || e.Handled || maxScroll <= 0) return;
 
             // Do not intercept if Ctrl is pressed (e.g. zoom in Notepad / Photos)
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return;
@@ -612,6 +626,8 @@ public static class SmoothPhysicsScrollBehavior
 
         private void OnMouseWheel(object sender, MouseWheelEventArgs e)
         {
+            if (!s_isGloballyEnabled) return;
+
             // If the mouse is over any scrollable widget, swallow the bubbled event
             // so the canvas never scrolls even when the inner scrollbar reaches the bottom or top.
             if (IsOverNestedScrollContainer(e.OriginalSource as DependencyObject, _scrollViewer))
@@ -622,6 +638,13 @@ public static class SmoothPhysicsScrollBehavior
 
         private void OnRendering(object? sender, EventArgs e)
         {
+            if (!s_isGloballyEnabled)
+            {
+                CancelMomentumAndFreeze();
+                ClearSurfaceCacheImmediate();
+                return;
+            }
+
             if (e is not RenderingEventArgs renderingArgs) return;
 
             if (renderingArgs.RenderingTime == _lastRenderArgsTime) return;
