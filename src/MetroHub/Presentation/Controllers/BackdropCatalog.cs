@@ -61,6 +61,7 @@ public static class BackdropCatalog
         new("Ink", "Ink Flow"),
         new("WaterCaustics", "Water Caustics"),
         new("Plasma", "Plasma"),
+        new("AutumnLeaves", "Autumn Leaves"),
         new("Pebbles_Rose", "Pebbles — Rose"),
         new("Pebbles_Amber", "Pebbles — Amber"),
         new("Pebbles_Ice", "Pebbles — Ice"),

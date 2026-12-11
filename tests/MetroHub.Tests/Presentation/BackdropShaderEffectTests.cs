@@ -190,6 +190,17 @@ public sealed class BackdropShaderEffectTests
             driver.Tick();
             Assert.Equal(sentinel, rainyGlass.MouseState);
 
+            var autumnLeaves = MetroShaderEffect.TryCreate("AutumnLeaves")!;
+            Assert.NotNull(autumnLeaves.PixelShader);
+            Assert.True(autumnLeaves.PixelShader.IsFrozen);
+            Assert.Equal(new Point4D(1.0, 1.0, 0.0, 0.0), autumnLeaves.EffectParams);
+            autumnLeaves.MouseState = sentinel;
+            Assert.Equal(ShaderFeatures.None, autumnLeaves.Features);
+
+            driver.Attach(autumnLeaves);
+            driver.Tick();
+            Assert.Equal(sentinel, autumnLeaves.MouseState);
+
             var meadow = MetroShaderEffect.TryCreate("Meadow")!;
             meadow.MouseState = sentinel;
             Assert.Equal(ShaderFeatures.MouseState, meadow.Features);

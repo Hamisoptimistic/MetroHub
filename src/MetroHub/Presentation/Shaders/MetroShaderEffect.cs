@@ -50,6 +50,7 @@ public class MetroShaderEffect : ShaderEffect
     public static readonly Point4D DefaultSpectrumParams = new(0.0, 1.0, 1.0, 0.0);
     public static readonly Point4D DefaultMeadowParams = new(0.35, 0.70, 0.75, 0.0);
     public static readonly Point4D DefaultPlasmaParams = new(3.0, 1.0, 1.0, 0.0);
+    public static readonly Point4D DefaultAutumnLeavesParams = new(1.0, 1.0, 0.0, 0.0);
     public static readonly Point4D DefaultRainyGlassParams = new(0.85, 1.0, 1.0, 0.0);
 
     public static readonly DependencyProperty InputProperty =
@@ -277,6 +278,8 @@ public class MetroShaderEffect : ShaderEffect
                 new MetroShaderEffect("Ink", DefaultInkParams, ShaderFeatures.DropArray),
             _ when string.Equals(effectName, "Plasma", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("Plasma", DefaultPlasmaParams),
+            _ when string.Equals(effectName, "AutumnLeaves", StringComparison.OrdinalIgnoreCase) =>
+                new MetroShaderEffect("AutumnLeaves", DefaultAutumnLeavesParams),
             _ when string.Equals(effectName, "Pebbles", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(effectName, "Pebbles_Rose", StringComparison.OrdinalIgnoreCase) =>
                 new MetroShaderEffect("Pebbles", DefaultPebblesParams, ShaderFeatures.MouseState),
