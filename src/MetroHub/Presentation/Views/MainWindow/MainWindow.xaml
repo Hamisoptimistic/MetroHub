@@ -533,7 +533,7 @@
                 </Canvas>
 
                 <!-- Retained Workspaces Host Grid: houses WorkspaceCanvasControl instances per workspace -->
-                <Grid x:Name="CanvasHostPanel" Background="Transparent" ClipToBounds="True" />
+                <Grid x:Name="CanvasHostPanel" Background="Transparent" />
 
             </Grid>
         </ScrollViewer>

@@ -196,7 +196,7 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 sv.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
                 Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
                 Assert.False(content.IsHitTestVisible);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
                 SmoothPhysicsScrollBehavior.ResetOffset(sv, 250.0);
                 sv.UpdateLayout();
@@ -524,11 +524,11 @@ public sealed class SmoothPhysicsScrollBehaviorTests
             {
                 SmoothPhysicsScrollBehavior.SetIsEnabled(sv, true);
 
-                // Start wheel scroll then immediately cancel momentum (enters 500ms cache settle window)
+                // Start wheel scroll then immediately cancel momentum
                 sv.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
                 SmoothPhysicsScrollBehavior.CancelMomentum(sv);
                 Assert.True(content.IsHitTestVisible);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
                 // Starting a thumb drag inside the 500ms settle window must re-disable hit-testing
                 var scrollBar = sv.Template.FindName("PART_VerticalScrollBar", sv) as ScrollBar;
@@ -1331,7 +1331,7 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 sv.RaiseEvent(wheelArgs);
                 Assert.True(wheelArgs.Handled);
                 Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
                 // Reset momentum, then turn setting off: mouse wheel uses direct fallback scroll with no GPU cache,
                 // while Precision Touchpad sub-detents pass straight through to WPF.

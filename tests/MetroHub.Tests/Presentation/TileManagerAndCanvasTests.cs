@@ -406,10 +406,10 @@ public class TileManagerAndCanvasTests
             var tile = new Presentation.Controls.TileControl { DataContext = model };
             tile.ApplyTemplate();
 
-            // ContentClipHost border thickness must be 0
+            // ContentClipHost border thickness must be 0 and corner geometry clip disabled for 4K scroll perf
             Assert.Equal(new System.Windows.Thickness(0), tile.ContentClipHost.BorderThickness);
             Assert.Equal(new System.Windows.Thickness(0), Presentation.Controls.ClipHelper.GetBorderThickness(tile.ContentClipHost));
-            Assert.True(Presentation.Controls.ClipHelper.GetIsCornerClipped(tile.ContentClipHost));
+            Assert.False(Presentation.Controls.ClipHelper.GetIsCornerClipped(tile.ContentClipHost));
 
             // RestBorder default brush must be Transparent
             Assert.Equal(System.Windows.Media.Brushes.Transparent, tile.RestBorder.BorderBrush);
@@ -553,15 +553,15 @@ public class TileManagerAndCanvasTests
                 System.Windows.Media.VisualTreeHelper.SetRootDpi(window, new System.Windows.DpiScale(2.0, 2.0));
                 Assert.Equal(2.0, System.Windows.Media.VisualTreeHelper.GetDpi(tileControl).DpiScaleX);
 
+                // Active tiles keep persistent per-tile BitmapCache on ContentClipHost across shader states
                 Presentation.Controls.TileControl.SetShaderActive(false);
-                Assert.Null(tileControl.ContentClipHost.CacheMode);
-
-                Presentation.Controls.TileControl.SetShaderActive(true);
-                Assert.NotNull(tileControl.ContentClipHost.CacheMode);
                 var cache = Assert.IsType<System.Windows.Media.BitmapCache>(tileControl.ContentClipHost.CacheMode);
                 Assert.Equal(1.0, cache.RenderAtScale);
-                Assert.True(cache.EnableClearType);
+                Assert.False(cache.EnableClearType);
                 Assert.True(cache.SnapsToDevicePixels);
+
+                Presentation.Controls.TileControl.SetShaderActive(true);
+                Assert.Same(cache, tileControl.ContentClipHost.CacheMode);
 
                 tileControl.AnimateElevationLift();
                 var liftCache = Assert.IsType<System.Windows.Media.BitmapCache>(tileControl.RootBorder.CacheMode);
@@ -570,7 +570,7 @@ public class TileManagerAndCanvasTests
                 Assert.True(liftCache.SnapsToDevicePixels);
 
                 Presentation.Controls.TileControl.SetShaderActive(false);
-                Assert.Null(tileControl.ContentClipHost.CacheMode);
+                Assert.NotNull(tileControl.ContentClipHost.CacheMode);
             }
             finally
             {

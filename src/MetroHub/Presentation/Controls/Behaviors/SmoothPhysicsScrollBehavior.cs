@@ -314,7 +314,6 @@ public static class SmoothPhysicsScrollBehavior
         private TimeSpan _lastRenderArgsTime = TimeSpan.Zero;
         private long _lastWheelTimestamp;
         private bool _isTouchpadGestureActive;
-        private System.Windows.Threading.DispatcherTimer? _cacheSettleTimer;
 
         public PhysicsScrollController(ScrollViewer scrollViewer)
         {
@@ -347,7 +346,6 @@ public static class SmoothPhysicsScrollBehavior
 
         public void CancelMomentumAndFreeze()
         {
-            _cacheSettleTimer?.Stop();
             if (!_isRenderingHooked) return;
 
             _velocity = 0.0;
@@ -808,20 +806,14 @@ public static class SmoothPhysicsScrollBehavior
         }
 
         /// <summary>
-        /// Holds a single-quad surface cache over the scroll content. Independent of the physics
-        /// render loop so scrollbar thumb drags can reuse it without the spring fighting the thumb.
+        /// Suppresses content hit-testing during active scroll or scrollbar thumb drag
+        /// so hover reveals do not churn while per-tile caches handle rendering.
         /// </summary>
         private void AttachSurfaceCache()
         {
-            _cacheSettleTimer?.Stop();
-
             if (_scrollViewer.Content is UIElement content)
             {
                 content.IsHitTestVisible = false;
-                if (content.CacheMode == null)
-                {
-                    content.CacheMode = new BitmapCache { RenderAtScale = 1.0, SnapsToDevicePixels = false, EnableClearType = false };
-                }
                 _isSurfaceCacheHeld = true;
             }
         }
@@ -829,6 +821,7 @@ public static class SmoothPhysicsScrollBehavior
         private void ReleaseSurfaceCache()
         {
             if (!_isSurfaceCacheHeld) return;
+            _isSurfaceCacheHeld = false;
 
             if (_scrollViewer.Content is UIElement content)
             {
@@ -839,23 +832,6 @@ public static class SmoothPhysicsScrollBehavior
                     content.RenderTransform = null;
                 }
             }
-            else
-            {
-                _isSurfaceCacheHeld = false;
-                return;
-            }
-
-            // Debounce BitmapCache teardown by 500ms (industry standard) to keep cache hot across trailing wheel detents
-            if (_cacheSettleTimer == null)
-            {
-                _cacheSettleTimer = new System.Windows.Threading.DispatcherTimer
-                {
-                    Interval = TimeSpan.FromMilliseconds(500)
-                };
-                _cacheSettleTimer.Tick += OnCacheSettleTimerTick;
-            }
-            _cacheSettleTimer.Stop();
-            _cacheSettleTimer.Start();
         }
 
         private void DetachRenderLoop(bool releaseCacheWithDebounce = true)
@@ -879,32 +855,7 @@ public static class SmoothPhysicsScrollBehavior
 
         private void ClearSurfaceCacheImmediate()
         {
-            _cacheSettleTimer?.Stop();
-            _isSurfaceCacheHeld = false;
-
-            if (_scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-                content.IsHitTestVisible = true;
-                if (content.RenderTransform == _overscrollTransform)
-                {
-                    _overscrollTransform.Y = 0.0;
-                    content.RenderTransform = null;
-                }
-            }
-        }
-
-        private void OnCacheSettleTimerTick(object? sender, EventArgs e)
-        {
-            _cacheSettleTimer?.Stop();
-            if (!_isRenderingHooked && _scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-            }
-            if (!_isRenderingHooked)
-            {
-                _isSurfaceCacheHeld = false;
-            }
+            ReleaseSurfaceCache();
         }
 
         private void SyncOffsetFromScrollViewer()
@@ -953,11 +904,6 @@ public static class SmoothPhysicsScrollBehavior
         public void Dispose()
         {
             Suspend();
-            if (_cacheSettleTimer != null)
-            {
-                _cacheSettleTimer.Tick -= OnCacheSettleTimerTick;
-                _cacheSettleTimer = null;
-            }
 
             _scrollViewer.PreviewMouseWheel -= OnPreviewMouseWheel;
             _scrollViewer.MouseWheel -= OnMouseWheel;
