@@ -1383,10 +1383,11 @@ public sealed class SmoothPhysicsScrollBehaviorTests
     }
 
     [Theory]
-    [InlineData(200.0, 3, 56.0)]     // Small widget clamped to floor
-    [InlineData(800.0, 3, 96.0)]     // Laptop viewport 12%
-    [InlineData(2160.0, 3, 110.0)]   // 4K @ 100% clamped to ceiling
-    [InlineData(800.0, 6, 192.0)]    // Respects Windows WheelScrollLines multiplier
+    [InlineData(200.0, 3, 48.0)]     // Small widget clamped to floor
+    [InlineData(800.0, 3, 52.0)]     // Laptop viewport 6.5%
+    [InlineData(1032.0, 3, 67.08)]   // 1080p viewport (~1 tile grid unit)
+    [InlineData(2160.0, 3, 84.0)]    // 4K @ 100% clamped to ceiling
+    [InlineData(800.0, 6, 104.0)]    // Respects Windows WheelScrollLines multiplier
     [InlineData(800.0, -1, 680.0)]   // Respects Windows "One screen at a time"
     public void CalculateFallbackNotchStep_ClampsViewportAndScalesWithSystemLines(
         double viewportHeight,

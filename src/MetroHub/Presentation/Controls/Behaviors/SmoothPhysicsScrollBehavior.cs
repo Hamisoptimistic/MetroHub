@@ -220,8 +220,8 @@ public static class SmoothPhysicsScrollBehavior
         }
 
         double baseStep = viewportHeight > 0
-            ? Math.Clamp(viewportHeight * 0.12, 56.0, 110.0)
-            : 76.0;
+            ? Math.Clamp(viewportHeight * 0.065, 48.0, 84.0)
+            : 68.0;
         double lineFactor = wheelScrollLines > 0 ? (wheelScrollLines / 3.0) : 1.0;
         return baseStep * lineFactor;
     }
