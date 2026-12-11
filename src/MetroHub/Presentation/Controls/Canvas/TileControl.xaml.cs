@@ -192,11 +192,11 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
                 var tile = s_activeTiles[i];
                 if (tile.Dispatcher.CheckAccess())
                 {
-                    tile.ApplyShaderCacheMode(active);
+                    tile.ApplyShaderCacheMode(true);
                 }
                 else
                 {
-                    tile.Dispatcher.InvokeAsync(() => tile.ApplyShaderCacheMode(active)).FireAndForget("TileControl.ApplyShaderCacheMode");
+                    tile.Dispatcher.InvokeAsync(() => tile.ApplyShaderCacheMode(true)).FireAndForget("TileControl.ApplyShaderCacheMode");
                 }
             }
         }
@@ -213,10 +213,8 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
         if (s_activeTileLookup.Add(tile))
         {
             s_activeTiles.Add(tile);
-            if (IsShaderActive)
-            {
-                tile.ApplyShaderCacheMode(true);
-            }
+            // Step 2: keep per-tile BitmapCache active on ContentClipHost so 100 Hz scrolling never re-rasterizes static tiles
+            tile.ApplyShaderCacheMode(true);
         }
     }
 
@@ -240,7 +238,7 @@ public sealed partial class TileControl : UserControl, IShaderInputBlocker
                 ContentClipHost.CacheMode = new BitmapCache
                 {
                     RenderAtScale = 1.0,
-                    EnableClearType = true,
+                    EnableClearType = false,
                     SnapsToDevicePixels = true
                 };
             }

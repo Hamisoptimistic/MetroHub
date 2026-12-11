@@ -212,6 +212,20 @@ public static class SmoothPhysicsScrollBehavior
         }
     }
 
+    internal static double CalculateFallbackNotchStep(double viewportHeight, int wheelScrollLines)
+    {
+        if (wheelScrollLines < 0)
+        {
+            return viewportHeight > 0 ? viewportHeight * 0.85 : 300.0;
+        }
+
+        double baseStep = viewportHeight > 0
+            ? Math.Clamp(viewportHeight * 0.065, 48.0, 84.0)
+            : 68.0;
+        double lineFactor = wheelScrollLines > 0 ? (wheelScrollLines / 3.0) : 1.0;
+        return baseStep * lineFactor;
+    }
+
     internal static bool IsOverNestedScrollContainer(DependencyObject? source, ScrollViewer parent)
     {
         DependencyObject? current = source;
@@ -300,7 +314,6 @@ public static class SmoothPhysicsScrollBehavior
         private TimeSpan _lastRenderArgsTime = TimeSpan.Zero;
         private long _lastWheelTimestamp;
         private bool _isTouchpadGestureActive;
-        private System.Windows.Threading.DispatcherTimer? _cacheSettleTimer;
 
         public PhysicsScrollController(ScrollViewer scrollViewer)
         {
@@ -333,7 +346,6 @@ public static class SmoothPhysicsScrollBehavior
 
         public void CancelMomentumAndFreeze()
         {
-            _cacheSettleTimer?.Stop();
             if (!_isRenderingHooked) return;
 
             _velocity = 0.0;
@@ -507,7 +519,7 @@ public static class SmoothPhysicsScrollBehavior
         private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             double maxScroll = _scrollViewer.ScrollableHeight;
-            if (!s_isGloballyEnabled || e.Handled || maxScroll <= 0) return;
+            if (e.Handled || maxScroll <= 0) return;
 
             // Do not intercept if Ctrl is pressed (e.g. zoom in Notepad / Photos)
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return;
@@ -515,6 +527,28 @@ public static class SmoothPhysicsScrollBehavior
             // Do not intercept if cursor is over a nested scroll container (e.g. Radio, Notepad, Network)
             if (IsOverNestedScrollContainer(e.OriginalSource as DependencyObject, _scrollViewer))
             {
+                return;
+            }
+
+            if (!s_isGloballyEnabled)
+            {
+                // Precision Touchpad sends sub-detent deltas: let WPF handle them natively
+                if (e.Delta == 0 || (Math.Abs(e.Delta) % Mouse.MouseWheelDeltaForOneLine) != 0)
+                {
+                    return;
+                }
+
+                double fallbackStep = -Math.Sign(e.Delta)
+                    * CalculateFallbackNotchStep(_scrollViewer.ViewportHeight, SystemParameters.WheelScrollLines)
+                    * (Math.Abs(e.Delta) / (double)Mouse.MouseWheelDeltaForOneLine);
+                double nextOffset = Math.Clamp(_scrollViewer.VerticalOffset + fallbackStep, 0.0, maxScroll);
+                if (Math.Abs(nextOffset - _scrollViewer.VerticalOffset) < 0.01)
+                {
+                    return;
+                }
+
+                _scrollViewer.ScrollToVerticalOffset(nextOffset);
+                e.Handled = true;
                 return;
             }
 
@@ -772,20 +806,14 @@ public static class SmoothPhysicsScrollBehavior
         }
 
         /// <summary>
-        /// Holds a single-quad surface cache over the scroll content. Independent of the physics
-        /// render loop so scrollbar thumb drags can reuse it without the spring fighting the thumb.
+        /// Suppresses content hit-testing during active scroll or scrollbar thumb drag
+        /// so hover reveals do not churn while per-tile caches handle rendering.
         /// </summary>
         private void AttachSurfaceCache()
         {
-            _cacheSettleTimer?.Stop();
-
             if (_scrollViewer.Content is UIElement content)
             {
                 content.IsHitTestVisible = false;
-                if (content.CacheMode == null)
-                {
-                    content.CacheMode = new BitmapCache { RenderAtScale = 1.0, SnapsToDevicePixels = false, EnableClearType = false };
-                }
                 _isSurfaceCacheHeld = true;
             }
         }
@@ -793,6 +821,7 @@ public static class SmoothPhysicsScrollBehavior
         private void ReleaseSurfaceCache()
         {
             if (!_isSurfaceCacheHeld) return;
+            _isSurfaceCacheHeld = false;
 
             if (_scrollViewer.Content is UIElement content)
             {
@@ -803,23 +832,6 @@ public static class SmoothPhysicsScrollBehavior
                     content.RenderTransform = null;
                 }
             }
-            else
-            {
-                _isSurfaceCacheHeld = false;
-                return;
-            }
-
-            // Debounce BitmapCache teardown by 500ms (industry standard) to keep cache hot across trailing wheel detents
-            if (_cacheSettleTimer == null)
-            {
-                _cacheSettleTimer = new System.Windows.Threading.DispatcherTimer
-                {
-                    Interval = TimeSpan.FromMilliseconds(500)
-                };
-                _cacheSettleTimer.Tick += OnCacheSettleTimerTick;
-            }
-            _cacheSettleTimer.Stop();
-            _cacheSettleTimer.Start();
         }
 
         private void DetachRenderLoop(bool releaseCacheWithDebounce = true)
@@ -843,32 +855,7 @@ public static class SmoothPhysicsScrollBehavior
 
         private void ClearSurfaceCacheImmediate()
         {
-            _cacheSettleTimer?.Stop();
-            _isSurfaceCacheHeld = false;
-
-            if (_scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-                content.IsHitTestVisible = true;
-                if (content.RenderTransform == _overscrollTransform)
-                {
-                    _overscrollTransform.Y = 0.0;
-                    content.RenderTransform = null;
-                }
-            }
-        }
-
-        private void OnCacheSettleTimerTick(object? sender, EventArgs e)
-        {
-            _cacheSettleTimer?.Stop();
-            if (!_isRenderingHooked && _scrollViewer.Content is UIElement content)
-            {
-                content.CacheMode = null;
-            }
-            if (!_isRenderingHooked)
-            {
-                _isSurfaceCacheHeld = false;
-            }
+            ReleaseSurfaceCache();
         }
 
         private void SyncOffsetFromScrollViewer()
@@ -917,11 +904,6 @@ public static class SmoothPhysicsScrollBehavior
         public void Dispose()
         {
             Suspend();
-            if (_cacheSettleTimer != null)
-            {
-                _cacheSettleTimer.Tick -= OnCacheSettleTimerTick;
-                _cacheSettleTimer = null;
-            }
 
             _scrollViewer.PreviewMouseWheel -= OnPreviewMouseWheel;
             _scrollViewer.MouseWheel -= OnMouseWheel;

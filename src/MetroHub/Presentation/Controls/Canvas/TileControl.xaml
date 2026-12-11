@@ -184,7 +184,7 @@
             <Border x:Name="ContentClipHost"
                     CornerRadius="{DynamicResource TileCornerRadius}"
                     BorderThickness="0"
-                    controls:ClipHelper.IsCornerClipped="True"
+                    controls:ClipHelper.IsCornerClipped="False"
                     controls:ClipHelper.CornerRadius="{DynamicResource TileCornerRadius}"
                     controls:ClipHelper.BorderThickness="0"
                     IsHitTestVisible="True">

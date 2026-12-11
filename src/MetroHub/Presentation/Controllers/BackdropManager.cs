@@ -968,6 +968,13 @@ public sealed class BackdropManager : IDisposable
     /// scroll frame. Translating and fading CustomWallpaperHost moves/fades the baked GPU quad
     /// with zero cache re-bake.
     /// </summary>
+    private double GetPhysicalWindowWidth()
+    {
+        double logicalWidth = _window.ActualWidth > 0 ? _window.ActualWidth : SystemParameters.PrimaryScreenWidth;
+        double dpiScaleX = PresentationSource.FromVisual(_window)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        return logicalWidth * (dpiScaleX > 0 ? dpiScaleX : 1.0);
+    }
+
     private void AttachWallpaperLayerCache()
     {
         if (_wallpaperImage != null) _wallpaperImage.CacheMode = null;
@@ -978,8 +985,9 @@ public sealed class BackdropManager : IDisposable
             return;
         }
 
+        double targetScale = GetPhysicalWindowWidth() > 2560.0 ? 0.5 : 1.0;
         if (_customWallpaperHost.CacheMode is BitmapCache existing &&
-            Math.Abs(existing.RenderAtScale - 1.0) <= 0.001)
+            Math.Abs(existing.RenderAtScale - targetScale) <= 0.001)
         {
             WallpaperLayerCached = true;
             return;
@@ -987,7 +995,7 @@ public sealed class BackdropManager : IDisposable
 
         _customWallpaperHost.CacheMode = new BitmapCache
         {
-            RenderAtScale = 1.0,
+            RenderAtScale = targetScale,
             SnapsToDevicePixels = false,
             EnableClearType = false
         };

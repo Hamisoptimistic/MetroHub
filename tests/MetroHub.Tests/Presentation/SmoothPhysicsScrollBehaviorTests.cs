@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controls;
@@ -195,7 +196,7 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 sv.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
                 Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
                 Assert.False(content.IsHitTestVisible);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
                 SmoothPhysicsScrollBehavior.ResetOffset(sv, 250.0);
                 sv.UpdateLayout();
@@ -523,11 +524,11 @@ public sealed class SmoothPhysicsScrollBehaviorTests
             {
                 SmoothPhysicsScrollBehavior.SetIsEnabled(sv, true);
 
-                // Start wheel scroll then immediately cancel momentum (enters 500ms cache settle window)
+                // Start wheel scroll then immediately cancel momentum
                 sv.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
                 SmoothPhysicsScrollBehavior.CancelMomentum(sv);
                 Assert.True(content.IsHitTestVisible);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
                 // Starting a thumb drag inside the 500ms settle window must re-disable hit-testing
                 var scrollBar = sv.Template.FindName("PART_VerticalScrollBar", sv) as ScrollBar;
@@ -1330,9 +1331,10 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 sv.RaiseEvent(wheelArgs);
                 Assert.True(wheelArgs.Handled);
                 Assert.True(SmoothPhysicsScrollBehavior.IsScrolling);
-                Assert.NotNull(content.CacheMode);
+                Assert.Null(content.CacheMode);
 
-                // Reset momentum, then turn setting off: wheel events pass through and no BitmapCache is attached
+                // Reset momentum, then turn setting off: mouse wheel uses direct fallback scroll with no GPU cache,
+                // while Precision Touchpad sub-detents pass straight through to WPF.
                 SmoothPhysicsScrollBehavior.ResetOffset(sv, 0.0);
                 SettingsService.Instance.Current.EnableSmoothScrolling = false;
                 SettingsService.Instance.NotifyChanged(nameof(AppSettings.EnableSmoothScrolling));
@@ -1342,7 +1344,19 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                     RoutedEvent = UIElement.PreviewMouseWheelEvent
                 };
                 sv.RaiseEvent(standardWheelArgs);
-                Assert.False(standardWheelArgs.Handled);
+                sv.UpdateLayout();
+                Assert.True(standardWheelArgs.Handled);
+                Assert.True(sv.VerticalOffset > 0.0);
+                Assert.False(SmoothPhysicsScrollBehavior.IsScrolling);
+                Assert.Null(content.CacheMode);
+                Assert.Same(Transform.Identity, content.RenderTransform);
+
+                var touchpadWheelArgs = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -15)
+                {
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent
+                };
+                sv.RaiseEvent(touchpadWheelArgs);
+                Assert.False(touchpadWheelArgs.Handled);
                 Assert.False(SmoothPhysicsScrollBehavior.IsScrolling);
                 Assert.Null(content.CacheMode);
 
@@ -1366,6 +1380,22 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                 window.Close();
             }
         });
+    }
+
+    [Theory]
+    [InlineData(200.0, 3, 48.0)]     // Small widget clamped to floor
+    [InlineData(800.0, 3, 52.0)]     // Laptop viewport 6.5%
+    [InlineData(1032.0, 3, 67.08)]   // 1080p viewport (~1 tile grid unit)
+    [InlineData(2160.0, 3, 84.0)]    // 4K @ 100% clamped to ceiling
+    [InlineData(800.0, 6, 104.0)]    // Respects Windows WheelScrollLines multiplier
+    [InlineData(800.0, -1, 680.0)]   // Respects Windows "One screen at a time"
+    public void CalculateFallbackNotchStep_ClampsViewportAndScalesWithSystemLines(
+        double viewportHeight,
+        int wheelScrollLines,
+        double expectedStep)
+    {
+        double step = SmoothPhysicsScrollBehavior.CalculateFallbackNotchStep(viewportHeight, wheelScrollLines);
+        Assert.Equal(expectedStep, step, 3);
     }
 }
 
