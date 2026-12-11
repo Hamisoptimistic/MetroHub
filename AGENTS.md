@@ -17,14 +17,14 @@ Windows desktop live-tile launcher (WPF, `net10.0-windows10.0.19041.0`, SVMs via
   ```powershell
   dotnet build src\MetroHub\MetroHub.csproj -c Release --nologo -v q
   ```
-- **Validation Cycle:** When the build succeeds, STOP and report. Never start the app. The user validates manually.
+- **Validation Cycle:** After a successful Release build, stop `MetroHub` and publish to `C:\Users\HamB\Desktop\MetroHubApp`, then STOP and report. Never start the app. The user validates manually.
 - **Run Tests:**
   - All tests: `dotnet test`
   - Single class: `dotnet test tests/MetroHub.Tests/MetroHub.Tests.csproj --filter "FullyQualifiedName~RadioCatalogTests"`
-- **Publish (Only on Explicit Request):**
+- **Publish (Always After Build):**
   ```powershell
   Stop-Process -Name MetroHub -Force -ErrorAction SilentlyContinue
-  dotnet publish src\MetroHub\MetroHub.csproj -c Release -o "C:\Users\HamB\Desktop\MetroHubApp" --self-contained false
+  dotnet publish src\MetroHub\MetroHub.csproj -c Release -o "C:\Users\HamB\Desktop\MetroHubApp" --no-self-contained
   ```
 
 ## Widgets
