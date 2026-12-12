@@ -157,4 +157,99 @@ public class VideoWallpaperTests
         Assert.Null(failureReason);
         Assert.True(opened);
     }
+
+    [Theory]
+    [InlineData(0.0, 0)]
+    [InlineData(0.01, 0)]
+    [InlineData(0.5, 127)]
+    [InlineData(1.0, 242)]
+    public void CompositionVideoHost_ComputeScrimColor_ClampsAlphaToExpectedRange(double opacity, byte expectedAlpha)
+    {
+        Windows.UI.Color color = CompositionVideoBackdropHost.ComputeScrimColor(opacity);
+
+        Assert.Equal(expectedAlpha, color.A);
+        Assert.Equal(0, color.R);
+        Assert.Equal(0, color.G);
+        Assert.Equal(0, color.B);
+    }
+
+    [Theory]
+    [InlineData(1920u, 1080u, 1920.0, 1122.0, 1920.0, 1080.0)]
+    [InlineData(3840u, 2160u, 1920.0, 1122.0, 1995.0, 1122.0)]
+    [InlineData(0u, 0u, 1920.0, 1032.0, 1920.0, 1032.0)]
+    public void CompositionVideoHost_ComputeSurfaceSize_PreservesAspectAndDownscalesOversizedVideo(
+        uint naturalW,
+        uint naturalH,
+        double targetW,
+        double targetH,
+        double expectedW,
+        double expectedH)
+    {
+        Windows.Foundation.Size size = CompositionVideoBackdropHost.ComputeSurfaceSize(naturalW, naturalH, targetW, targetH);
+
+        Assert.Equal(expectedW, size.Width);
+        Assert.Equal(expectedH, size.Height);
+    }
+
+    [Fact]
+    public void CompositionVideoHost_TryShowPauseStopDispose_UpdatesActiveStateCleanlyOnSta()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            using var host = new CompositionVideoBackdropHost(window);
+
+            bool shown = host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: true, parallaxRatio: 0.25);
+
+            Assert.True(shown);
+            Assert.True(host.IsActive);
+            Assert.Equal(@"C:\nonexistent\test.mp4", host.CurrentVideoPath);
+
+            host.SetDimOpacity(0.75);
+            host.SetParallax(enabled: true, ratio: 0.8);
+            host.Pause();
+            Assert.True(host.IsActive);
+
+            host.Resume();
+            Assert.True(host.IsActive);
+
+            host.StopAndHide();
+            Assert.False(host.IsActive);
+            Assert.Null(host.CurrentVideoPath);
+        });
+    }
+
+    [Fact]
+    public void CompositionVideoHost_StripsFluentCaptionFlags_FromShownBorderlessOwner()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var owner = new MetroHub.Presentation.Views.BorderlessFluentWindow
+            {
+                Left = -32000,
+                Top = -32000,
+                Width = 64,
+                Height = 64,
+                ShowActivated = false
+            };
+
+            try
+            {
+                owner.Show();
+                using var host = new CompositionVideoBackdropHost(owner);
+                bool shown = host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: false, parallaxRatio: 0.0);
+                Assert.True(shown);
+
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+                int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
+                int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+                Assert.Equal(0, style & 0x00C00000);
+                Assert.Equal(0, exStyle & 0x00000100);
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+    }
 }

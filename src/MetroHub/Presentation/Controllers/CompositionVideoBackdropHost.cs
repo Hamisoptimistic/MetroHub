@@ -1,0 +1,710 @@
+using System;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using MetroHub.Core.Services;
+using Windows.Foundation;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.UI.Composition;
+using Windows.UI.Composition.Desktop;
+
+namespace MetroHub.Presentation.Controllers;
+
+/// <summary>
+/// Hosts hardware-decoded <see cref="MediaPlayer"/> video output in a <see cref="Windows.UI.Composition"/>
+/// visual tree on a non-activating companion HWND positioned directly behind the owner window.
+/// Isolates video swapchain updates in DWM off WPF's MIL render thread.
+/// </summary>
+internal sealed class CompositionVideoBackdropHost : IDisposable
+{
+    private const double MaxParallaxShiftDips = 90.0;
+    private const int WS_POPUP = unchecked((int)0x80000000);
+    private const int WS_CLIPSIBLINGS = 0x04000000;
+    private const int WS_CAPTION = 0x00C00000;
+    private const int WS_SYSMENU = 0x00080000;
+    private const int WS_EX_WINDOWEDGE = 0x00000100;
+    private const int WM_ERASEBKGND = 0x0014;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private const int WM_WINDOWPOSCHANGED = 0x0047;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int MA_NOACTIVATE = 3;
+    private const int HTTRANSPARENT = -1;
+
+    private static readonly Guid CompositorDesktopInteropIid = new("29E691FA-4567-4DCA-B319-D0F207EB6807");
+
+    // WinRT requires one DispatcherQueue per STA UI thread for process/test lifetimes.
+    [ThreadStatic]
+    private static IntPtr s_threadDispatcherQueueControllerPtr;
+
+    private readonly Window _ownerWindow;
+    private readonly Action<string, string>? _onPlaybackFailed;
+
+    private HwndSource? _ownerHwndSource;
+    private IntPtr _ownerHookedHwnd;
+    private HwndSource? _backdropHwndSource;
+    private Compositor? _compositor;
+    private DesktopWindowTarget? _desktopTarget;
+    private ContainerVisual? _rootVisual;
+    private SpriteVisual? _backgroundVisual;
+    private SpriteVisual? _videoVisual;
+    private SpriteVisual? _scrimVisual;
+    private CompositionColorBrush? _backgroundBrush;
+    private CompositionColorBrush? _scrimBrush;
+    private MediaPlayer? _mediaPlayer;
+    private MediaPlayerSurface? _mediaSurface;
+    private CompositionSurfaceBrush? _surfaceBrush;
+    private MediaSource? _currentMediaSource;
+
+    private int _pixelWidth;
+    private int _pixelHeight;
+    private double _dimOpacity = 0.5;
+    private bool _parallaxEnabled;
+    private double _parallaxRatio;
+    private bool _isActive;
+    private bool _isPausedByHost;
+    private bool _syncingPlacement;
+    private bool _isDisposed;
+    private int _loadGeneration;
+
+    public CompositionVideoBackdropHost(Window ownerWindow, Action<string, string>? onPlaybackFailed = null)
+    {
+        _ownerWindow = ownerWindow ?? throw new ArgumentNullException(nameof(ownerWindow));
+        _onPlaybackFailed = onPlaybackFailed;
+    }
+
+    public bool IsActive => _isActive && !_isDisposed;
+    public string? CurrentVideoPath { get; private set; }
+
+    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio)
+    {
+        if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
+
+        try
+        {
+            EnsureInitialized();
+            EnsureOwnerHook();
+
+            _dimOpacity = dimOpacity;
+            _parallaxEnabled = parallaxEnabled;
+            _parallaxRatio = Math.Clamp(parallaxRatio, 0.0, 1.0);
+            UpdateScrimColor(_dimOpacity);
+
+            if (IsActive && string.Equals(CurrentVideoPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                _isPausedByHost = false;
+                UpdateVisualLayout(updateSurfaceSize: true);
+                SyncPlacementAndVisibility();
+                return true;
+            }
+
+            _loadGeneration++;
+            CurrentVideoPath = path;
+            _isActive = true;
+            _isPausedByHost = false;
+
+            if (_videoVisual != null)
+            {
+                _videoVisual.Opacity = 0f;
+            }
+
+            var uri = new Uri(path, UriKind.Absolute);
+            var nextSource = MediaSource.CreateFromUri(uri);
+            var previousSource = _currentMediaSource;
+            _currentMediaSource = nextSource;
+
+            if (_mediaPlayer != null)
+            {
+                _mediaPlayer.Source = nextSource;
+            }
+            previousSource?.Dispose();
+
+            UpdateVisualLayout(updateSurfaceSize: true);
+            SyncPlacementAndVisibility();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "CompositionVideoBackdropHost.TryShowVideo");
+            HideAndPause();
+            CurrentVideoPath = null;
+            return false;
+        }
+    }
+
+    public void SetDimOpacity(double opacity)
+    {
+        if (_isDisposed) return;
+        _dimOpacity = opacity;
+        UpdateScrimColor(opacity);
+    }
+
+    public void SetParallax(bool enabled, double ratio)
+    {
+        if (_isDisposed) return;
+        bool enableChanged = _parallaxEnabled != enabled;
+        _parallaxEnabled = enabled;
+        _parallaxRatio = Math.Clamp(ratio, 0.0, 1.0);
+
+        if (_isActive)
+        {
+            UpdateVisualLayout(updateSurfaceSize: enableChanged);
+        }
+    }
+
+    public void Pause()
+    {
+        if (_isDisposed) return;
+        _isPausedByHost = true;
+        TrySetPlaybackState(play: false);
+        HideBackdropWindow();
+    }
+
+    public void Resume()
+    {
+        if (_isDisposed || !_isActive) return;
+        _isPausedByHost = false;
+        SyncPlacementAndVisibility();
+    }
+
+    public void SyncPlacementAndVisibility()
+    {
+        if (_isDisposed || _syncingPlacement) return;
+        IntPtr backdropHwnd = GetBackdropHwnd();
+        if (backdropHwnd == IntPtr.Zero) return;
+
+        EnsureOwnerHook();
+        IntPtr ownerHwnd = GetOwnerHwnd();
+        bool ownerVisible = _isActive && ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
+
+        _syncingPlacement = true;
+        try
+        {
+            if (!ownerVisible)
+            {
+                HideBackdropWindow();
+                TrySetPlaybackState(play: false);
+                return;
+            }
+
+            if (!NativeMethods.GetWindowRect(ownerHwnd, out NativeMethods.RECT rect)) return;
+
+            int width = Math.Max(1, rect.Width);
+            int height = Math.Max(1, rect.Height);
+            bool sizeChanged = width != _pixelWidth || height != _pixelHeight;
+            _pixelWidth = width;
+            _pixelHeight = height;
+
+            if (sizeChanged)
+            {
+                UpdateVisualLayout(updateSurfaceSize: true);
+            }
+
+            EnsureOwnerGlassCompatible(ownerHwnd);
+            ApplyWindowPlacementBehindOwner(backdropHwnd, ownerHwnd, rect.Left, rect.Top, width, height);
+            TrySetPlaybackState(play: !_isPausedByHost);
+        }
+        finally
+        {
+            _syncingPlacement = false;
+        }
+    }
+
+    public void StopAndHide()
+    {
+        _loadGeneration++;
+        _isActive = false;
+        _isPausedByHost = false;
+        CurrentVideoPath = null;
+        HideBackdropWindow();
+        ReleaseMediaSource();
+    }
+
+    internal static Windows.UI.Color ComputeScrimColor(double opacity)
+    {
+        if (opacity <= 0.01)
+        {
+            return Windows.UI.Color.FromArgb(0, 0, 0, 0);
+        }
+
+        double dim = Math.Clamp(opacity, 0.0, 0.95);
+        byte alpha = (byte)(255 * dim);
+        return Windows.UI.Color.FromArgb(alpha, 0, 0, 0);
+    }
+
+    internal static Windows.Foundation.Size ComputeSurfaceSize(uint naturalWidth, uint naturalHeight, double targetWidth, double targetHeight)
+    {
+        double clampedW = Math.Max(1.0, targetWidth);
+        double clampedH = Math.Max(1.0, targetHeight);
+        if (naturalWidth == 0 || naturalHeight == 0)
+        {
+            return new Windows.Foundation.Size(clampedW, clampedH);
+        }
+
+        // Preserve exact video aspect ratio inside MediaPlayerSurface so MF never bakes black bars;
+        // downscale oversized sources (e.g. 4K -> 1080p cover) so DWM samples fewer pixels.
+        double coverScale = Math.Min(1.0, Math.Max(clampedW / naturalWidth, clampedH / naturalHeight));
+        return new Windows.Foundation.Size(
+            Math.Max(1.0, Math.Round(naturalWidth * coverScale)),
+            Math.Max(1.0, Math.Round(naturalHeight * coverScale)));
+    }
+
+    private void EnsureInitialized()
+    {
+        if (_compositor != null && _mediaPlayer != null && GetBackdropHwnd() != IntPtr.Zero)
+        {
+            return;
+        }
+
+        EnsureDispatcherQueue();
+
+        var param = new HwndSourceParameters("MetroHubCompositionVideoBackdrop")
+        {
+            WindowStyle = WS_POPUP | WS_CLIPSIBLINGS,
+            ExtendedWindowStyle = NativeMethods.WS_EX_TOOLWINDOW
+                | NativeMethods.WS_EX_NOACTIVATE
+                | NativeMethods.WS_EX_TRANSPARENT
+                | NativeMethods.WS_EX_NOREDIRECTIONBITMAP,
+            UsesPerPixelOpacity = false,
+            AcquireHwndFocusInMenuMode = false,
+            ParentWindow = IntPtr.Zero,
+            PositionX = 0,
+            PositionY = 0,
+            Width = 1,
+            Height = 1
+        };
+
+        _backdropHwndSource = new HwndSource(param);
+        _backdropHwndSource.AddHook(OnBackdropWndProc);
+        IntPtr backdropHwnd = _backdropHwndSource.Handle;
+        ConfigureBackdropDwmAttributes(backdropHwnd);
+        HideBackdropWindow();
+
+        _compositor = new Compositor();
+        _desktopTarget = CreateDesktopWindowTarget(_compositor, backdropHwnd);
+
+        _rootVisual = _compositor.CreateContainerVisual();
+        _rootVisual.RelativeSizeAdjustment = Vector2.One;
+        _desktopTarget.Root = _rootVisual;
+
+        _backgroundBrush = _compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, 0, 0, 0));
+        _backgroundVisual = _compositor.CreateSpriteVisual();
+        _backgroundVisual.RelativeSizeAdjustment = Vector2.One;
+        _backgroundVisual.Brush = _backgroundBrush;
+
+        _mediaPlayer = new MediaPlayer
+        {
+            IsLoopingEnabled = true,
+            IsMuted = true,
+            Volume = 0,
+            AutoPlay = false
+        };
+        _mediaPlayer.CommandManager.IsEnabled = false;
+        _mediaPlayer.MediaOpened += OnMediaPlayerOpened;
+        _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
+
+        _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
+        _mediaSurface = _mediaPlayer.GetSurface(_compositor);
+        _surfaceBrush = _compositor.CreateSurfaceBrush(_mediaSurface.CompositionSurface);
+        _surfaceBrush.Stretch = CompositionStretch.UniformToFill;
+        _surfaceBrush.HorizontalAlignmentRatio = 0.5f;
+        _surfaceBrush.VerticalAlignmentRatio = 0.5f;
+
+        _videoVisual = _compositor.CreateSpriteVisual();
+        _videoVisual.Brush = _surfaceBrush;
+        _videoVisual.Opacity = 0f;
+
+        _scrimBrush = _compositor.CreateColorBrush(ComputeScrimColor(_dimOpacity));
+        _scrimVisual = _compositor.CreateSpriteVisual();
+        _scrimVisual.RelativeSizeAdjustment = Vector2.One;
+        _scrimVisual.Brush = _scrimBrush;
+
+        _rootVisual.Children.InsertAtTop(_backgroundVisual);
+        _rootVisual.Children.InsertAtTop(_videoVisual);
+        _rootVisual.Children.InsertAtTop(_scrimVisual);
+    }
+
+    private void EnsureOwnerHook()
+    {
+        IntPtr ownerHwnd = GetOwnerHwnd();
+        if (ownerHwnd == IntPtr.Zero || ownerHwnd == _ownerHookedHwnd) return;
+
+        EnsureOwnerGlassCompatible(ownerHwnd);
+        _ownerHwndSource?.RemoveHook(OnOwnerWndProc);
+        _ownerHwndSource = HwndSource.FromHwnd(ownerHwnd);
+        if (_ownerHwndSource != null)
+        {
+            _ownerHwndSource.AddHook(OnOwnerWndProc);
+            _ownerHookedHwnd = ownerHwnd;
+        }
+    }
+
+    private IntPtr GetOwnerHwnd() => new WindowInteropHelper(_ownerWindow).Handle;
+
+    private IntPtr GetBackdropHwnd() => _backdropHwndSource?.Handle ?? IntPtr.Zero;
+
+    private double GetDpiScaleY()
+    {
+        try
+        {
+            DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(_ownerWindow);
+            return dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.GetDpiScaleY");
+            return 1.0;
+        }
+    }
+
+    private void UpdateScrimColor(double opacity)
+    {
+        if (_scrimBrush != null)
+        {
+            _scrimBrush.Color = ComputeScrimColor(opacity);
+        }
+    }
+
+    private void UpdateVisualLayout(bool updateSurfaceSize)
+    {
+        if (_videoVisual == null || _pixelWidth <= 0 || _pixelHeight <= 0) return;
+
+        double dpiY = GetDpiScaleY();
+        float extraBottomPx = _parallaxEnabled ? (float)(MaxParallaxShiftDips * dpiY) : 0f;
+        float shiftPx = _parallaxEnabled ? (float)(-_parallaxRatio * MaxParallaxShiftDips * dpiY) : 0f;
+
+        _videoVisual.Size = new Vector2(_pixelWidth, _pixelHeight + extraBottomPx);
+        _videoVisual.Offset = new Vector3(0f, shiftPx, 0f);
+
+        if (updateSurfaceSize && _mediaPlayer != null)
+        {
+            var surfaceSize = ComputeSurfaceSize(
+                _mediaPlayer.PlaybackSession.NaturalVideoWidth,
+                _mediaPlayer.PlaybackSession.NaturalVideoHeight,
+                _pixelWidth,
+                _pixelHeight + extraBottomPx);
+            _mediaPlayer.SetSurfaceSize(surfaceSize);
+        }
+    }
+
+    private void TrySetPlaybackState(bool play)
+    {
+        if (_mediaPlayer == null) return;
+        try
+        {
+            if (play)
+            {
+                if (_mediaPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+                {
+                    _mediaPlayer.Play();
+                }
+            }
+            else if (_mediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            {
+                _mediaPlayer.Pause();
+            }
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.TrySetPlaybackState");
+        }
+    }
+
+    private void HideAndPause()
+    {
+        _isActive = false;
+        TrySetPlaybackState(play: false);
+        HideBackdropWindow();
+    }
+
+    private void HideBackdropWindow()
+    {
+        IntPtr backdropHwnd = GetBackdropHwnd();
+        if (backdropHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(backdropHwnd))
+        {
+            NativeMethods.SetWindowPos(
+                backdropHwnd,
+                IntPtr.Zero,
+                0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_HIDEWINDOW);
+        }
+    }
+
+    private static void EnsureOwnerGlassCompatible(IntPtr ownerHwnd)
+    {
+        int style = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_STYLE);
+        int exStyle = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE);
+        if ((style & WS_CAPTION) == 0 && (exStyle & WS_EX_WINDOWEDGE) == 0)
+        {
+            return;
+        }
+
+        // FluentWindow/WindowChrome keeps WS_CAPTION and WS_EX_WINDOWEDGE set, which causes
+        // DWM to paint an opaque black client background under DWMSBT_NONE over behind-window surfaces.
+        if ((style & WS_CAPTION) != 0)
+        {
+            _ = NativeMethods.SetWindowLong(ownerHwnd, NativeMethods.GWL_STYLE, (style & ~WS_CAPTION) | WS_SYSMENU);
+        }
+
+        if ((exStyle & WS_EX_WINDOWEDGE) != 0)
+        {
+            _ = NativeMethods.SetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE, exStyle & ~WS_EX_WINDOWEDGE);
+        }
+
+        NativeMethods.SetWindowPos(
+            ownerHwnd,
+            IntPtr.Zero,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    private static void ApplyWindowPlacementBehindOwner(IntPtr backdropHwnd, IntPtr ownerHwnd, int x, int y, int width, int height)
+    {
+        bool ownerTopmost = (NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
+        bool backdropTopmost = (NativeMethods.GetWindowLong(backdropHwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
+        if (ownerTopmost != backdropTopmost)
+        {
+            NativeMethods.SetWindowPos(
+                backdropHwnd,
+                ownerTopmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
+                0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
+
+        bool isVisible = NativeMethods.IsWindowVisible(backdropHwnd);
+        bool rectMatches = NativeMethods.GetWindowRect(backdropHwnd, out NativeMethods.RECT currentRect)
+            && currentRect.Left == x
+            && currentRect.Top == y
+            && currentRect.Width == width
+            && currentRect.Height == height;
+        bool zOrderMatches = NativeMethods.GetWindow(backdropHwnd, NativeMethods.GW_HWNDPREV) == ownerHwnd;
+
+        if (isVisible && rectMatches && zOrderMatches)
+        {
+            return;
+        }
+
+        uint flags = NativeMethods.SWP_NOACTIVATE;
+        if (!isVisible)
+        {
+            flags |= NativeMethods.SWP_SHOWWINDOW;
+        }
+
+        NativeMethods.SetWindowPos(backdropHwnd, ownerHwnd, x, y, width, height, flags);
+    }
+
+    private static void ConfigureBackdropDwmAttributes(IntPtr hwnd)
+    {
+        try
+        {
+            int disableTransitions = 1;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
+
+            int cornerPref = NativeMethods.DWMWCP_DONOTROUND;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+
+            int noBorder = NativeMethods.DWMWA_COLOR_NONE;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.ConfigureBackdropDwmAttributes");
+        }
+    }
+
+    private void OnMediaPlayerOpened(MediaPlayer sender, object args)
+    {
+        int gen = _loadGeneration;
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isActive || gen != _loadGeneration || _videoVisual == null || _compositor == null)
+            {
+                return;
+            }
+
+            UpdateVisualLayout(updateSurfaceSize: true);
+
+            _videoVisual.Opacity = 1f;
+            var fadeIn = _compositor.CreateScalarKeyFrameAnimation();
+            fadeIn.Duration = TimeSpan.FromMilliseconds(250);
+            fadeIn.InsertKeyFrame(0f, 0f);
+            fadeIn.InsertKeyFrame(1f, 1f);
+            _videoVisual.StartAnimation("Opacity", fadeIn);
+        }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerOpened");
+    }
+
+    private void OnMediaPlayerFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
+    {
+        int gen = _loadGeneration;
+        string errorMessage = args.ErrorMessage ?? args.ExtendedErrorCode?.Message ?? "MediaPlayer failed";
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || gen != _loadGeneration) return;
+            string failedPath = CurrentVideoPath ?? string.Empty;
+            StopAndHide();
+            _onPlaybackFailed?.Invoke(failedPath, errorMessage);
+        }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerFailed");
+    }
+
+    private IntPtr OnOwnerWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_WINDOWPOSCHANGED && _isActive && !_isDisposed)
+        {
+            SyncPlacementAndVisibility();
+        }
+        return IntPtr.Zero;
+    }
+
+    private static IntPtr OnBackdropWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WM_MOUSEACTIVATE:
+                handled = true;
+                return new IntPtr(MA_NOACTIVATE);
+            case WM_NCHITTEST:
+                handled = true;
+                return new IntPtr(HTTRANSPARENT);
+            case WM_ERASEBKGND:
+                handled = true;
+                return new IntPtr(1);
+            default:
+                return IntPtr.Zero;
+        }
+    }
+
+    private static void EnsureDispatcherQueue()
+    {
+        if (Windows.System.DispatcherQueue.GetForCurrentThread() != null)
+        {
+            return;
+        }
+
+        var options = new NativeMethods.DISPATCHERQUEUEOPTIONS
+        {
+            dwSize = Marshal.SizeOf<NativeMethods.DISPATCHERQUEUEOPTIONS>(),
+            threadType = 2,    // DQTYPE_THREAD_CURRENT
+            apartmentType = 2  // DQTAT_COM_STA
+        };
+        int hr = NativeMethods.CreateDispatcherQueueController(options, out IntPtr controllerPtr);
+        Marshal.ThrowExceptionForHR(hr);
+        s_threadDispatcherQueueControllerPtr = controllerPtr;
+    }
+
+    private static DesktopWindowTarget CreateDesktopWindowTarget(Compositor compositor, IntPtr hwnd)
+    {
+        Guid desktopInteropIid = CompositorDesktopInteropIid;
+        IntPtr compositorPtr = ((WinRT.IWinRTObject)compositor).NativeObject.ThisPtr;
+        int hr = Marshal.QueryInterface(compositorPtr, in desktopInteropIid, out IntPtr interopPtr);
+        Marshal.ThrowExceptionForHR(hr);
+        try
+        {
+            unsafe
+            {
+                void** vtable = *(void***)interopPtr;
+                var createTarget = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int, IntPtr*, int>)vtable[3];
+                IntPtr targetPtr = IntPtr.Zero;
+                hr = createTarget(interopPtr, hwnd, 0, &targetPtr);
+                Marshal.ThrowExceptionForHR(hr);
+                try
+                {
+                    return DesktopWindowTarget.FromAbi(targetPtr);
+                }
+                finally
+                {
+                    if (targetPtr != IntPtr.Zero)
+                    {
+                        Marshal.Release(targetPtr);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            Marshal.Release(interopPtr);
+        }
+    }
+
+    private void ReleaseMediaSource()
+    {
+        if (_mediaPlayer != null)
+        {
+            try { _mediaPlayer.Pause(); } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.Pause"); }
+            try { _mediaPlayer.Source = null; } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.ClearSource"); }
+        }
+
+        if (_currentMediaSource != null)
+        {
+            try { _currentMediaSource.Dispose(); } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.DisposeSource"); }
+            _currentMediaSource = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed) return;
+        _isDisposed = true;
+        _loadGeneration++;
+        _isActive = false;
+        CurrentVideoPath = null;
+
+        if (_ownerHwndSource != null)
+        {
+            _ownerHwndSource.RemoveHook(OnOwnerWndProc);
+            _ownerHwndSource = null;
+        }
+        _ownerHookedHwnd = IntPtr.Zero;
+
+        HideBackdropWindow();
+
+        if (_mediaPlayer != null)
+        {
+            _mediaPlayer.MediaOpened -= OnMediaPlayerOpened;
+            _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
+            ReleaseMediaSource();
+        }
+
+        if (_surfaceBrush != null)
+        {
+            _surfaceBrush.Surface = null;
+            _surfaceBrush.Dispose();
+            _surfaceBrush = null;
+        }
+
+        _mediaSurface?.Dispose();
+        _mediaSurface = null;
+
+        _mediaPlayer?.Dispose();
+        _mediaPlayer = null;
+
+        _desktopTarget?.Dispose();
+        _desktopTarget = null;
+
+        _videoVisual?.Dispose();
+        _videoVisual = null;
+
+        _scrimVisual?.Dispose();
+        _scrimVisual = null;
+        _scrimBrush?.Dispose();
+        _scrimBrush = null;
+
+        _backgroundVisual?.Dispose();
+        _backgroundVisual = null;
+        _backgroundBrush?.Dispose();
+        _backgroundBrush = null;
+
+        _rootVisual?.Dispose();
+        _rootVisual = null;
+
+        _compositor?.Dispose();
+        _compositor = null;
+
+        if (_backdropHwndSource != null)
+        {
+            _backdropHwndSource.RemoveHook(OnBackdropWndProc);
+            _backdropHwndSource.Dispose();
+            _backdropHwndSource = null;
+        }
+    }
+}

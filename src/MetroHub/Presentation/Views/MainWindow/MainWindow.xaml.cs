@@ -1266,11 +1266,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         ReinstallWinEventHook();
 
         // Resume video wallpaper playback if active
-        bool isVideoActive = WallpaperVideo != null && WallpaperVideo.Visibility == Visibility.Visible && WallpaperVideo.Source != null;
-        if (isVideoActive)
-        {
-            try { WallpaperVideo!.Play(); } catch (Exception ex) { Safe.Log(ex, "MainWindow.WallpaperPlay"); }
-        }
+        BackdropManager.ResumeVideo();
 
         if (myHwnd != IntPtr.Zero)
         {
@@ -1380,7 +1376,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         UninstallWinEventHook();
 
         // Auto-pause video wallpaper when hidden to ensure 0.0% CPU and 0.0% GPU decode
-        try { WallpaperVideo?.Pause(); } catch (Exception ex) { Safe.Log(ex, "MainWindow.WallpaperPause"); }
+        _backdropManager?.PauseVideo();
 
         // Dismiss immediately without UI freeze (GC cleanup is deferred to ApplicationIdle in DismissWithAnimation)
         DismissWithAnimation();
