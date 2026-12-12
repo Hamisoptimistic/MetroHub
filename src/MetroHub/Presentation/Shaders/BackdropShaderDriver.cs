@@ -58,16 +58,7 @@ public sealed class BackdropShaderDriver : IDisposable
     private double _targetMouseY = 0.5;
     private double _smoothedMouseX = 0.5;
     private double _smoothedMouseY = 0.5;
-    private int _frameStride = 1;
-    private int _renderTickCount;
     private TimeSpan _lastRenderingTime = TimeSpan.MinValue;
-
-    /// <summary>
-    /// Computes an integer v-sync divider so high-refresh displays (>= 90 Hz) pace ambient shaders
-    /// cleanly at 45-75 FPS without frame-beat judder.
-    /// </summary>
-    internal static int ComputeFrameStride(int refreshHz) =>
-        refreshHz >= 90 ? Math.Max(2, (int)Math.Round(refreshHz / 60.0)) : 1;
 
     /// <summary>
     /// Indicates whether Direct3D Tier 2 (full hardware acceleration) is available.
@@ -132,7 +123,6 @@ public sealed class BackdropShaderDriver : IDisposable
         _targetMouseY = 0.5;
         _smoothedMouseX = 0.5;
         _smoothedMouseY = 0.5;
-        _renderTickCount = 0;
         _lastRenderingTime = TimeSpan.MinValue;
         UpdateAspectRatio();
 
@@ -292,8 +282,6 @@ public sealed class BackdropShaderDriver : IDisposable
     {
         if (_isRendering) return;
 
-        _frameStride = ComputeFrameStride(NativeMethods.GetScreenRefreshRate());
-        _renderTickCount = 0;
         _lastRenderingTime = TimeSpan.MinValue;
 
         _lastRenderTimeSeconds = -1.0;
@@ -312,7 +300,6 @@ public sealed class BackdropShaderDriver : IDisposable
         _isRendering = false;
         WeakReferenceMessenger.Default.Send(new ShaderActiveChangedMessage(false));
         _lastRenderTimeSeconds = -1.0;
-        _renderTickCount = 0;
         _lastRenderingTime = TimeSpan.MinValue;
     }
 
@@ -331,11 +318,6 @@ public sealed class BackdropShaderDriver : IDisposable
                 return;
             }
             _lastRenderingTime = renderingArgs.RenderingTime;
-
-            if (_frameStride > 1 && !_isDraggingPlanet && (_renderTickCount++ % _frameStride != 0))
-            {
-                return;
-            }
         }
 
         double elapsedSeconds = _clock.Elapsed.TotalSeconds;
