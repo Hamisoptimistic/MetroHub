@@ -225,8 +225,18 @@ internal static class NativeMethods
 
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
+    public const int WS_EX_TOPMOST = 0x00000008;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_APPWINDOW = 0x00040000;
+    public const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    public const uint GW_HWNDPREV = 3;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -234,6 +244,21 @@ internal static class NativeMethods
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_HIDEWINDOW = 0x0080;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DISPATCHERQUEUEOPTIONS
+    {
+        public int dwSize;
+        public int threadType;
+        public int apartmentType;
+    }
+
+    [DllImport("CoreMessaging.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static extern int CreateDispatcherQueueController(
+        DISPATCHERQUEUEOPTIONS options,
+        out IntPtr dispatcherQueueController);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MINMAXINFO

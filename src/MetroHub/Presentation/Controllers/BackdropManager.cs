@@ -52,6 +52,7 @@ public sealed class BackdropManager : IDisposable
     private BitmapSource? _blurredCacheSource;
     private ImageBrush? _blurredCacheBrush;
     private DispatcherTimer? _slideshowTimer;
+    private CompositionVideoBackdropHost? _compositionVideoHost;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -366,22 +367,28 @@ public sealed class BackdropManager : IDisposable
             return;
 
         var settings = _settingsProvider();
-        bool isVideoActive = _wallpaperVideo is { Visibility: Visibility.Visible };
+        bool isCompositionVideo = _compositionVideoHost?.IsActive == true;
+        bool isVideoActive = isCompositionVideo || _wallpaperVideo is { Visibility: Visibility.Visible };
 
         if (!SupportsParallax(settings.BackdropType) || !settings.WallpaperParallax || _contentScrollViewer == null)
         {
+            _compositionVideoHost?.SetParallax(false, 0.0);
             ResetHostParallax();
             if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
             if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
             return;
         }
 
-        const double maxShift = 90.0;
-        double shift = 0.0;
-        if (_contentScrollViewer.ScrollableHeight > 0)
+        double ratio = GetParallaxRatio();
+        double shift = -ratio * 90.0;
+
+        if (isCompositionVideo)
         {
-            double ratio = Math.Clamp(_contentScrollViewer.VerticalOffset / _contentScrollViewer.ScrollableHeight, 0.0, 1.0);
-            shift = -ratio * maxShift;
+            _compositionVideoHost!.SetParallax(true, ratio);
+            ResetHostParallax();
+            if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
+            if (_wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
+            return;
         }
 
         if (isVideoActive)
@@ -413,6 +420,41 @@ public sealed class BackdropManager : IDisposable
 
     public void TeardownWallpaperVideo()
     {
+        _compositionVideoHost?.StopAndHide();
+        StopWpfWallpaperVideoElement();
+        SyncContentScrollViewerCache();
+    }
+
+    public void PauseVideo()
+    {
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            compHost.Pause();
+            return;
+        }
+
+        if (_wallpaperVideo != null)
+        {
+            try { _wallpaperVideo.Pause(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.PauseVideo"); }
+        }
+    }
+
+    public void ResumeVideo()
+    {
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            compHost.Resume();
+            return;
+        }
+
+        if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null })
+        {
+            try { _wallpaperVideo.Play(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.ResumeVideo"); }
+        }
+    }
+
+    private void StopWpfWallpaperVideoElement()
+    {
         if (_wallpaperVideo == null) return;
         try { _wallpaperVideo.BeginAnimation(UIElement.OpacityProperty, null); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Opacity"); }
         try { _wallpaperVideo.Effect = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Effect"); }
@@ -421,6 +463,16 @@ public sealed class BackdropManager : IDisposable
         try { _wallpaperVideo.Close(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Close"); }
         _wallpaperVideo.Visibility = Visibility.Collapsed;
         SyncContentScrollViewerCache();
+    }
+
+    private double GetParallaxRatio()
+    {
+        if (_contentScrollViewer == null || _contentScrollViewer.ScrollableHeight <= 0)
+        {
+            return 0.0;
+        }
+
+        return Math.Clamp(_contentScrollViewer.VerticalOffset / _contentScrollViewer.ScrollableHeight, 0.0, 1.0);
     }
 
     public CancellationToken BeginNewWallpaperGeneration()
@@ -612,9 +664,14 @@ public sealed class BackdropManager : IDisposable
                 if (!IsSlideshowBackdrop(backdropType) && DailyWallpaperService.IsVideoWallpaper(imagePath))
                 {
                     DetachShader();
+                    if (TryActivateVideoWallpaper(imagePath, settings))
+                    {
+                        return;
+                    }
                     if (_wallpaperVideo == null) return;
 
-                    // If already playing this exact video, ensure visibility and update parallax
+                    // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
+                    _compositionVideoHost?.StopAndHide();
                     if (string.Equals(_currentLoadedWallpaperPath, imagePath, StringComparison.OrdinalIgnoreCase) &&
                         _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
                     {
@@ -643,6 +700,7 @@ public sealed class BackdropManager : IDisposable
                         UpdateWallpaperParallax();
                         ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
                         _wallpaperVideo.Play();
+                        SyncContentScrollViewerCache();
                     }
                     catch (Exception ex)
                     {
@@ -948,6 +1006,8 @@ public sealed class BackdropManager : IDisposable
 
     private void ApplyScrim(double opacity)
     {
+        _compositionVideoHost?.SetDimOpacity(opacity);
+
         double dim = opacity <= 0.01 ? 0.0 : Math.Clamp(opacity, 0.0, 0.95);
 
         // When an animated shader is active, fold dimming into its single pixel pass to eliminate the full-screen scrim blend.
@@ -1019,6 +1079,7 @@ public sealed class BackdropManager : IDisposable
 
     private bool IsAnimatedBackdropActive =>
         _shaderDriver.ActiveEffect != null ||
+        _compositionVideoHost is { IsActive: true } ||
         _wallpaperVideo is { Visibility: Visibility.Visible, Source: not null };
 
     private void AttachShader(MetroShaderEffect effect)
@@ -1213,6 +1274,49 @@ public sealed class BackdropManager : IDisposable
         if (_window.IsVisible) AdvanceSlideshow();
     }
 
+    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings)
+    {
+        // Overlay shader effects (e.g. RainyGlass) run on the WPF MediaElement visual tree.
+        if (MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect))
+        {
+            return false;
+        }
+
+        _compositionVideoHost ??= new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed);
+        bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
+        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio()))
+        {
+            return false;
+        }
+
+        _currentLoadedWallpaperPath = imagePath;
+        ClearStaticWallpaperImage();
+        StopWpfWallpaperVideoElement();
+        ResetCustomWallpaperHost();
+        if (_customWallpaperHost != null)
+        {
+            _customWallpaperHost.Visibility = Visibility.Collapsed;
+        }
+        if (_rootGrid != null)
+        {
+            _rootGrid.Background = System.Windows.Media.Brushes.Transparent;
+        }
+        SyncContentScrollViewerCache();
+        return true;
+    }
+
+    private void OnCompositionVideoFailed(string failedPath, string errorMessage)
+    {
+        Safe.Log(new InvalidOperationException(errorMessage), "BackdropManager.CompositionVideoFailed");
+        _currentLoadedWallpaperPath = null;
+        TeardownWallpaperVideo();
+        if (_rootGrid != null && IsStaticWallpaper(_settingsProvider().BackdropType))
+        {
+            _rootGrid.Background = FallbackDarkBrush;
+        }
+        _toastAction(GetMissingCodecMessage(failedPath), true);
+    }
+
     public void Dispose()
     {
         SettingsService.Instance.SettingChanged -= OnSettingChanged;
@@ -1225,6 +1329,8 @@ public sealed class BackdropManager : IDisposable
         }
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
+        _compositionVideoHost?.Dispose();
+        _compositionVideoHost = null;
         _shaderDriver.Dispose();
         SyncContentScrollViewerCache();
 
