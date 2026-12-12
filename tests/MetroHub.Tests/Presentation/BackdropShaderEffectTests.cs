@@ -676,6 +676,129 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
+    public void BackdropManager_LiveShader_CachesContentScrollViewer_AndClearsOnMicaSwitch()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            try
+            {
+                var settings = new MetroHub.Core.Models.AppSettings
+                {
+                    BackdropType = "LiveShader",
+                    WallpaperEffect = "FluidWaves"
+                };
+
+                var hostGrid = new Grid();
+                var shaderHost = new System.Windows.Shapes.Rectangle();
+                var image = new Image();
+                var scrim = new Border();
+                var scrollViewer = new ScrollViewer();
+
+                hostGrid.Children.Add(shaderHost);
+                hostGrid.Children.Add(image);
+                hostGrid.Children.Add(scrim);
+
+                using var manager = new BackdropManager(
+                    window,
+                    () => settings,
+                    null,
+                    hostGrid,
+                    image,
+                    null,
+                    scrim,
+                    null,
+                    null,
+                    scrollViewer,
+                    (_, _) => { },
+                    null,
+                    shaderHost);
+
+                manager.ShaderDriver.BypassHardwareTierCheck = true;
+
+                RunStaTask(() => manager.UpdateLiveShaderDisplayAsync(System.Threading.CancellationToken.None));
+                var cache = Assert.IsType<System.Windows.Media.BitmapCache>(scrollViewer.CacheMode);
+                Assert.Equal(1.0, cache.RenderAtScale);
+                Assert.False(cache.EnableClearType);
+                Assert.True(cache.SnapsToDevicePixels);
+
+                settings.BackdropType = "Mica";
+                manager.ApplyConfiguredBackdrop();
+                Assert.Null(scrollViewer.CacheMode);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void BackdropManager_LiveShader_FoldsDimIntoShader_AndCollapsesScrim()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            try
+            {
+                var settings = new MetroHub.Core.Models.AppSettings
+                {
+                    BackdropType = "LiveShader",
+                    WallpaperEffect = "FluidWaves",
+                    WallpaperDimOpacity = 0.70
+                };
+
+                var hostGrid = new Grid();
+                var shaderHost = new System.Windows.Shapes.Rectangle();
+                var image = new Image();
+                var scrim = new Border();
+
+                hostGrid.Children.Add(shaderHost);
+                hostGrid.Children.Add(image);
+                hostGrid.Children.Add(scrim);
+
+                using var manager = new BackdropManager(
+                    window,
+                    () => settings,
+                    null,
+                    hostGrid,
+                    image,
+                    null,
+                    scrim,
+                    null,
+                    null,
+                    null,
+                    (_, _) => { },
+                    null,
+                    shaderHost);
+
+                manager.ShaderDriver.BypassHardwareTierCheck = true;
+
+                RunStaTask(() => manager.UpdateLiveShaderDisplayAsync(System.Threading.CancellationToken.None));
+                var effect = Assert.IsType<MetroShaderEffect>(shaderHost.Effect);
+                Assert.Equal(0.30, effect.DimScale, 3);
+                Assert.Equal(Visibility.Collapsed, scrim.Visibility);
+
+                manager.SetWallpaperDim(0.85);
+                Assert.Equal(0.15, effect.DimScale, 3);
+                Assert.Equal(Visibility.Collapsed, scrim.Visibility);
+
+                settings.BackdropType = "Mica";
+                manager.ApplyConfiguredBackdrop();
+                Assert.Equal(Visibility.Visible, scrim.Visibility);
+                var brush = Assert.IsType<System.Windows.Media.SolidColorBrush>(scrim.Background);
+                Assert.Equal((byte)(255 * 0.85), brush.Color.A);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
     public void BackdropManager_UpdateWallpaperParallax_TranslatesHostWithoutMovingChildImage()
     {
         WpfTestHost.RunSta(() =>

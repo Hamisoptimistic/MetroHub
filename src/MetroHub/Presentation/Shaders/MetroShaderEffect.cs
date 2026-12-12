@@ -29,6 +29,7 @@ public enum ShaderFeatures
 /// - Sampler register s0: Input texture brush
 /// - Constant register c0: FrameState (X=Time, Y=AspectRatio, Z=0, W=0)
 /// - Constant register c1: EffectParams (custom effect constants)
+/// - Constant register c28: DimScale (X=1.0 - WallpaperDimOpacity)
 /// </summary>
 public class MetroShaderEffect : ShaderEffect
 {
@@ -109,6 +110,13 @@ public class MetroShaderEffect : ShaderEffect
             typeof(MetroShaderEffect),
             new UIPropertyMetadata(new Point4D(0.08, 0.38, 0.95, 2.5), PixelShaderConstantCallback(3)));
 
+    public static readonly DependencyProperty DimScaleProperty =
+        DependencyProperty.Register(
+            nameof(DimScale),
+            typeof(double),
+            typeof(MetroShaderEffect),
+            new UIPropertyMetadata(1.0, PixelShaderConstantCallback(28)));
+
     public static readonly DependencyProperty[] DropProperties = new DependencyProperty[24];
 
     static MetroShaderEffect()
@@ -183,6 +191,12 @@ public class MetroShaderEffect : ShaderEffect
         set => SetValue(AtmosphereColorProperty, value);
     }
 
+    public double DimScale
+    {
+        get => (double)GetValue(DimScaleProperty);
+        set => SetValue(DimScaleProperty, value);
+    }
+
     public new PixelShader? PixelShader
     {
         get => base.PixelShader;
@@ -208,6 +222,7 @@ public class MetroShaderEffect : ShaderEffect
             UpdateShaderValue(MouseStateProperty);
         }
         UpdateShaderValue(AtmosphereColorProperty);
+        UpdateShaderValue(DimScaleProperty);
 
         if (HasFeature(ShaderFeatures.DropArray))
         {

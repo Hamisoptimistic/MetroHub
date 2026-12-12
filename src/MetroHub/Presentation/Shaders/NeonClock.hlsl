@@ -1,4 +1,5 @@
 #include "ShaderPalettes.hlsl"
+#include "ShaderDim.inc.hlsl"
 
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);   // X=Time (Bounded Modulo), Y=AspectRatio, Z=TimeOfDaySeconds, W=0 (Unused)
@@ -201,5 +202,5 @@ float4 main(float2 uvCoords : TEXCOORD) : COLOR
     neonColor *= 0.25 + smoothstep(0.0, 0.06, grid) * 0.75;
 
     // STANDALONE: Zero wallpaper sampling! Pure dark background.
-    return float4(saturate(neonColor), 1.0);
+    return ApplyShaderDim(neonColor);
 }

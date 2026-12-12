@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);   // X=Time (Bounded Modulo), Y=AspectRatio, Z=0, W=0
 float4 EffectParams : register(c1); // X=Speed (0.6), Y=Scale (1.0), Z=Brightness (1.0), W=Unused
@@ -35,6 +36,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float g = sin((p.x + p.y + sin(time * 0.5)) * 0.5) * 0.5 + 0.5;
 
     float3 color = float3(r, g, b) * brightness;
-    return float4(saturate(color), 1.0);
+    return ApplyShaderDim(color);
 }
 

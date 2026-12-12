@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Ether by nimitz 2014 (twitter: @stormoid)
 // Ported to Direct3D 9 ps_3_0 for MetroHub
 sampler2D InputSampler : register(s0);
@@ -47,6 +48,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         d += min(rz, 1.0);
     }
 
-    return float4(saturate(cl * brightness), 1.0);
+    return ApplyShaderDim(cl * brightness);
 }
 

@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // AutumnLeaves (Drifting Autumn Leaf Carpet) for MetroHub
 // Optimized for Direct3D 9 ps_3_0:
 // - Front-to-back layer early-out (Mid LeafLayer -> Back LeafLayer)
@@ -160,5 +161,5 @@ float4 main(float2 uv : TEXCOORD) : COLOR
             break;
     }
 
-    return float4(saturate(outCol * brightness), 1.0);
+    return ApplyShaderDim(outCol * brightness);
 }

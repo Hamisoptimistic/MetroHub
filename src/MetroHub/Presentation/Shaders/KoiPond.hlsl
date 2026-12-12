@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // KoiPond (Japanese Garden Koi Pond) for MetroHub
 // Based on ittybitty.dev Koi Pond by Blake Cyze
 sampler2D InputSampler : register(s0);
@@ -276,6 +277,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float3 finalRgb = linearToSrgb(colour);
     finalRgb += (hash12(uv * 1080.0) - 0.5) / 255.0;
 
-    return float4(saturate(finalRgb * brightness), 1.0);
+    return ApplyShaderDim(finalRgb * brightness);
 }
 

@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Kaliset by Piers Haken (http://www.fractalforums.com/new-theories-and-research/very-simple-formula-for-fractal-patterns/)
 // Ported to Direct3D 9 ps_3_0 for MetroHub with Hybrid Mouse Steering
 sampler2D InputSampler : register(s0);
@@ -85,6 +86,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     float3 rgb = HSVtoRGB(hue, sat, val);
 
-    return float4(saturate(rgb * brightness), 1.0);
+    return ApplyShaderDim(rgb * brightness);
 }
 

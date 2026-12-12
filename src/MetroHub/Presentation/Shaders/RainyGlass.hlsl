@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // RainyGlass.hlsl - Organic "Heartfelt" (ltffzl) Rain-on-Glass Backdrop Shader
 // Uses s0 (sharp wallpaper) + s1 (pre-blurred wallpaper) for 2-tap glass smudge with unchanged drop physics.
 
@@ -164,5 +165,5 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         col = lerp(sharpCol, blurCol, blurBlend);
     }
 
-    return float4(saturate(col), 1.0);
+    return ApplyShaderDim(col);
 }

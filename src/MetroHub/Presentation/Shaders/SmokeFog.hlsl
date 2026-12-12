@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Smoke or Fog by Ultipuk (https://godotshaders.com/shader/smoke-or-fog)
 // Based on "Wind of change" by FatumR (https://www.shadertoy.com/view/ldBSDd)
 // Ported to Direct3D 9 ps_3_0 for MetroHub
@@ -86,6 +87,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float3 color = lerp(colDeep, colMid, saturate(fbm * 1.15));
     color = lerp(color, colHigh, saturate((fbm - 0.48) * 1.75));
 
-    return float4(saturate(color * brightness), 1.0);
+    return ApplyShaderDim(color * brightness);
 }
 

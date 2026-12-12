@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);   // X=Time (Bounded Modulo), Y=AspectRatio, Z=0, W=0
 float4 EffectParams : register(c1); // X=GridScale (7.0), Y=Speed (1.0), Z=Brightness (1.0), W=Unused
@@ -71,6 +72,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float3 col = d_iso * lerp(float3(0.133, 0.596, 0.886), float3(0.898, 0.122, 0.831), step(2.5, k));
     col *= brightness;
 
-    return float4(saturate(col), 1.0);
+    return ApplyShaderDim(col);
 }
 

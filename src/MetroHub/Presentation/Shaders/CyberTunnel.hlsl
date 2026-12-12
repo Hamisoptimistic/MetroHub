@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // CyberTunnel (Ether Rainbow Mod) by Shadertoy DsVSRy
 // Ported to Direct3D 9 ps_3_0 for MetroHub
 sampler2D InputSampler : register(s0);
@@ -62,6 +63,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     // Suppress green channel by 8x (0.125) for the signature deep violet/magenta/cyan tone
     float3 outColor = float3(cl.r, cl.g * 0.125, cl.b) * brightness;
-    return float4(saturate(outColor), 1.0);
+    return ApplyShaderDim(outColor);
 }
 

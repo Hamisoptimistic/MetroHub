@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);   // X=Time (Bounded Modulo), Y=AspectRatio, Z=0, W=0
 float4 EffectParams : register(c1); // X=Threshold (0.97), Y=VirtualResolution (1080.0), Z=Speed (1.0), W=Brightness (1.0)
@@ -67,6 +68,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float starVal = StableStarField(vSamplePos, threshold) * brightness;
     vColor += float3(starVal, starVal, starVal);
 
-    return float4(saturate(vColor), 1.0);
+    return ApplyShaderDim(vColor);
 }
 

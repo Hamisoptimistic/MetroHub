@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Planet.hlsl - Universal Textured Planet Shader with Exact Website Default Controls & Shading
 // Ported from jsulpis/realtime-planet-shader (planet.fragment.glsl & earth.fragment.glsl) for MetroHub Direct3D 9 ps_3_0
 // High-Definition Starfield & Galactic Nebula: 100% GPU, Deep Space Black, 0 MB System RAM
@@ -290,5 +291,5 @@ float4 main(float2 texCoord : TEXCOORD) : COLOR
     // Vignette matching website
     col *= 1.0 - 0.5 * pow(length(uv), 3.0);
 
-    return float4(saturate(col), 1.0);
+    return ApplyShaderDim(col);
 }

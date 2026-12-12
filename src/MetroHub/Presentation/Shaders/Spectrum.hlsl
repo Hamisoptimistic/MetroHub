@@ -1,4 +1,5 @@
 // =============================================================================
+#include "ShaderDim.inc.hlsl"
 // Spectrum.hlsl - MetroHub Dispersion & Prism Spectrum Backdrop Shader
 // Ported from ittybitty.dev WebGL Spectrum shader by Blake Cyze (MIT License).
 // Direct3D 9Ex HLSL (Shader Model 3.0).
@@ -350,6 +351,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float lum = dot(color, float3(0.3, 0.55, 0.15));
     color += n * (grain * (0.35 + 0.65 * 4.0 * lum * (1.0 - lum)) + 1.0 / 255.0);
 
-    return float4(saturate(color), 1.0);
+    return ApplyShaderDim(color);
 }
 

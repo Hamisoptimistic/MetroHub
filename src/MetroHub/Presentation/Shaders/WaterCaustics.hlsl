@@ -1,4 +1,5 @@
 #include "ShaderPalettes.hlsl"
+#include "ShaderDim.inc.hlsl"
 
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);   // X=Time (Bounded Modulo), Y=AspectRatio, Z=0 (Unused), W=0 (Unused)
@@ -61,5 +62,5 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     float3 col = lerp(pal.ambient, pal.ribbon, ribbonAlpha) + pal.highlight * (c2 * 1.1);
 
-    return float4(saturate(col), 1.0);
+    return ApplyShaderDim(col);
 }

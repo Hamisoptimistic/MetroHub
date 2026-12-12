@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Jellyfish (Medusae) for MetroHub
 // Based on Ash Weeks (milcktoast) particulate-medusae
 // Ported & Enhanced for Direct3D 9 ps_3_0 HLSL
@@ -348,5 +349,5 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         finalColor = lerp(finalColor, finalColor * 0.55 + hoodSurface * 1.15, silhouetteAlpha * hoodOpacity);
     }
 
-    return float4(saturate(finalColor * brightness), 1.0);
+    return ApplyShaderDim(finalColor * brightness);
 }

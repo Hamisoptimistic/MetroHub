@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Meadow (Swaying Grass & Dandelions with Film Still Grading) for MetroHub
 // Based on ittybitty.dev Meadow by Blake Cyze
 // Optimized for Direct3D 9 ps_3_0 with multi-pass register isolation, 24-hour diurnal cycle, and lossless ALU math
@@ -711,5 +712,5 @@ float4 main(float2 uv : TEXCOORD0) : COLOR0
         }
     }
 
-    return float4(saturate(c), 1.0);
+    return ApplyShaderDim(c);
 }

@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Pebbles (Refractive Floating Glass Pebbles) for MetroHub
 // Based on ittybitty.dev Pebbles by Blake Cyze
 // Optimized with Taubin distance normalization, fwidth subpixel AA, and fluid Lissajous kinematics
@@ -314,5 +315,5 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float grain = (hash12(uv * 1080.0 + frac(FrameState.x)) - 0.5) * 0.025;
     finalCol += grain;
 
-    return float4(linearToSrgb(finalCol), 1.0);
+    return ApplyShaderDim(linearToSrgb(finalCol));
 }

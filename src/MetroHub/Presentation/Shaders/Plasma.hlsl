@@ -1,3 +1,4 @@
+#include "ShaderDim.inc.hlsl"
 // Plasma (Domain Warping procedural fluid)
 // Ported to Direct3D 9 ps_3_0 for MetroHub
 sampler2D InputSampler : register(s0);
@@ -85,6 +86,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     color = (f * f * f + 0.6 * f * f + 0.9 * f) * color;
 
-    return float4(saturate(color * brightness), 1.0);
+    return ApplyShaderDim(color * brightness);
 }
 

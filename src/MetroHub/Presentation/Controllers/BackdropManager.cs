@@ -286,7 +286,7 @@ public sealed class BackdropManager : IDisposable
         else
         {
             _slideshowTimer?.Stop();
-            _shaderDriver.Detach();
+            DetachShader();
             CancelPendingWallpaperLoad();
             TeardownWallpaperVideo();
             ClearStaticWallpaperImage();
@@ -445,7 +445,7 @@ public sealed class BackdropManager : IDisposable
 
     public void CancelPendingWallpaperLoad()
     {
-        _shaderDriver.Detach();
+        DetachShader();
         _wallpaperLoadGeneration++;
         if (_wallpaperCts != null)
         {
@@ -496,16 +496,16 @@ public sealed class BackdropManager : IDisposable
             {
                 active.EffectParams = shader.EffectParams;
                 active.AtmosphereColor = shader.AtmosphereColor;
-                _shaderDriver.Attach(active);
+                AttachShader(active);
                 return Task.CompletedTask;
             }
 
             _shaderHost.Effect = shader;
-            _shaderDriver.Attach(shader);
+            AttachShader(shader);
         }
         else
         {
-            _shaderDriver.Detach();
+            DetachShader();
             _shaderHost.Effect = null;
         }
 
@@ -527,7 +527,7 @@ public sealed class BackdropManager : IDisposable
     {
         if (_customWallpaperHost == null || _wallpaperImage == null || _wallpaperScrim == null) return;
 
-        _shaderDriver.Detach();
+        DetachShader();
 
         if (_shaderHost != null)
         {
@@ -610,7 +610,7 @@ public sealed class BackdropManager : IDisposable
             {
                 if (!IsSlideshowBackdrop(backdropType) && DailyWallpaperService.IsVideoWallpaper(imagePath))
                 {
-                    _shaderDriver.Detach();
+                    DetachShader();
                     if (_wallpaperVideo == null) return;
 
                     // If already playing this exact video, ensure visibility and update parallax
@@ -671,7 +671,7 @@ public sealed class BackdropManager : IDisposable
                     return;
                 }
 
-                _shaderDriver.Detach();
+                DetachShader();
                 _wallpaperImage.Effect = null;
 
                 // Decode at exact 1:1 screen pixel width (up to 3840 max on 4K, downscale only)
@@ -725,7 +725,7 @@ public sealed class BackdropManager : IDisposable
             SettingsService.Instance.Save();
         }
         _currentLoadedWallpaperPath = null;
-        _shaderDriver.Detach();
+        DetachShader();
         ClearStaticWallpaperImage();
         TeardownWallpaperVideo();
         ResetCustomWallpaperHost();
@@ -811,18 +811,18 @@ public sealed class BackdropManager : IDisposable
                 {
                     active.NightInput = blurredBrush;
                 }
-                _shaderDriver.Attach(active);
+                AttachShader(active);
                 return;
             }
 
             effect.EffectParams = targetParams;
             effect.NightInput = blurredBrush;
             targetElement.Effect = effect;
-            _shaderDriver.Attach(effect);
+            AttachShader(effect);
             return;
         }
 
-        _shaderDriver.Detach();
+        DetachShader();
         targetElement.Effect = null;
         if (ReferenceEquals(targetElement, _wallpaperImage))
         {
@@ -947,15 +947,29 @@ public sealed class BackdropManager : IDisposable
 
     private void ApplyScrim(double opacity)
     {
+        double dim = opacity <= 0.01 ? 0.0 : Math.Clamp(opacity, 0.0, 0.95);
+
+        // When an animated shader is active, fold dimming into its single pixel pass to eliminate the full-screen scrim blend.
+        if (_shaderDriver.ActiveEffect is { } activeShader)
+        {
+            activeShader.DimScale = 1.0 - dim;
+            if (_wallpaperScrim != null)
+            {
+                _wallpaperScrim.Background = System.Windows.Media.Brushes.Transparent;
+                _wallpaperScrim.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
         if (_wallpaperScrim == null) return;
 
-        if (opacity <= 0.01)
+        _wallpaperScrim.Visibility = Visibility.Visible;
+        if (dim <= 0.0)
         {
             _wallpaperScrim.Background = System.Windows.Media.Brushes.Transparent;
             return;
         }
 
-        double dim = Math.Clamp(opacity, 0.0, 0.95);
         byte alpha = (byte)(255 * dim);
         var scrimBrush = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
         scrimBrush.Freeze();
@@ -1000,6 +1014,42 @@ public sealed class BackdropManager : IDisposable
             EnableClearType = false
         };
         WallpaperLayerCached = _customWallpaperHost.CacheMode != null;
+    }
+
+    private void AttachShader(MetroShaderEffect effect)
+    {
+        _shaderDriver.Attach(effect);
+        SyncContentScrollViewerCache(active: true);
+        ApplyScrim(_settingsProvider().WallpaperDimOpacity);
+    }
+
+    private void DetachShader()
+    {
+        _shaderDriver.Detach();
+        SyncContentScrollViewerCache(active: false);
+        ApplyScrim(_settingsProvider().WallpaperDimOpacity);
+    }
+
+    private void SyncContentScrollViewerCache(bool active)
+    {
+        if (_contentScrollViewer == null) return;
+
+        if (active)
+        {
+            if (_contentScrollViewer.CacheMode is BitmapCache) return;
+
+            // Caching the viewport ScrollViewer prevents per-frame ScrollContentPresenter/scrollbar traversal over live shaders.
+            _contentScrollViewer.CacheMode = new BitmapCache
+            {
+                RenderAtScale = 1.0,
+                EnableClearType = false,
+                SnapsToDevicePixels = true
+            };
+        }
+        else if (_contentScrollViewer.CacheMode != null)
+        {
+            _contentScrollViewer.CacheMode = null;
+        }
     }
 
     private void ClearWallpaperLayerCache()
@@ -1171,6 +1221,7 @@ public sealed class BackdropManager : IDisposable
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
         _shaderDriver.Dispose();
+        SyncContentScrollViewerCache(active: false);
 
         ClearStaticWallpaperImage();
         ResetCustomWallpaperHost();
