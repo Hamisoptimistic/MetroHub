@@ -420,6 +420,7 @@ public sealed class BackdropManager : IDisposable
         try { _wallpaperVideo.Source = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Source"); }
         try { _wallpaperVideo.Close(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Close"); }
         _wallpaperVideo.Visibility = Visibility.Collapsed;
+        SyncContentScrollViewerCache();
     }
 
     public CancellationToken BeginNewWallpaperGeneration()
@@ -1016,29 +1017,33 @@ public sealed class BackdropManager : IDisposable
         WallpaperLayerCached = _customWallpaperHost.CacheMode != null;
     }
 
+    private bool IsAnimatedBackdropActive =>
+        _shaderDriver.ActiveEffect != null ||
+        _wallpaperVideo is { Visibility: Visibility.Visible, Source: not null };
+
     private void AttachShader(MetroShaderEffect effect)
     {
         _shaderDriver.Attach(effect);
-        SyncContentScrollViewerCache(active: true);
+        SyncContentScrollViewerCache();
         ApplyScrim(_settingsProvider().WallpaperDimOpacity);
     }
 
     private void DetachShader()
     {
         _shaderDriver.Detach();
-        SyncContentScrollViewerCache(active: false);
+        SyncContentScrollViewerCache();
         ApplyScrim(_settingsProvider().WallpaperDimOpacity);
     }
 
-    private void SyncContentScrollViewerCache(bool active)
+    private void SyncContentScrollViewerCache()
     {
         if (_contentScrollViewer == null) return;
 
-        if (active)
+        if (IsAnimatedBackdropActive)
         {
             if (_contentScrollViewer.CacheMode is BitmapCache) return;
 
-            // Caching the viewport ScrollViewer prevents per-frame ScrollContentPresenter/scrollbar traversal over live shaders.
+            // Caching the viewport ScrollViewer prevents per-frame ScrollContentPresenter/scrollbar traversal over animated backdrops (shaders/video).
             _contentScrollViewer.CacheMode = new BitmapCache
             {
                 RenderAtScale = 1.0,
@@ -1221,7 +1226,7 @@ public sealed class BackdropManager : IDisposable
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
         _shaderDriver.Dispose();
-        SyncContentScrollViewerCache(active: false);
+        SyncContentScrollViewerCache();
 
         ClearStaticWallpaperImage();
         ResetCustomWallpaperHost();

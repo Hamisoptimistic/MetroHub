@@ -785,6 +785,81 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
+    public void BackdropManager_VideoWallpaper_CachesContentScrollViewer_AndClearsOnTeardown()
+    {
+        string tempMp4 = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"metrohub_vid_test_{Guid.NewGuid():N}.mp4");
+        System.IO.File.WriteAllBytes(tempMp4, Array.Empty<byte>());
+        try
+        {
+            WpfTestHost.RunSta(() =>
+            {
+                var window = new Window();
+                _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                try
+                {
+                    var settings = new MetroHub.Core.Models.AppSettings
+                    {
+                        BackdropType = "Wallpaper",
+                        CustomWallpaperPath = tempMp4,
+                        WallpaperOverlayEffect = "None"
+                    };
+
+                    var hostGrid = new Grid();
+                    var shaderHost = new System.Windows.Shapes.Rectangle();
+                    var image = new Image();
+                    var video = new MediaElement
+                    {
+                        LoadedBehavior = MediaState.Manual,
+                        UnloadedBehavior = MediaState.Manual
+                    };
+                    var scrim = new Border();
+                    var scrollViewer = new ScrollViewer();
+
+                    hostGrid.Children.Add(shaderHost);
+                    hostGrid.Children.Add(image);
+                    hostGrid.Children.Add(video);
+                    hostGrid.Children.Add(scrim);
+
+                    using var manager = new BackdropManager(
+                        window,
+                        () => settings,
+                        null,
+                        hostGrid,
+                        image,
+                        video,
+                        scrim,
+                        null,
+                        null,
+                        scrollViewer,
+                        (_, _) => { },
+                        null,
+                        shaderHost);
+
+                    RunStaTask(() => manager.UpdateWallpaperDisplayAsync(System.Threading.CancellationToken.None));
+                    var cache = Assert.IsType<System.Windows.Media.BitmapCache>(scrollViewer.CacheMode);
+                    Assert.Equal(1.0, cache.RenderAtScale);
+                    Assert.False(cache.EnableClearType);
+                    Assert.True(cache.SnapsToDevicePixels);
+
+                    manager.TeardownWallpaperVideo();
+                    Assert.Null(scrollViewer.CacheMode);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            });
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempMp4))
+            {
+                System.IO.File.Delete(tempMp4);
+            }
+        }
+    }
+
+    [Fact]
     public void BackdropManager_UpdateWallpaperParallax_TranslatesHostWithoutMovingChildImage()
     {
         WpfTestHost.RunSta(() =>
