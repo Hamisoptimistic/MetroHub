@@ -656,6 +656,43 @@ public class PersonalizeSettingsViewModelTests
     }
 
     [Fact]
+    public async Task PersonalizeSettingsViewModel_CancelPendingOnlineVideoResolve_ResetsResolvingAndStatus()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var vm = new PersonalizeSettingsViewModel(
+            SettingsService.Instance,
+            async (_, _, _, ct) =>
+            {
+                using var reg = ct.Register(() => canceled.TrySetResult(true));
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return new OnlineVideoResolution("https://stream.example.com/never.mp4", "Never", IsDirect: false);
+            });
+
+        vm.OnlineVideoInputUrl = "https://youtu.be/slow-unload";
+        Task searchTask = vm.SearchOnlineVideoAsync();
+        await started.Task;
+
+        Assert.True(vm.IsResolvingOnlineVideo);
+        Assert.True(vm.HasOnlineVideoStatus);
+
+        vm.CancelPendingOnlineVideoResolve();
+
+        Assert.False(vm.IsResolvingOnlineVideo);
+        Assert.True(vm.IsNotResolvingOnlineVideo);
+        Assert.False(vm.HasOnlineVideoStatus);
+        Assert.Equal(string.Empty, vm.OnlineVideoStatusText);
+        Assert.False(vm.HasOnlineVideoError);
+
+        await searchTask;
+        Assert.True(await canceled.Task);
+        Assert.False(vm.IsResolvingOnlineVideo);
+        Assert.False(vm.HasOnlineVideoStatus);
+    }
+
+    [Fact]
     public void PersonalizeSettingsViewModel_HistorySelectAndRemove_UpdatesActiveAndPreservesPlayingUrl()
     {
         var current = SettingsService.Instance.Current;

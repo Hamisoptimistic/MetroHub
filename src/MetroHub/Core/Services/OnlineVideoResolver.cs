@@ -175,8 +175,14 @@ public sealed class OnlineVideoResolver
                 if (exitCode == 0)
                 {
                     settings.YtDlpLastUpdatedUtc = DateTime.UtcNow;
-                    StorageService.SaveSettings(settings);
-                    Safe.Try(() => onUpdated?.Invoke(), "OnlineVideoResolver.SelfUpdateCallback");
+                    if (onUpdated is not null)
+                    {
+                        Safe.Try(() => onUpdated.Invoke(), "OnlineVideoResolver.SelfUpdateCallback");
+                    }
+                    else
+                    {
+                        StorageService.SaveSettings(settings);
+                    }
                 }
             }
             catch (Exception ex)

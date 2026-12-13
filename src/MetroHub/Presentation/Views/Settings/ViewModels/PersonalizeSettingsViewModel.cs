@@ -481,7 +481,13 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         if (previous is not null)
         {
             Safe.TryIgnore(previous.Cancel, "PersonalizeSettingsViewModel.CancelOnlineVideo");
+            if (!HasOnlineVideoError)
+            {
+                OnlineVideoStatusText = string.Empty;
+            }
         }
+
+        IsResolvingOnlineVideo = false;
     }
 
     public void Dispose()

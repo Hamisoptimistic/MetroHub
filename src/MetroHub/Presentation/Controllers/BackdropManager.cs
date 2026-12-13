@@ -681,7 +681,18 @@ public sealed class BackdropManager : IDisposable
                     if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
 
                     SyncOnlineVideoHistoryTitle(settings, settings.OnlineVideoUrl, resolved.Title);
-                    OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () => Safe.Try(() => SettingsService.Instance.Save()));
+                    OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () =>
+                    {
+                        if (_window.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+                        {
+                            dispatcher.InvokeAsync(() => Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave"))
+                                .FireAndForget("BackdropManager.SelfUpdateSave");
+                        }
+                        else
+                        {
+                            Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave");
+                        }
+                    });
                     videoSource = resolved.StreamUrl;
                 }
             }
@@ -1373,7 +1384,7 @@ public sealed class BackdropManager : IDisposable
         for (int i = 0; i < settings.OnlineVideoHistory.Count; i++)
         {
             OnlineVideoHistoryItem item = settings.OnlineVideoHistory[i];
-            if (string.Equals(item.Url?.Trim(), trimmedUrl, StringComparison.Ordinal))
+            if (string.Equals(item.Url?.Trim(), trimmedUrl, StringComparison.OrdinalIgnoreCase))
             {
                 if (!string.Equals(item.Title, resolvedTitle, StringComparison.Ordinal))
                 {
