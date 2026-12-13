@@ -227,6 +227,206 @@
                               SelectedItem="{Binding SelectedShaderPreset, Mode=TwoWay}"
                               DisplayMemberPath="Label" />
                 </ui:CardControl>
+
+                <!-- Online Video -->
+                <StackPanel Visibility="{Binding IsOnlineVideoMode, Converter={StaticResource BoolToVis}}">
+                    <!-- Input + Search Card -->
+                    <Border BorderThickness="1"
+                            CornerRadius="{DynamicResource TileCornerRadius}"
+                            Padding="16,12"
+                            Margin="0,0,0,6"
+                            SnapsToDevicePixels="True"
+                            UseLayoutRounding="True">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource DialogPanelBackground}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderSubtleBrush}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBox Grid.Column="0"
+                                            PlaceholderText="Paste YouTube or video URL..."
+                                            Text="{Binding OnlineVideoInputUrl, UpdateSourceTrigger=PropertyChanged}"
+                                            PreviewKeyDown="OnOnlineVideoInputKeyDown"
+                                            VerticalAlignment="Center" />
+                                <Button Grid.Column="1"
+                                        Style="{DynamicResource DefaultButtonStyle}"
+                                        Click="OnSearchOnlineVideoClick"
+                                        IsEnabled="{Binding IsNotResolvingOnlineVideo}"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:ProgressRing Width="13"
+                                                         Height="13"
+                                                         IsIndeterminate="{Binding IsResolvingOnlineVideo}"
+                                                         Margin="0,0,6,0"
+                                                         VerticalAlignment="Center"
+                                                         Visibility="{Binding IsResolvingOnlineVideo, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Search" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBlock Grid.Row="1"
+                                       Text="{Binding OnlineVideoStatusText}"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Margin="0,8,0,0"
+                                       TextWrapping="Wrap"
+                                       Visibility="{Binding HasOnlineVideoStatus, Converter={StaticResource BoolToVis}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasOnlineVideoError}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
+
+                    <!-- Video Quality -->
+                    <ui:CardControl Margin="0">
+                        <ui:CardControl.Icon>
+                            <ui:SymbolIcon Symbol="Video24" FontSize="18" />
+                        </ui:CardControl.Icon>
+                        <ui:CardControl.Header>
+                            <TextBlock Text="Video Quality"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </ui:CardControl.Header>
+                        <ComboBox MinWidth="180"
+                                  ItemsSource="{Binding OnlineVideoQualities}"
+                                  SelectedItem="{Binding SelectedOnlineVideoQuality, Mode=TwoWay}"
+                                  DisplayMemberPath="Label" />
+                    </ui:CardControl>
+
+                    <!-- Recent links -->
+                    <Border BorderThickness="1"
+                            CornerRadius="{DynamicResource TileCornerRadius}"
+                            Padding="16,12"
+                            Margin="0,6,0,0"
+                            Background="{DynamicResource DialogPanelBackground}"
+                            BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                            SnapsToDevicePixels="True"
+                            UseLayoutRounding="True"
+                            Visibility="{Binding HasOnlineVideoHistory, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Recent links"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       Margin="0,0,0,8" />
+                            <ScrollViewer MaxHeight="190"
+                                          Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
+                                          controls:AutoHideScrollBehavior.IsEnabled="True"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding OnlineVideoHistory}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:OnlineVideoHistoryRow}">
+                                            <Border x:Name="HistoryRowBorder"
+                                                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                                                    Padding="8,5"
+                                                    Margin="0,0,0,2"
+                                                    Cursor="Hand"
+                                                    ToolTip="{Binding Url}"
+                                                    MouseLeftButtonUp="OnHistoryRowClick">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Ellipse Grid.Column="0"
+                                                             Width="6"
+                                                             Height="6"
+                                                             Margin="0,0,10,0"
+                                                             VerticalAlignment="Center"
+                                                             Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Opacity" Value="0" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                        <Setter Property="Opacity" Value="1" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding Title}"
+                                                               FontSize="{DynamicResource TypeBodyFontSize}"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+
+                                                    <Button Grid.Column="2"
+                                                            Width="24"
+                                                            Height="24"
+                                                            Margin="8,0,0,0"
+                                                            Padding="0"
+                                                            ToolTip="Remove"
+                                                            Cursor="Hand"
+                                                            Click="OnRemoveHistoryItemClick">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                                                <Setter Property="Opacity" Value="0" />
+                                                                <Setter Property="IsHitTestVisible" Value="False" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=HistoryRowBorder}" Value="True">
+                                                                        <Setter Property="Opacity" Value="1" />
+                                                                        <Setter Property="IsHitTestVisible" Value="True" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                        <TextBlock Text="×"
+                                                                   FontSize="15"
+                                                                   LineHeight="15"
+                                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center" />
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </StackPanel>
         </ui:CardExpander>
 

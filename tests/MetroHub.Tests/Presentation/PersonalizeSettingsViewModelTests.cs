@@ -1,5 +1,11 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
+using MetroHub.Presentation.Controllers;
+using MetroHub.Presentation.Views.Settings.Pages;
 using MetroHub.Presentation.Views.Settings.ViewModels;
 using Xunit;
 
@@ -441,5 +447,286 @@ public class PersonalizeSettingsViewModelTests
             SettingsService.Instance.SettingChanged -= OnSettingChanged;
             current.DefaultTileSize = originalSize;
         }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_OnlineVideoQuality_NormalizesInitializesAndPersists()
+    {
+        var current = SettingsService.Instance.Current;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.OnlineVideoMaxHeight = 720; // unsupported -> normalizes to 1080
+            using var fallbackVm = new PersonalizeSettingsViewModel();
+            Assert.Equal(3, fallbackVm.OnlineVideoQualities.Count);
+            Assert.Equal(1080, fallbackVm.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("1080p 60fps (Default)", fallbackVm.SelectedOnlineVideoQuality.Label);
+
+            current.OnlineVideoMaxHeight = 1440;
+            using var vm = new PersonalizeSettingsViewModel();
+            Assert.Equal(1440, vm.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("2K (1440p)", vm.SelectedOnlineVideoQuality.Label);
+
+            vm.SelectedOnlineVideoQuality = new OnlineVideoQualityOption(2160, "4K (2160p)");
+            Assert.Equal(2160, current.OnlineVideoMaxHeight);
+            Assert.Equal(nameof(AppSettings.OnlineVideoMaxHeight), lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.OnlineVideoMaxHeight = originalHeight;
+        }
+    }
+
+    [Fact]
+    public async Task PersonalizeSettingsViewModel_SearchOnlineVideo_DedupesPrependsUnlimitedHistoryAndSetsActive()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        var notified = new List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoMaxHeight = 1440;
+            current.OnlineVideoHistory = [];
+            for (int i = 1; i <= 12; i++)
+            {
+                current.OnlineVideoHistory.Add(new OnlineVideoHistoryItem($"https://example.com/old/{i}", $"Old {i}"));
+            }
+
+            var resolveCalls = new List<(string Url, int Height)>();
+            using var vm = new PersonalizeSettingsViewModel(
+                SettingsService.Instance,
+                (url, height, status, ct) =>
+                {
+                    resolveCalls.Add((url, height));
+                    status?.Invoke("Loading...");
+                    return Task.FromResult(new OnlineVideoResolution("https://stream.example.com/a.mp4", $"Title for {url}", IsDirect: false));
+                });
+
+            Assert.False(vm.IsOnlineVideoMode);
+            Assert.True(vm.HasOnlineVideoHistory);
+            Assert.Equal(12, vm.OnlineVideoHistory.Count);
+
+            // Blank input does nothing
+            vm.OnlineVideoInputUrl = "   ";
+            await vm.SearchOnlineVideoAsync();
+            Assert.Empty(resolveCalls);
+
+            // First search transitions to OnlineVideo mode and prepends without trimming the 12 older items
+            vm.OnlineVideoInputUrl = "  https://youtu.be/alpha  ";
+            await vm.SearchOnlineVideoAsync();
+
+            Assert.Single(resolveCalls);
+            Assert.Equal(("https://youtu.be/alpha", 1440), resolveCalls[0]);
+            Assert.Equal("OnlineVideo", current.BackdropType);
+            Assert.Equal("https://youtu.be/alpha", current.OnlineVideoUrl);
+            Assert.True(vm.IsOnlineVideoMode);
+            Assert.Equal(string.Empty, vm.OnlineVideoInputUrl);
+            Assert.Equal(string.Empty, vm.OnlineVideoStatusText);
+            Assert.False(vm.HasOnlineVideoStatus);
+            Assert.False(vm.HasOnlineVideoError);
+            Assert.Equal(13, current.OnlineVideoHistory.Count);
+            Assert.Equal(13, vm.OnlineVideoHistory.Count);
+            Assert.Equal("https://youtu.be/alpha", vm.OnlineVideoHistory[0].Url);
+            Assert.Equal("Title for https://youtu.be/alpha", vm.OnlineVideoHistory[0].Title);
+            Assert.True(vm.OnlineVideoHistory[0].IsActive);
+            Assert.False(vm.OnlineVideoHistory[1].IsActive);
+            Assert.Contains(nameof(AppSettings.BackdropType), notified);
+
+            // Second search moves new URL to top and flips IsActive off the first
+            notified.Clear();
+            vm.OnlineVideoInputUrl = "https://youtu.be/beta";
+            await vm.SearchOnlineVideoAsync();
+
+            Assert.Equal(14, vm.OnlineVideoHistory.Count);
+            Assert.Equal("https://youtu.be/beta", vm.OnlineVideoHistory[0].Url);
+            Assert.True(vm.OnlineVideoHistory[0].IsActive);
+            Assert.Equal("https://youtu.be/alpha", vm.OnlineVideoHistory[1].Url);
+            Assert.False(vm.OnlineVideoHistory[1].IsActive);
+            Assert.Contains(nameof(AppSettings.OnlineVideoUrl), notified);
+
+            // Re-searching alpha with different casing dedupes instead of growing history
+            vm.OnlineVideoInputUrl = "HTTPS://YOUTU.BE/ALPHA";
+            await vm.SearchOnlineVideoAsync();
+
+            Assert.Equal(14, vm.OnlineVideoHistory.Count);
+            Assert.Equal(14, current.OnlineVideoHistory.Count);
+            Assert.Equal("HTTPS://YOUTU.BE/ALPHA", vm.OnlineVideoHistory[0].Url);
+            Assert.True(vm.OnlineVideoHistory[0].IsActive);
+            Assert.Equal("https://youtu.be/beta", vm.OnlineVideoHistory[1].Url);
+            Assert.False(vm.OnlineVideoHistory[1].IsActive);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoMaxHeight = originalHeight;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task PersonalizeSettingsViewModel_SearchOnlineVideo_FailureSetsErrorAndSupersedingSearchCancelsPrevious()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = "https://existing.example.com/video.mp4";
+            current.OnlineVideoHistory = [];
+
+            var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int callIndex = 0;
+
+            using var vm = new PersonalizeSettingsViewModel(
+                SettingsService.Instance,
+                async (url, _, _, ct) =>
+                {
+                    int index = Interlocked.Increment(ref callIndex);
+                    if (index == 1)
+                    {
+                        using var reg = ct.Register(() => firstCanceled.TrySetResult(true));
+                        firstStarted.TrySetResult();
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    }
+
+                    if (url.Contains("fail", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException("Unsupported link");
+                    }
+
+                    return new OnlineVideoResolution("https://stream.example.com/ok.mp4", "Recovered", IsDirect: false);
+                });
+
+            vm.OnlineVideoInputUrl = "https://youtu.be/slow";
+            Task firstTask = vm.SearchOnlineVideoAsync();
+            await firstStarted.Task;
+            Assert.True(vm.IsResolvingOnlineVideo);
+            Assert.False(vm.IsNotResolvingOnlineVideo);
+
+            // Second search cancels the first and fails cleanly with friendly message
+            vm.OnlineVideoInputUrl = "https://youtu.be/fail";
+            await vm.SearchOnlineVideoAsync();
+            await firstTask;
+
+            Assert.True(await firstCanceled.Task);
+            Assert.False(vm.IsResolvingOnlineVideo);
+            Assert.True(vm.IsNotResolvingOnlineVideo);
+            Assert.True(vm.HasOnlineVideoError);
+            Assert.True(vm.HasOnlineVideoStatus);
+            Assert.Equal("Couldn't play that link. Check the URL and try again.", vm.OnlineVideoStatusText);
+            Assert.Equal("https://existing.example.com/video.mp4", current.OnlineVideoUrl);
+            Assert.Empty(vm.OnlineVideoHistory);
+
+            // Subsequent valid search clears the error state
+            vm.OnlineVideoInputUrl = "https://youtu.be/ok";
+            await vm.SearchOnlineVideoAsync();
+            Assert.False(vm.HasOnlineVideoError);
+            Assert.False(vm.HasOnlineVideoStatus);
+            Assert.Equal("https://youtu.be/ok", current.OnlineVideoUrl);
+            Assert.Single(vm.OnlineVideoHistory);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_HistorySelectAndRemove_UpdatesActiveAndPreservesPlayingUrl()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        var notified = new List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = "https://youtu.be/first";
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/first", "First Video"),
+                new OnlineVideoHistoryItem("https://youtu.be/second", "Second Video")
+            ];
+
+            using var vm = new PersonalizeSettingsViewModel();
+            Assert.True(vm.OnlineVideoHistory[0].IsActive);
+            Assert.False(vm.OnlineVideoHistory[1].IsActive);
+
+            // Selecting second row updates OnlineVideoUrl, BackdropType, and active flags
+            vm.SelectHistoryItem(vm.OnlineVideoHistory[1]);
+            Assert.Equal("https://youtu.be/second", current.OnlineVideoUrl);
+            Assert.Equal("OnlineVideo", current.BackdropType);
+            Assert.True(vm.IsOnlineVideoMode);
+            Assert.False(vm.OnlineVideoHistory[0].IsActive);
+            Assert.True(vm.OnlineVideoHistory[1].IsActive);
+            Assert.Contains(nameof(AppSettings.BackdropType), notified);
+
+            // Removing the active row deletes it from history while preserving OnlineVideoUrl
+            notified.Clear();
+            vm.RemoveHistoryItem(vm.OnlineVideoHistory[1]);
+            Assert.Single(vm.OnlineVideoHistory);
+            Assert.Single(current.OnlineVideoHistory);
+            Assert.Equal("https://youtu.be/second", current.OnlineVideoUrl);
+            Assert.Empty(notified);
+            Assert.True(vm.HasOnlineVideoHistory);
+
+            // Removing the remaining row updates HasOnlineVideoHistory
+            vm.RemoveHistoryItem(vm.OnlineVideoHistory[0]);
+            Assert.Empty(vm.OnlineVideoHistory);
+            Assert.Empty(current.OnlineVideoHistory);
+            Assert.False(vm.HasOnlineVideoHistory);
+            Assert.Equal("https://youtu.be/second", current.OnlineVideoUrl);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void PersonalizePage_InitializesOnlineVideoControlsWithoutMissingResources()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            using var vm = new PersonalizeSettingsViewModel();
+            var page = new PersonalizePage { DataContext = vm };
+            page.Measure(new System.Windows.Size(700, 600));
+            page.Arrange(new System.Windows.Rect(0, 0, 700, 600));
+            page.UpdateLayout();
+            Assert.NotNull(page.Content);
+        });
     }
 }
