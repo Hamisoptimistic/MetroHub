@@ -9,6 +9,7 @@ public sealed record BackdropShaderPreset(string Id, string Label);
 public sealed record WallpaperDimPresetOption(string Id, string Label);
 public sealed record WallpaperOverlayOption(string Id, string Label);
 public sealed record SlideshowIntervalOption(int Minutes, string Label);
+public sealed record OnlineVideoQualityOption(int MaxHeight, string Label);
 
 /// <summary>
 /// Shared catalog of backdrop modes, live shader presets, dimming levels, and overlay effects.
@@ -24,8 +25,23 @@ public static class BackdropCatalog
         new("SpotlightDaily", "Windows Spotlight"),
         new("Wallpaper", "Custom Picture / Video"),
         new("Slideshow", "Slideshow"),
+        new("OnlineVideo", "Online Video"),
         new("LiveShader", "Live Shader")
     ];
+
+    public static IReadOnlyList<OnlineVideoQualityOption> OnlineVideoQualities { get; } =
+    [
+        new(1080, "1080p 60fps (Default)"),
+        new(1440, "2K (1440p)"),
+        new(2160, "4K (2160p)")
+    ];
+
+    public static int NormalizeOnlineVideoHeight(int height) => height switch
+    {
+        1440 => 1440,
+        2160 => 2160,
+        _ => 1080
+    };
 
     public static IReadOnlyList<SlideshowIntervalOption> SlideshowIntervals { get; } =
     [

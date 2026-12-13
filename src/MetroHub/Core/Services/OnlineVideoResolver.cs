@@ -1,0 +1,462 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using MetroHub.Core.Models;
+using MetroHub.Presentation.Controllers;
+
+namespace MetroHub.Core.Services;
+
+public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect);
+
+/// <summary>
+/// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
+/// SHA-256 verified yt-dlp helper stored in <see cref="AppPaths.ToolsDir"/>.
+/// </summary>
+public sealed class OnlineVideoResolver
+{
+    private const string YtDlpReleaseBaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(4);
+    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(14);
+    private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
+
+    private static readonly SocketsHttpHandler _downloadHandler = new()
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        AutomaticDecompression = DecompressionMethods.All
+    };
+
+    private static readonly HttpClient _downloadClient = new(_downloadHandler)
+    {
+        Timeout = DownloadTimeout
+    };
+
+    private static readonly Lazy<OnlineVideoResolver> _instance = new(() => new OnlineVideoResolver());
+    public static OnlineVideoResolver Instance => _instance.Value;
+
+    private readonly record struct CacheKey(string Url, int Height);
+    private readonly record struct CacheEntry(OnlineVideoResolution Resolution, DateTime ExpiresAtUtc);
+
+    private static readonly SemaphoreSlim _helperGate = new(1, 1);
+    private readonly ConcurrentDictionary<CacheKey, CacheEntry> _cache = new();
+    private readonly Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? _processRunner;
+    private readonly Func<Action<string>?, CancellationToken, Task>? _ensureHelper;
+    private int _selfUpdateInFlight;
+
+    internal OnlineVideoResolver(
+        Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? processRunner = null,
+        Func<Action<string>?, CancellationToken, Task>? ensureHelper = null)
+    {
+        _processRunner = processRunner;
+        _ensureHelper = ensureHelper;
+    }
+
+    public async Task<OnlineVideoResolution> ResolveAsync(
+        string url,
+        int maxHeight = 1080,
+        Action<string>? statusCallback = null,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseHttpUri(url, out string trimmedUrl, out Uri? uri))
+        {
+            throw new ArgumentException("Enter a valid HTTP or HTTPS video URL.", nameof(url));
+        }
+
+        if (IsDirectMediaUrl(trimmedUrl))
+        {
+            return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true);
+        }
+
+        int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
+        var key = new CacheKey(trimmedUrl, normalizedHeight);
+        if (_cache.TryGetValue(key, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
+        {
+            return cached.Resolution;
+        }
+
+        _cache.TryRemove(key, out _);
+        await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
+        statusCallback?.Invoke("Loading...");
+
+        ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl, normalizedHeight);
+        var (exitCode, stdout, stderr) = _processRunner is not null
+            ? await _processRunner(psi, ct).ConfigureAwait(false)
+            : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
+
+        if (exitCode != 0)
+        {
+            string detail = FirstNonEmptyLine(stderr);
+            throw new InvalidOperationException(string.IsNullOrEmpty(detail)
+                ? $"Video resolution failed (exit code {exitCode.ToString(CultureInfo.InvariantCulture)})."
+                : detail);
+        }
+
+        OnlineVideoResolution? resolved = ParseYtDlpOutput(stdout, uri!.Host);
+        if (resolved is null)
+        {
+            throw new InvalidOperationException("No playable video stream was found for this URL.");
+        }
+
+        _cache[key] = new CacheEntry(resolved, DateTime.UtcNow.Add(CacheTtl));
+        return resolved;
+    }
+
+    public void Invalidate(string? url = null)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            _cache.Clear();
+            return;
+        }
+
+        string trimmed = url.Trim();
+        foreach (CacheKey key in _cache.Keys)
+        {
+            if (string.Equals(key.Url, trimmed, StringComparison.Ordinal))
+            {
+                _cache.TryRemove(key, out _);
+            }
+        }
+    }
+
+    public void TryScheduleSelfUpdateIfDue(AppSettings settings, Action? onUpdated = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!HasHelperBinary())
+        {
+            return;
+        }
+
+        if (settings.YtDlpLastUpdatedUtc.HasValue &&
+            DateTime.UtcNow - settings.YtDlpLastUpdatedUtc.Value < SelfUpdateInterval)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _selfUpdateInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                if (!HasHelperBinary())
+                {
+                    return;
+                }
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = AppPaths.YtDlpExePath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                psi.ArgumentList.Add("-U");
+
+                var (exitCode, _, _) = _processRunner is not null
+                    ? await _processRunner(psi, CancellationToken.None).ConfigureAwait(false)
+                    : await RunProcessAsync(psi, TimeSpan.FromSeconds(60), CancellationToken.None).ConfigureAwait(false);
+
+                if (exitCode == 0)
+                {
+                    settings.YtDlpLastUpdatedUtc = DateTime.UtcNow;
+                    StorageService.SaveSettings(settings);
+                    Safe.Try(() => onUpdated?.Invoke(), "OnlineVideoResolver.SelfUpdateCallback");
+                }
+            }
+            catch (Exception ex)
+            {
+                Safe.Log(ex, "OnlineVideoResolver.SelfUpdate");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _selfUpdateInFlight, 0);
+            }
+        }).FireAndForget("OnlineVideoResolver.SelfUpdate");
+    }
+
+    private static async Task EnsureHelperAsync(Action<string>? statusCallback, CancellationToken ct)
+    {
+        if (HasHelperBinary())
+        {
+            return;
+        }
+
+        await _helperGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (HasHelperBinary())
+            {
+                return;
+            }
+
+            statusCallback?.Invoke("Setting up...");
+            Directory.CreateDirectory(AppPaths.ToolsDir);
+
+            string id = Guid.NewGuid().ToString("N");
+            string tempExe = Path.Combine(AppPaths.ToolsDir, $"yt-dlp.exe.{id}.tmp");
+            string tempSums = Path.Combine(AppPaths.ToolsDir, $"SHA2-256SUMS.{id}.tmp");
+            HttpClient client = GetDownloadHttpClient();
+
+            try
+            {
+                await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "yt-dlp.exe", tempExe, ct).ConfigureAwait(false);
+                await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "SHA2-256SUMS", tempSums, ct).ConfigureAwait(false);
+
+                string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
+                if (!VerifySha256Sums(sums, tempExe))
+                {
+                    throw new InvalidOperationException("yt-dlp download failed checksum verification.");
+                }
+
+                File.Move(tempExe, AppPaths.YtDlpExePath, overwrite: true);
+            }
+            finally
+            {
+                Safe.TryIgnore(() => { if (File.Exists(tempExe)) File.Delete(tempExe); }, "OnlineVideoResolver.DeleteTempExe");
+                Safe.TryIgnore(() => { if (File.Exists(tempSums)) File.Delete(tempSums); }, "OnlineVideoResolver.DeleteTempSums");
+            }
+        }
+        finally
+        {
+            _helperGate.Release();
+        }
+    }
+
+    private static HttpClient GetDownloadHttpClient()
+    {
+        // HttpHelper.Client uses a 30s timeout; switch to 120s client unless a test client is active.
+        HttpClient shared = HttpHelper.Client;
+        bool isDefault = shared.Timeout == TimeSpan.FromSeconds(30) &&
+                         shared.DefaultRequestHeaders.UserAgent.ToString().Contains("MetroHub/2.0", StringComparison.Ordinal);
+        return isDefault ? _downloadClient : shared;
+    }
+
+    private static async Task DownloadToFileAsync(HttpClient client, string url, string destinationPath, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        await using Stream responseStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var fileStream = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        await responseStream.CopyToAsync(fileStream, ct).ConfigureAwait(false);
+    }
+
+    private static ProcessStartInfo BuildResolveStartInfo(string url, int normalizedHeight)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = AppPaths.YtDlpExePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        psi.ArgumentList.Add("--no-playlist");
+        psi.ArgumentList.Add("--no-warnings");
+        psi.ArgumentList.Add("--ignore-config");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("%(title)s");
+        psi.ArgumentList.Add("--get-url");
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add(BuildFormatSelector(normalizedHeight));
+        psi.ArgumentList.Add(url);
+        return psi;
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
+        ProcessStartInfo psi,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        using Process process = Process.Start(psi)
+            ?? throw new InvalidOperationException("Failed to start yt-dlp process.");
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            string stdout = await stdoutTask.ConfigureAwait(false);
+            string stderr = await stderrTask.ConfigureAwait(false);
+            return (process.ExitCode, stdout, stderr);
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.TryIgnore(() => process.Kill(entireProcessTree: true), "OnlineVideoResolver.KillProcess");
+            if (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new TimeoutException("Online video resolution timed out.", ex);
+        }
+    }
+
+    internal static bool IsDirectMediaUrl(string? url)
+    {
+        if (!TryParseHttpUri(url, out _, out Uri? uri))
+        {
+            return false;
+        }
+
+        string path = uri!.AbsolutePath;
+        foreach (string ext in DirectExtensions)
+        {
+            if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string DeriveDirectTitle(string url)
+    {
+        if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out Uri? uri))
+        {
+            string rawName = Path.GetFileNameWithoutExtension(uri.AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(rawName))
+            {
+                return Uri.UnescapeDataString(rawName);
+            }
+
+            if (!string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return uri.Host;
+            }
+        }
+
+        return "Online Video";
+    }
+
+    internal static string BuildFormatSelector(int maxHeight)
+    {
+        string h = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight).ToString(CultureInfo.InvariantCulture);
+        return "best[height<=" + h + "][fps<=60][protocol^=m3u8]/bestvideo[height<=" + h + "][fps<=60][ext=mp4]/best[height<=" + h + "][fps<=60][ext=mp4]/bestvideo[height<=" + h + "][fps<=60]/best[height<=" + h + "]";
+    }
+
+    internal static bool VerifySha256Sums(string? sumsContent, string filePath, string expectedFileName = "yt-dlp.exe")
+    {
+        if (string.IsNullOrWhiteSpace(sumsContent) || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return false;
+        }
+
+        string? expectedHash = null;
+        foreach (string rawLine in sumsContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = rawLine.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2)
+            {
+                continue;
+            }
+
+            string fileName = Path.GetFileName(parts[1].TrimStart('*'));
+            if (string.Equals(fileName, expectedFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                expectedHash = parts[0].Trim();
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64)
+        {
+            return false;
+        }
+
+        using FileStream stream = File.OpenRead(filePath);
+        byte[] hash = SHA256.HashData(stream);
+        string actualHash = Convert.ToHexString(hash);
+        return string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static OnlineVideoResolution? ParseYtDlpOutput(string? stdout, string fallbackTitle)
+    {
+        if (string.IsNullOrWhiteSpace(stdout))
+        {
+            return null;
+        }
+
+        string? title = null;
+        string? streamUrl = null;
+        foreach (string line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (TryParseHttpUri(line, out string validUrl, out _))
+            {
+                streamUrl ??= validUrl;
+            }
+            else
+            {
+                title ??= line;
+            }
+        }
+
+        if (streamUrl is null)
+        {
+            return null;
+        }
+
+        string effectiveTitle = !string.IsNullOrWhiteSpace(title)
+            ? title
+            : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
+        return new OnlineVideoResolution(streamUrl, effectiveTitle, IsDirect: false);
+    }
+
+    private static bool HasHelperBinary()
+    {
+        string path = AppPaths.YtDlpExePath;
+        return File.Exists(path) && new FileInfo(path).Length > 0;
+    }
+
+    private static bool TryParseHttpUri(string? url, out string trimmedUrl, out Uri? uri)
+    {
+        trimmedUrl = url?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmedUrl) || !Uri.TryCreate(trimmedUrl, UriKind.Absolute, out uri))
+        {
+            uri = null;
+            return false;
+        }
+
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FirstNonEmptyLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        foreach (string line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                return line;
+            }
+        }
+
+        return string.Empty;
+    }
+}

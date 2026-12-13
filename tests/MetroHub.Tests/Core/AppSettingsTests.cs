@@ -37,6 +37,11 @@ public class AppSettingsTests
         Assert.False(settings.StartMinimized);
         Assert.False(settings.LaunchAtStartup);
         Assert.True(settings.EnableSmoothScrolling);
+        Assert.Null(settings.OnlineVideoUrl);
+        Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+        Assert.NotNull(settings.OnlineVideoHistory);
+        Assert.Empty(settings.OnlineVideoHistory);
+        Assert.Null(settings.YtDlpLastUpdatedUtc);
         Assert.NotNull(settings.SidebarShortcuts);
         Assert.NotEmpty(settings.SidebarShortcuts);
     }
@@ -116,6 +121,11 @@ public class AppSettingsTests
         Assert.Equal("None", settings.WallpaperEffect);
         Assert.Equal("None", settings.WallpaperOverlayEffect);
         Assert.True(settings.EnableSmoothScrolling);
+        Assert.Null(settings.OnlineVideoUrl);
+        Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+        Assert.NotNull(settings.OnlineVideoHistory);
+        Assert.Empty(settings.OnlineVideoHistory);
+        Assert.Null(settings.YtDlpLastUpdatedUtc);
         Assert.NotNull(settings.SidebarShortcuts);
     }
 
@@ -151,5 +161,37 @@ public class AppSettingsTests
     {
         var settings = new AppSettings { TileCornerRadius = cornerRadius };
         Assert.Equal(cornerRadius, settings.TileCornerRadius);
+    }
+
+    [Fact]
+    public void AppSettings_OnlineVideoSettings_RoundtripPreservesValues()
+    {
+        var updatedAt = new DateTime(2026, 12, 10, 14, 30, 0, DateTimeKind.Utc);
+        var original = new AppSettings
+        {
+            BackdropType = "OnlineVideo",
+            OnlineVideoUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            OnlineVideoMaxHeight = 2160,
+            OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Test Video"),
+                new OnlineVideoHistoryItem("https://cdn.example.com/loop.mp4", "loop")
+            ],
+            YtDlpLastUpdatedUtc = updatedAt
+        };
+
+        string json = JsonSerializer.Serialize(original, s_jsonOptions);
+        var deserialized = JsonSerializer.Deserialize<AppSettings>(json, s_jsonOptions);
+
+        Assert.NotNull(deserialized);
+        Assert.Equal("OnlineVideo", deserialized.BackdropType);
+        Assert.Equal("https://www.youtube.com/watch?v=dQw4w9WgXcQ", deserialized.OnlineVideoUrl);
+        Assert.Equal(2160, deserialized.OnlineVideoMaxHeight);
+        Assert.Equal(2, deserialized.OnlineVideoHistory.Count);
+        Assert.Equal("https://www.youtube.com/watch?v=dQw4w9WgXcQ", deserialized.OnlineVideoHistory[0].Url);
+        Assert.Equal("Test Video", deserialized.OnlineVideoHistory[0].Title);
+        Assert.Equal("https://cdn.example.com/loop.mp4", deserialized.OnlineVideoHistory[1].Url);
+        Assert.Equal("loop", deserialized.OnlineVideoHistory[1].Title);
+        Assert.Equal(updatedAt, deserialized.YtDlpLastUpdatedUtc);
     }
 }
