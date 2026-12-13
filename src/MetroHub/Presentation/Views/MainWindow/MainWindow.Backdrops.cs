@@ -62,6 +62,18 @@ public sealed partial class MainWindow
 
     private void OnBackdropNextSlideClick(object sender, RoutedEventArgs e) => BackdropManager.AdvanceSlideshow();
 
+    private void OnBackdropOnlineVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(Settings.OnlineVideoUrl))
+        {
+            SetBackdropType("OnlineVideo");
+            return;
+        }
+
+        UpdateBackdropMenuChecks();
+        OpenSettingsWindow("Personalize");
+    }
+
     private void SetBackdropType(string backdropType)
     {
         Settings.BackdropType = backdropType;
@@ -232,8 +244,7 @@ public sealed partial class MainWindow
     private void OnWallpaperVideoMediaFailed(object? sender, ExceptionRoutedEventArgs e)
     {
         string failedPath = BackdropManager.CurrentLoadedWallpaperPath ?? string.Empty;
-        TeardownWallpaperVideo();
-        ShowToast(BackdropManager.GetMissingCodecMessage(failedPath), isError: true);
+        BackdropManager.HandleVideoPlaybackFailed(failedPath, e.ErrorException?.Message ?? "MediaElement failed");
     }
 
     public void ShowToast(string message, bool isError = false)
@@ -281,6 +292,8 @@ public sealed partial class MainWindow
             BackdropNextSlideItem.Visibility = isSlideshow && !string.IsNullOrWhiteSpace(Settings.SlideshowFolderPath)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+        if (BackdropOnlineVideoItem != null)
+            BackdropOnlineVideoItem.IsChecked = BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType);
 
         // Live Wallpapers
         string currentLiveShader = Settings.WallpaperEffect ?? "Starfield";

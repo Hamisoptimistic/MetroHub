@@ -1,3 +1,4 @@
+using System;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MetroHub.Presentation.Views.Settings.ViewModels;
 
@@ -38,5 +39,22 @@ public sealed partial class SettingsShellViewModel : ObservableObject
         _detailViewModel ??= new SettingsDetailLayoutViewModel(this, _homeViewModel.Categories, category);
         _detailViewModel.SelectedCategory = category;
         CurrentView = _detailViewModel;
+    }
+
+    public void NavigateToCategoryById(string categoryId)
+    {
+        if (string.IsNullOrWhiteSpace(categoryId))
+        {
+            return;
+        }
+
+        foreach (SettingsCategoryItem category in _homeViewModel.Categories)
+        {
+            if (string.Equals(category.Id, categoryId, StringComparison.OrdinalIgnoreCase))
+            {
+                NavigateToCategory(category);
+                return;
+            }
+        }
     }
 }

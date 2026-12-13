@@ -53,6 +53,9 @@ public sealed class BackdropManager : IDisposable
     private ImageBrush? _blurredCacheBrush;
     private DispatcherTimer? _slideshowTimer;
     private CompositionVideoBackdropHost? _compositionVideoHost;
+    private static readonly TimeSpan OnlineVideoRetryCooldown = TimeSpan.FromSeconds(20);
+    private string? _lastFailedOnlineVideoUrl;
+    private DateTime _lastOnlineVideoRetryUtc;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -107,6 +110,8 @@ public sealed class BackdropManager : IDisposable
             nameof(AppSettings.SlideshowIntervalMinutes) or
             nameof(AppSettings.SlideshowShuffle) or
             nameof(AppSettings.SlideshowCurrentPath) or
+            nameof(AppSettings.OnlineVideoUrl) or
+            nameof(AppSettings.OnlineVideoMaxHeight) or
             nameof(AppSettings.WallpaperEffect) or
             nameof(AppSettings.WallpaperDimOpacity) or
             nameof(AppSettings.WallpaperDimPreset) or
@@ -150,6 +155,14 @@ public sealed class BackdropManager : IDisposable
                     break;
                 case nameof(AppSettings.SlideshowIntervalMinutes):
                     break;
+                case nameof(AppSettings.OnlineVideoUrl) or nameof(AppSettings.OnlineVideoMaxHeight):
+                    ResetOnlineVideoRetryState();
+                    if (IsOnlineVideoBackdrop(settings.BackdropType)) ApplyConfiguredBackdrop();
+                    break;
+                case nameof(AppSettings.BackdropType):
+                    ResetOnlineVideoRetryState();
+                    ApplyConfiguredBackdrop();
+                    break;
                 default:
                     ApplyConfiguredBackdrop();
                     break;
@@ -173,6 +186,9 @@ public sealed class BackdropManager : IDisposable
 
     public static bool IsSlideshowBackdrop(string? backdropType) =>
         string.Equals(backdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsOnlineVideoBackdrop(string? backdropType) =>
+        string.Equals(backdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsDailyBackdrop(string? backdropType) =>
         string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase) ||
@@ -210,6 +226,7 @@ public sealed class BackdropManager : IDisposable
     {
         _isBackdropConfigured = false;
         _dailyWallpaperUpToDate = false;
+        ResetOnlineVideoRetryState();
     }
 
     public void ApplyConfiguredBackdrop(bool force = true)
@@ -603,6 +620,7 @@ public sealed class BackdropManager : IDisposable
             if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
 
             string? imagePath = null;
+            string? videoSource = null;
 
             if (string.Equals(backdropType, "DesktopWallpaper", StringComparison.OrdinalIgnoreCase))
             {
@@ -651,6 +669,22 @@ public sealed class BackdropManager : IDisposable
                 (imagePath, isConfirmedToday) = await DailyWallpaperService.Instance.GetSpotlightDailyWallpaperAsync(ct).ConfigureAwait(true);
                 RecordDailyAttempt(imagePath, isConfirmedToday);
             }
+            else if (IsOnlineVideoBackdrop(backdropType))
+            {
+                _dailyWallpaperUpToDate = false;
+                if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
+                {
+                    OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
+                        .ResolveAsync(settings.OnlineVideoUrl, settings.OnlineVideoMaxHeight, null, ct)
+                        .ConfigureAwait(true);
+
+                    if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
+
+                    SyncOnlineVideoHistoryTitle(settings, settings.OnlineVideoUrl, resolved.Title);
+                    OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () => Safe.Try(() => SettingsService.Instance.Save()));
+                    videoSource = resolved.StreamUrl;
+                }
+            }
             else
             {
                 _dailyWallpaperUpToDate = false;
@@ -659,57 +693,21 @@ public sealed class BackdropManager : IDisposable
             // If user switched backdrop while awaiting, discard this stale result
             if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
 
-            if (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath))
+            if (!string.IsNullOrEmpty(videoSource))
+            {
+                if (ActivateVideoWallpaper(videoSource, settings, showToastOnError: false))
+                {
+                    return;
+                }
+            }
+            else if (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath))
             {
                 if (!IsSlideshowBackdrop(backdropType) && DailyWallpaperService.IsVideoWallpaper(imagePath))
                 {
-                    DetachShader();
-                    if (TryActivateVideoWallpaper(imagePath, settings))
+                    if (ActivateVideoWallpaper(imagePath, settings, showToastOnError: true))
                     {
                         return;
                     }
-                    if (_wallpaperVideo == null) return;
-
-                    // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
-                    _compositionVideoHost?.StopAndHide();
-                    if (string.Equals(_currentLoadedWallpaperPath, imagePath, StringComparison.OrdinalIgnoreCase) &&
-                        _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
-                    {
-                        ClearStaticWallpaperImage();
-                        ResetCustomWallpaperHost(resetVideoTransform: false);
-                        _customWallpaperHost.Visibility = Visibility.Visible;
-                        UpdateWallpaperParallax();
-                        ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
-                        return;
-                    }
-
-                    // Release any static image memory
-                    ClearStaticWallpaperImage();
-                    ResetCustomWallpaperHost(resetVideoTransform: false);
-
-                    try
-                    {
-                        _currentLoadedWallpaperPath = imagePath;
-                        var uri = new Uri(imagePath, UriKind.Absolute);
-                        if (!Equals(_wallpaperVideo.Source, uri))
-                        {
-                            _wallpaperVideo.Source = uri;
-                        }
-                        _wallpaperVideo.Visibility = Visibility.Visible;
-                        _customWallpaperHost.Visibility = Visibility.Visible;
-                        UpdateWallpaperParallax();
-                        ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
-                        _wallpaperVideo.Play();
-                        SyncContentScrollViewerCache();
-                    }
-                    catch (Exception ex)
-                    {
-                        Safe.Log(ex, "BackdropManager.LoadWallpaperVideo");
-                        _currentLoadedWallpaperPath = null;
-                        TeardownWallpaperVideo();
-                        _toastAction(GetMissingCodecMessage(imagePath), true);
-                    }
-                    return;
                 }
 
                 // Static image wallpaper path: release any video decoder resources
@@ -763,7 +761,7 @@ public sealed class BackdropManager : IDisposable
                 }
             }
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
             Safe.Ignore(ex, "BackdropManager.UpdateWallpaperDisplayAsync");
             return;
@@ -819,7 +817,8 @@ public sealed class BackdropManager : IDisposable
         string.Equals(backdropType, "Slideshow", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "DesktopWallpaper", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backdropType, "BingDaily", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase);
+        string.Equals(backdropType, "SpotlightDaily", StringComparison.OrdinalIgnoreCase) ||
+        IsOnlineVideoBackdrop(backdropType);
 
     public static bool IsLiveShader(string? backdropType) =>
         string.Equals(backdropType, "LiveShader", StringComparison.OrdinalIgnoreCase);
@@ -1305,12 +1304,147 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
-    private void OnCompositionVideoFailed(string failedPath, string errorMessage)
+    private bool ActivateVideoWallpaper(string videoSource, AppSettings settings, bool showToastOnError)
+    {
+        DetachShader();
+        if (TryActivateVideoWallpaper(videoSource, settings))
+        {
+            return true;
+        }
+        if (_wallpaperVideo == null || _customWallpaperHost == null)
+        {
+            return false;
+        }
+
+        // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
+        _compositionVideoHost?.StopAndHide();
+        if (string.Equals(_currentLoadedWallpaperPath, videoSource, StringComparison.OrdinalIgnoreCase) &&
+            _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
+        {
+            ClearStaticWallpaperImage();
+            ResetCustomWallpaperHost(resetVideoTransform: false);
+            _customWallpaperHost.Visibility = Visibility.Visible;
+            UpdateWallpaperParallax();
+            ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
+            return true;
+        }
+
+        ClearStaticWallpaperImage();
+        ResetCustomWallpaperHost(resetVideoTransform: false);
+
+        try
+        {
+            _currentLoadedWallpaperPath = videoSource;
+            var uri = new Uri(videoSource, UriKind.Absolute);
+            if (!Equals(_wallpaperVideo.Source, uri))
+            {
+                _wallpaperVideo.Source = uri;
+            }
+            _wallpaperVideo.Visibility = Visibility.Visible;
+            _customWallpaperHost.Visibility = Visibility.Visible;
+            UpdateWallpaperParallax();
+            ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
+            _wallpaperVideo.Play();
+            SyncContentScrollViewerCache();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "BackdropManager.LoadWallpaperVideo");
+            _currentLoadedWallpaperPath = null;
+            TeardownWallpaperVideo();
+            if (showToastOnError)
+            {
+                _toastAction(GetMissingCodecMessage(videoSource), true);
+            }
+            return false;
+        }
+    }
+
+    private static void SyncOnlineVideoHistoryTitle(AppSettings settings, string rawUrl, string resolvedTitle)
+    {
+        string trimmedUrl = rawUrl.Trim();
+        if (string.IsNullOrEmpty(trimmedUrl) || string.IsNullOrWhiteSpace(resolvedTitle))
+        {
+            return;
+        }
+
+        settings.OnlineVideoHistory ??= new();
+        for (int i = 0; i < settings.OnlineVideoHistory.Count; i++)
+        {
+            OnlineVideoHistoryItem item = settings.OnlineVideoHistory[i];
+            if (string.Equals(item.Url?.Trim(), trimmedUrl, StringComparison.Ordinal))
+            {
+                if (!string.Equals(item.Title, resolvedTitle, StringComparison.Ordinal))
+                {
+                    settings.OnlineVideoHistory[i] = item with { Title = resolvedTitle };
+                    SettingsService.Instance.Save();
+                }
+                return;
+            }
+        }
+
+        settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(trimmedUrl, resolvedTitle));
+        SettingsService.Instance.Save();
+    }
+
+    internal bool TryConsumeOnlineVideoRetry(string? url, DateTime utcNow)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        string trimmed = url.Trim();
+        if (string.Equals(_lastFailedOnlineVideoUrl, trimmed, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (_lastOnlineVideoRetryUtc != DateTime.MinValue &&
+            (utcNow - _lastOnlineVideoRetryUtc) < OnlineVideoRetryCooldown)
+        {
+            return false;
+        }
+
+        _lastFailedOnlineVideoUrl = trimmed;
+        _lastOnlineVideoRetryUtc = utcNow;
+        return true;
+    }
+
+    private void ResetOnlineVideoRetryState()
+    {
+        _lastFailedOnlineVideoUrl = null;
+        _lastOnlineVideoRetryUtc = DateTime.MinValue;
+    }
+
+    private void OnCompositionVideoFailed(string failedPath, string errorMessage) =>
+        HandleVideoPlaybackFailed(failedPath, errorMessage);
+
+    public void HandleVideoPlaybackFailed(string failedPath, string errorMessage)
     {
         Safe.Log(new InvalidOperationException(errorMessage), "BackdropManager.CompositionVideoFailed");
         _currentLoadedWallpaperPath = null;
         TeardownWallpaperVideo();
-        if (_rootGrid != null && IsStaticWallpaper(_settingsProvider().BackdropType))
+
+        var settings = _settingsProvider();
+        if (IsOnlineVideoBackdrop(settings.BackdropType))
+        {
+            if (_rootGrid != null)
+            {
+                _rootGrid.Background = FallbackDarkBrush;
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) &&
+                TryConsumeOnlineVideoRetry(settings.OnlineVideoUrl, DateTime.UtcNow))
+            {
+                OnlineVideoResolver.Instance.Invalidate(settings.OnlineVideoUrl);
+                ApplyConfiguredBackdrop(force: true);
+            }
+            return;
+        }
+
+        if (_rootGrid != null && IsStaticWallpaper(settings.BackdropType))
         {
             _rootGrid.Background = FallbackDarkBrush;
         }
