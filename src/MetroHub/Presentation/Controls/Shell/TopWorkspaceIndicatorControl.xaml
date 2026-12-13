@@ -1,0 +1,85 @@
+<UserControl x:Class="MetroHub.Presentation.Controls.TopWorkspaceIndicatorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Center"
+             VerticalAlignment="Top"
+             Margin="0,12,0,0"
+             Visibility="Collapsed"
+             Focusable="False"
+             TextOptions.TextFormattingMode="Ideal"
+             TextOptions.TextRenderingMode="Grayscale"
+             TextOptions.TextHintingMode="Animated"
+             ContextMenuOpening="OnContextMenuOpening">
+    <UserControl.Resources>
+        <Style x:Key="IndicatorDotButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="ToolTipService.Placement" Value="Bottom" />
+            <Setter Property="ToolTipService.VerticalOffset" Value="6" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="250" />
+            <Setter Property="ToolTipService.BetweenShowDelay" Value="80" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent">
+                            <Ellipse x:Name="Dot"
+                                     Width="6"
+                                     Height="6"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center"
+                                     Fill="{DynamicResource TextSecondaryBrush}"
+                                     Opacity="0.42" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Dot" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="IndicatorCapsuleStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceGlassSubtleBrush}" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SurfaceGlassBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Border Style="{StaticResource IndicatorCapsuleStyle}"
+            PreviewMouseWheel="OnIndicatorPreviewMouseWheel">
+        <Grid x:Name="TrackHost"
+              Height="20"
+              Width="20"
+              VerticalAlignment="Center">
+            <Border x:Name="ActivePill"
+                    Width="20"
+                    Height="6"
+                    CornerRadius="3"
+                    Panel.ZIndex="1"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"
+                    Background="{DynamicResource SystemAccentColorPrimaryBrush}">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="ActivePillTranslate" X="0" />
+                </Border.RenderTransform>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

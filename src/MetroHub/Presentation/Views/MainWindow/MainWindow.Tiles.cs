@@ -353,6 +353,7 @@ public sealed partial class MainWindow
 
         if (SidebarRail != null && SidebarRail.IsMouseOver) return;
         if (AllAppsDrawer != null && AllAppsDrawer.IsMouseOver) return;
+        if (TopWorkspaceIndicator != null && TopWorkspaceIndicator.IsMouseOver) return;
 
         DependencyObject? dep = e.OriginalSource as DependencyObject;
         var tileControl = FindParent<Presentation.Controls.TileControl>(dep);

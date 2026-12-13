@@ -313,6 +313,7 @@ public sealed partial class MainWindow
         }
 
         if (SidebarRail != null && SidebarRail.IsMouseOver) return;
+        if (TopWorkspaceIndicator != null && TopWorkspaceIndicator.IsMouseOver) return;
         if (AllAppsDrawer != null && AllAppsDrawer.IsMouseOver) return;
 
         Point canvasMouse = TilesListBox != null ? e.GetPosition(TilesListBox) : e.GetPosition(this);

@@ -43,6 +43,7 @@ public sealed class AppSettings
     public List<SidebarShortcutItem> SidebarShortcuts { get; set; } = SidebarShortcutItem.CreateDefaultList();
 
     public bool ShowWorkspacesButton { get; set; } = true;
+    public bool ShowTopWorkspaceIndicator { get; set; }
     public bool ShowAddShortcutButton { get; set; } = true;
     public bool ShowPowerButton { get; set; } = true;
     public bool ShowRecentApps { get; set; } = true;

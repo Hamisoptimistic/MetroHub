@@ -15,6 +15,9 @@ public sealed partial class WorkspacesSettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _showRunningAppIndicators = true;
 
+    [ObservableProperty]
+    private bool _showTopWorkspaceIndicator;
+
     public WorkspacesSettingsViewModel(SettingsService? settingsService = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
@@ -24,6 +27,7 @@ public sealed partial class WorkspacesSettingsViewModel : ObservableObject
         try
         {
             _showRunningAppIndicators = current.ShowRunningAppIndicators;
+            _showTopWorkspaceIndicator = current.ShowTopWorkspaceIndicator;
         }
         finally
         {
@@ -36,5 +40,12 @@ public sealed partial class WorkspacesSettingsViewModel : ObservableObject
         if (_isInitializing) return;
         _settingsService.Current.ShowRunningAppIndicators = value;
         _settingsService.NotifyChanged(nameof(AppSettings.ShowRunningAppIndicators));
+    }
+
+    partial void OnShowTopWorkspaceIndicatorChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.ShowTopWorkspaceIndicator = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.ShowTopWorkspaceIndicator));
     }
 }

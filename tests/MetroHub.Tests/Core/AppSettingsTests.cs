@@ -28,6 +28,7 @@ public class AppSettingsTests
         Assert.True(settings.SidebarPinned);
         Assert.True(settings.ShowRunningAppIndicators);
         Assert.True(settings.ShowWorkspacesButton);
+        Assert.False(settings.ShowTopWorkspaceIndicator);
         Assert.True(settings.ShowAddShortcutButton);
         Assert.True(settings.ShowPowerButton);
         Assert.True(settings.ShowRecentApps);
@@ -62,6 +63,7 @@ public class AppSettingsTests
             AcrylicOpacity = 0.90,
             TileCornerRadius = 4,
             ShowRunningAppIndicators = false,
+            ShowTopWorkspaceIndicator = true,
             SidebarAutoHide = false,
             SidebarPinned = true
         };
@@ -87,6 +89,7 @@ public class AppSettingsTests
         Assert.Equal(original.AcrylicOpacity, deserialized.AcrylicOpacity, 2);
         Assert.Equal(original.TileCornerRadius, deserialized.TileCornerRadius);
         Assert.False(deserialized.ShowRunningAppIndicators);
+        Assert.True(deserialized.ShowTopWorkspaceIndicator);
         Assert.Equal(original.SidebarAutoHide, deserialized.SidebarAutoHide);
         Assert.Equal(original.SidebarPinned, deserialized.SidebarPinned);
     }

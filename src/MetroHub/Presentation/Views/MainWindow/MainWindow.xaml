@@ -536,6 +536,10 @@
                 <!-- Retained Workspaces Host Grid: houses WorkspaceCanvasControl instances per workspace -->
                 <Grid x:Name="CanvasHostPanel" Background="Transparent" />
 
+                <!-- Optional GNOME-style top-center workspace pill indicator (scrolls with canvas, off by default) -->
+                <controls:TopWorkspaceIndicatorControl x:Name="TopWorkspaceIndicator"
+                                                       Panel.ZIndex="100" />
+
             </Grid>
         </ScrollViewer>
 
