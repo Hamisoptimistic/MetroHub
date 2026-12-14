@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
@@ -28,34 +24,11 @@ public sealed record TileSizeOption(string Id, string Label);
 public sealed record EdgeHighlightOption(string Id, string Label);
 
 /// <summary>
-/// Represents a saved online video link entry in Personalize settings.
-/// </summary>
-public sealed partial class OnlineVideoHistoryRow : ObservableObject
-{
-    public OnlineVideoHistoryRow(string url, string title, bool isActive = false)
-    {
-        Url = url;
-        Title = title;
-        _isActive = isActive;
-    }
-
-    public string Url { get; }
-    public string Title { get; }
-
-    [ObservableProperty]
-    private bool _isActive;
-}
-
-/// <summary>
 /// ViewModel for Pillar 2: Personalize (Background & Material, Tiles).
 /// </summary>
-public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDisposable
+public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 {
-    private const string OnlineVideoResolveErrorText = "Couldn't play that link. Check the URL and try again.";
-
     private readonly SettingsService _settingsService;
-    private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
-    private CancellationTokenSource? _onlineVideoCts;
     private bool _isInitializing;
 
     public IReadOnlyList<TileCornerOption> TileCornerOptions { get; } =
@@ -156,23 +129,10 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
     private string? _slideshowFolderPath;
 
     [ObservableProperty]
-    private string _onlineVideoInputUrl = string.Empty;
-
-    [ObservableProperty]
     private OnlineVideoQualityOption _selectedOnlineVideoQuality;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNotResolvingOnlineVideo))]
-    private bool _isResolvingOnlineVideo;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasOnlineVideoStatus))]
-    private string _onlineVideoStatusText = string.Empty;
-
-    [ObservableProperty]
-    private bool _hasOnlineVideoError;
-
-    public ObservableCollection<OnlineVideoHistoryRow> OnlineVideoHistory { get; } = [];
+    private string _activeOnlineVideoTitle = "No video selected";
 
     public bool IsCustomWallpaperMode =>
         string.Equals(SelectedBackdropMode.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase);
@@ -186,10 +146,6 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
     public bool IsLiveShaderMode =>
         BackdropManager.IsLiveShader(SelectedBackdropMode.BackdropType);
 
-    public bool IsNotResolvingOnlineVideo => !IsResolvingOnlineVideo;
-    public bool HasOnlineVideoStatus => !string.IsNullOrWhiteSpace(OnlineVideoStatusText);
-    public bool HasOnlineVideoHistory => OnlineVideoHistory.Count > 0;
-
     public string SlideshowFolderDisplayName => FormatFolderName(SlideshowFolderPath);
     public bool HasSlideshowFolder => !string.IsNullOrWhiteSpace(SlideshowFolderPath);
 
@@ -199,16 +155,8 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
     public string AcrylicOpacityText => $"{AcrylicOpacityPercent}%";
 
     public PersonalizeSettingsViewModel(SettingsService? settingsService = null)
-        : this(settingsService, onlineVideoResolver: null)
-    {
-    }
-
-    internal PersonalizeSettingsViewModel(
-        SettingsService? settingsService,
-        Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>>? onlineVideoResolver)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
-        _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
         var current = _settingsService.Current;
 
         _isInitializing = true;
@@ -273,7 +221,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
                 q => q.MaxHeight == normalizedQuality,
                 OnlineVideoQualities[0]);
 
-            SyncOnlineVideoHistory();
+            _activeOnlineVideoTitle = FormatActiveOnlineVideoTitle(current);
         }
         finally
         {
@@ -333,212 +281,31 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         _settingsService.NotifyChanged(nameof(AppSettings.SlideshowCurrentPath));
     }
 
-    public async Task SearchOnlineVideoAsync()
+    public void RefreshOnlineVideoSummary()
     {
-        CancelPendingOnlineVideoResolve();
+        ActiveOnlineVideoTitle = FormatActiveOnlineVideoTitle(_settingsService.Current);
+    }
 
-        string trimmedUrl = OnlineVideoInputUrl?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(trimmedUrl))
+    private static string FormatActiveOnlineVideoTitle(AppSettings settings)
+    {
+        string? activeUrl = settings.OnlineVideoUrl?.Trim();
+        if (string.IsNullOrEmpty(activeUrl))
         {
-            IsResolvingOnlineVideo = false;
-            HasOnlineVideoError = false;
-            OnlineVideoStatusText = string.Empty;
-            return;
+            return "No video selected";
         }
 
-        var cts = new CancellationTokenSource();
-        CancellationToken ct = cts.Token;
-        _onlineVideoCts = cts;
-
-        int sid = VideoWallpaperLog.NextId();
-        HasOnlineVideoError = false;
-        OnlineVideoStatusText = "Loading...";
-        IsResolvingOnlineVideo = true;
-
-        try
+        if (settings.OnlineVideoHistory is not null)
         {
-            int maxHeight = SelectedOnlineVideoQuality?.MaxHeight
-                ?? BackdropCatalog.NormalizeOnlineVideoHeight(_settingsService.Current.OnlineVideoMaxHeight);
-            VideoWallpaperLog.Section($"UI Search #{sid} (OnlineVideo)");
-            VideoWallpaperLog.Info("UI", "Search", $"url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}  maxHeight={maxHeight}");
-
-            void OnStatus(string status)
+            foreach (OnlineVideoHistoryItem item in settings.OnlineVideoHistory)
             {
-                if (ct.IsCancellationRequested || !ReferenceEquals(_onlineVideoCts, cts))
+                if (string.Equals(item.Url?.Trim(), activeUrl, StringComparison.OrdinalIgnoreCase))
                 {
-                    return;
-                }
-
-                var dispatcher = Application.Current?.Dispatcher;
-                if (dispatcher is not null && !dispatcher.CheckAccess())
-                {
-                    dispatcher.InvokeAsync(() =>
-                    {
-                        if (!ct.IsCancellationRequested && ReferenceEquals(_onlineVideoCts, cts))
-                        {
-                            OnlineVideoStatusText = status;
-                        }
-                    }).FireAndForget("PersonalizeSettingsViewModel.StatusCallback");
-                }
-                else
-                {
-                    OnlineVideoStatusText = status;
+                    return string.IsNullOrWhiteSpace(item.Title) ? activeUrl : item.Title.Trim();
                 }
             }
-
-            OnlineVideoResolution resolved = await _onlineVideoResolver(trimmedUrl, maxHeight, OnStatus, ct)
-                .ConfigureAwait(true);
-
-            if (ct.IsCancellationRequested || !ReferenceEquals(_onlineVideoCts, cts))
-            {
-                return;
-            }
-
-            var current = _settingsService.Current;
-            current.OnlineVideoHistory ??= [];
-
-            string effectiveTitle = string.IsNullOrWhiteSpace(resolved.Title) ? trimmedUrl : resolved.Title.Trim();
-            current.OnlineVideoHistory.RemoveAll(item =>
-                string.Equals(item.Url, trimmedUrl, StringComparison.OrdinalIgnoreCase));
-            current.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(trimmedUrl, effectiveTitle));
-
-            bool backdropChanged = !string.Equals(current.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
-            current.OnlineVideoUrl = trimmedUrl;
-            current.BackdropType = "OnlineVideo";
-            SelectBackdropModeSilently("OnlineVideo");
-            SyncOnlineVideoHistory();
-
-            OnlineVideoInputUrl = string.Empty;
-            HasOnlineVideoError = false;
-            OnlineVideoStatusText = OnlineVideoResolver.FormatResolutionNotice(
-                maxHeight,
-                resolved,
-                HardwareVideoCapabilities.Current);
-
-            VideoWallpaperLog.Info("UI", "Applied", $"title=\"{effectiveTitle}\"  backdropChanged={backdropChanged}");
-
-            _settingsService.NotifyChanged(backdropChanged
-                ? nameof(AppSettings.BackdropType)
-                : nameof(AppSettings.OnlineVideoUrl));
-        }
-        catch (OperationCanceledException)
-        {
-            VideoWallpaperLog.Info("UI", "Cancel", $"Search #{sid} cancelled");
-            if (ReferenceEquals(_onlineVideoCts, cts))
-            {
-                HasOnlineVideoError = false;
-                OnlineVideoStatusText = string.Empty;
-            }
-        }
-        catch (Exception ex)
-        {
-            VideoWallpaperLog.Error(ex, "PersonalizeSettingsViewModel.SearchOnlineVideo", "UI", "Failed", $"Search #{sid}  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
-            if (!ct.IsCancellationRequested && ReferenceEquals(_onlineVideoCts, cts))
-            {
-                HasOnlineVideoError = true;
-                OnlineVideoStatusText = OnlineVideoResolveErrorText;
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(Interlocked.CompareExchange(ref _onlineVideoCts, null, cts), cts))
-            {
-                IsResolvingOnlineVideo = false;
-            }
-
-            cts.Dispose();
-        }
-    }
-
-    public void SelectHistoryItem(OnlineVideoHistoryRow row)
-    {
-        if (row is null || string.IsNullOrWhiteSpace(row.Url)) return;
-
-        CancelPendingOnlineVideoResolve();
-        IsResolvingOnlineVideo = false;
-        HasOnlineVideoError = false;
-        OnlineVideoStatusText = string.Empty;
-
-        var current = _settingsService.Current;
-        bool backdropChanged = !string.Equals(current.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
-        current.OnlineVideoUrl = row.Url;
-        current.BackdropType = "OnlineVideo";
-        SelectBackdropModeSilently("OnlineVideo");
-        UpdateActiveHistoryMarkers(row.Url);
-
-        VideoWallpaperLog.Section("History Select (OnlineVideo)");
-        VideoWallpaperLog.Info("UI", "History", $"url={VideoWallpaperLog.SummarizeUrl(row.Url)}  backdropChanged={backdropChanged}");
-
-        _settingsService.NotifyChanged(backdropChanged
-            ? nameof(AppSettings.BackdropType)
-            : nameof(AppSettings.OnlineVideoUrl));
-    }
-
-    public void RemoveHistoryItem(OnlineVideoHistoryRow row)
-    {
-        if (row is null) return;
-
-        var current = _settingsService.Current;
-        current.OnlineVideoHistory?.RemoveAll(item =>
-            string.Equals(item.Url, row.Url, StringComparison.OrdinalIgnoreCase));
-
-        OnlineVideoHistory.Remove(row);
-        OnPropertyChanged(nameof(HasOnlineVideoHistory));
-        _settingsService.Save();
-    }
-
-    public void CancelPendingOnlineVideoResolve()
-    {
-        CancellationTokenSource? previous = Interlocked.Exchange(ref _onlineVideoCts, null);
-        if (previous is not null)
-        {
-            Safe.TryIgnore(previous.Cancel, "PersonalizeSettingsViewModel.CancelOnlineVideo");
-            if (!HasOnlineVideoError)
-            {
-                OnlineVideoStatusText = string.Empty;
-            }
         }
 
-        IsResolvingOnlineVideo = false;
-    }
-
-    public void Dispose()
-    {
-        CancellationTokenSource? cts = Interlocked.Exchange(ref _onlineVideoCts, null);
-        if (cts is not null)
-        {
-            Safe.TryIgnore(cts.Cancel, "PersonalizeSettingsViewModel.Dispose.Cancel");
-            cts.Dispose();
-        }
-    }
-
-    private void SyncOnlineVideoHistory()
-    {
-        var current = _settingsService.Current;
-        var items = current.OnlineVideoHistory;
-
-        OnlineVideoHistory.Clear();
-        if (items is not null)
-        {
-            foreach (var item in items)
-            {
-                if (string.IsNullOrWhiteSpace(item.Url)) continue;
-                string title = string.IsNullOrWhiteSpace(item.Title) ? item.Url : item.Title;
-                bool isActive = string.Equals(item.Url, current.OnlineVideoUrl, StringComparison.OrdinalIgnoreCase);
-                OnlineVideoHistory.Add(new OnlineVideoHistoryRow(item.Url, title, isActive));
-            }
-        }
-
-        OnPropertyChanged(nameof(HasOnlineVideoHistory));
-    }
-
-    private void UpdateActiveHistoryMarkers(string? activeUrl)
-    {
-        foreach (var entry in OnlineVideoHistory)
-        {
-            entry.IsActive = !string.IsNullOrWhiteSpace(activeUrl) &&
-                             string.Equals(entry.Url, activeUrl, StringComparison.OrdinalIgnoreCase);
-        }
+        return activeUrl;
     }
 
     private static int ToPercent(double opacity, int minPercent, int maxPercent) =>
@@ -727,10 +494,6 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         if (_settingsService.Current.OnlineVideoMaxHeight == value.MaxHeight) return;
 
         _settingsService.Current.OnlineVideoMaxHeight = value.MaxHeight;
-        if (!HasOnlineVideoError && !IsResolvingOnlineVideo)
-        {
-            OnlineVideoStatusText = string.Empty;
-        }
         _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
     }
 

@@ -1,0 +1,561 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using MetroHub.Core.Models;
+using MetroHub.Core.Services;
+using MetroHub.Presentation.Dialogs;
+using Xunit;
+
+namespace MetroHub.Tests;
+
+public class OnlineVideoDialogViewModelTests
+{
+    [Fact]
+    public async Task SearchAsync_ResolvesPreviewWithQualityBadge_AndCancelHidesPreviewWithoutMutatingSettings()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoMaxHeight = 1440;
+            current.OnlineVideoHistory = [];
+
+            var resolveCalls = new List<(string Url, int Height)>();
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, height, _, _) =>
+                {
+                    resolveCalls.Add((url, height));
+                    return Task.FromResult(url.Contains("4k", StringComparison.OrdinalIgnoreCase)
+                        ? new OnlineVideoResolution(
+                            "https://stream.example.com/4k.mp4",
+                            "Alpine Sunset",
+                            IsDirect: false,
+                            StreamMeta: "vcodec=av01 3840x2160@60",
+                            ThumbnailUrl: "https://img.example.com/4k.jpg",
+                            Duration: "12:34",
+                            Channel: "Nature 4K",
+                            IsLive: false)
+                        : new OnlineVideoResolution(
+                            "https://cdn.example.com/loop.mp4",
+                            "Direct Loop",
+                            IsDirect: true));
+                },
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                _ => { });
+
+            // Blank input does nothing
+            vm.InputUrl = "   ";
+            await vm.SearchAsync();
+            Assert.Empty(resolveCalls);
+            Assert.False(vm.HasPreview);
+            Assert.False(vm.IsResolving);
+            Assert.False(vm.HasError);
+
+            // Resolved metadata populates preview with 4K badge
+            vm.InputUrl = "  https://youtu.be/4k-sunset  ";
+            await vm.SearchAsync();
+
+            Assert.Single(resolveCalls);
+            Assert.Equal(("https://youtu.be/4k-sunset", 1440), resolveCalls[0]);
+            Assert.True(vm.HasPreview);
+            Assert.NotNull(vm.Preview);
+            Assert.Equal("Alpine Sunset", vm.Preview!.Title);
+            Assert.Equal("Nature 4K", vm.Preview.Channel);
+            Assert.Equal("12:34", vm.Preview.Duration);
+            Assert.False(vm.Preview.IsLive);
+            Assert.Equal("4K", vm.Preview.QualityLabel);
+            Assert.Null(current.OnlineVideoUrl);
+            Assert.Empty(current.OnlineVideoHistory);
+
+            // Cancel hides preview without saving
+            vm.CancelPreviewOrResolve();
+            Assert.False(vm.HasPreview);
+            Assert.Null(vm.Preview);
+            Assert.Null(current.OnlineVideoUrl);
+            Assert.Empty(current.OnlineVideoHistory);
+
+            // Direct video without StreamMeta falls back to active MaxHeight label
+            vm.InputUrl = "https://cdn.example.com/loop.mp4";
+            await vm.SearchAsync();
+            Assert.True(vm.HasPreview);
+            Assert.Equal("1440p", vm.Preview!.QualityLabel);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoMaxHeight = originalHeight;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_ThenAddPreview_DedupesPrependsPlaysLiveAndClearsInput()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        var notified = new List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoMaxHeight = 1080;
+            current.OnlineVideoHistory = [];
+            for (int i = 1; i <= 12; i++)
+            {
+                current.OnlineVideoHistory.Add(new OnlineVideoHistoryItem($"https://example.com/old/{i}", $"Old {i}"));
+            }
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(
+                    "https://stream.example.com/a.mp4",
+                    $"Title for {url}",
+                    IsDirect: false,
+                    StreamMeta: "1920x1080@60",
+                    ThumbnailUrl: "https://img.example.com/a.jpg",
+                    Duration: "4:20",
+                    Channel: "Ambient Hub",
+                    IsLive: false)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                _ => { });
+
+            Assert.Equal(12, vm.HistoryItems.Count);
+
+            // Search and Add first video
+            vm.InputUrl = "  https://youtu.be/alpha  ";
+            await vm.SearchAsync();
+            Assert.True(vm.HasPreview);
+
+            vm.AddPreview();
+
+            Assert.False(vm.HasPreview);
+            Assert.Equal(string.Empty, vm.InputUrl);
+            Assert.Equal("OnlineVideo", current.BackdropType);
+            Assert.Equal("https://youtu.be/alpha", current.OnlineVideoUrl);
+            Assert.Equal(13, current.OnlineVideoHistory.Count);
+            Assert.Equal(13, vm.HistoryItems.Count);
+            Assert.Equal("https://youtu.be/alpha", vm.HistoryItems[0].Url);
+            Assert.Equal("Title for https://youtu.be/alpha", vm.HistoryItems[0].Title);
+            Assert.Equal("Ambient Hub", current.OnlineVideoHistory[0].Channel);
+            Assert.Equal("4:20", current.OnlineVideoHistory[0].Duration);
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.False(vm.HistoryItems[1].IsActive);
+            Assert.Contains(nameof(AppSettings.BackdropType), notified);
+
+            // Second Add moves new URL to index 0 and notifies OnlineVideoUrl
+            notified.Clear();
+            vm.InputUrl = "https://youtu.be/beta";
+            await vm.SearchAsync();
+            vm.AddPreview();
+
+            Assert.Equal(14, vm.HistoryItems.Count);
+            Assert.Equal("https://youtu.be/beta", vm.HistoryItems[0].Url);
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.Equal("https://youtu.be/alpha", vm.HistoryItems[1].Url);
+            Assert.False(vm.HistoryItems[1].IsActive);
+            Assert.Contains(nameof(AppSettings.OnlineVideoUrl), notified);
+
+            // Re-adding alpha with different casing dedupes instead of growing history
+            vm.InputUrl = "HTTPS://YOUTU.BE/ALPHA";
+            await vm.SearchAsync();
+            vm.AddPreview();
+
+            Assert.Equal(14, vm.HistoryItems.Count);
+            Assert.Equal(14, current.OnlineVideoHistory.Count);
+            Assert.Equal("HTTPS://YOUTU.BE/ALPHA", vm.HistoryItems[0].Url);
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.Equal("https://youtu.be/beta", vm.HistoryItems[1].Url);
+            Assert.False(vm.HistoryItems[1].IsActive);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoMaxHeight = originalHeight;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_FailureSetsErrorAndSupersedingOrCancelCancelsPrevious()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = "https://existing.example.com/video.mp4";
+            current.OnlineVideoHistory = [];
+
+            var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thirdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thirdCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int callIndex = 0;
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                async (url, _, _, ct) =>
+                {
+                    int index = Interlocked.Increment(ref callIndex);
+                    if (index == 1)
+                    {
+                        using var reg = ct.Register(() => firstCanceled.TrySetResult(true));
+                        firstStarted.TrySetResult();
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    }
+
+                    if (url.Contains("fail", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException("Unsupported link");
+                    }
+
+                    if (url.Contains("cancel-me", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using var reg = ct.Register(() => thirdCanceled.TrySetResult(true));
+                        thirdStarted.TrySetResult();
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    }
+
+                    return new OnlineVideoResolution("https://stream.example.com/ok.mp4", "Recovered", IsDirect: false);
+                },
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                _ => { });
+
+            vm.InputUrl = "https://youtu.be/slow";
+            Task firstTask = vm.SearchAsync();
+            await firstStarted.Task;
+            Assert.True(vm.IsResolving);
+            Assert.False(vm.IsNotResolving);
+
+            // Second search cancels the first and fails cleanly with inline error
+            vm.InputUrl = "https://youtu.be/fail";
+            await vm.SearchAsync();
+            await firstTask;
+
+            Assert.True(await firstCanceled.Task);
+            Assert.False(vm.IsResolving);
+            Assert.True(vm.IsNotResolving);
+            Assert.True(vm.HasError);
+            Assert.False(vm.HasPreview);
+            Assert.Equal("Couldn't play that link. Check the URL and try again.", vm.ErrorText);
+            Assert.Equal("https://existing.example.com/video.mp4", current.OnlineVideoUrl);
+
+            // Subsequent valid search clears error and populates preview
+            vm.InputUrl = "https://youtu.be/ok";
+            await vm.SearchAsync();
+            Assert.False(vm.HasError);
+            Assert.True(vm.HasPreview);
+            Assert.Equal("Recovered", vm.Preview!.Title);
+
+            // CancelPreviewOrResolve cancels an in-flight resolve and hides preview
+            vm.InputUrl = "https://youtu.be/cancel-me";
+            Task thirdTask = vm.SearchAsync();
+            await thirdStarted.Task;
+            Assert.True(vm.IsResolving);
+            Assert.False(vm.HasPreview);
+
+            vm.CancelPreviewOrResolve();
+            await thirdTask;
+
+            Assert.True(await thirdCanceled.Task);
+            Assert.False(vm.IsResolving);
+            Assert.False(vm.HasError);
+            Assert.False(vm.HasPreview);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void SelectCard_SwitchesPlayingVideoImmediatelyAndPreservesHistory()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        var notified = new List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = "https://youtu.be/first";
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/first", "First Video"),
+                new OnlineVideoHistoryItem("https://youtu.be/second", "Second Video")
+            ];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                _ => { });
+
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.False(vm.HistoryItems[1].IsActive);
+
+            vm.SelectCard(vm.HistoryItems[1]);
+
+            Assert.Equal("https://youtu.be/second", current.OnlineVideoUrl);
+            Assert.Equal("OnlineVideo", current.BackdropType);
+            Assert.False(vm.HistoryItems[0].IsActive);
+            Assert.True(vm.HistoryItems[1].IsActive);
+            Assert.Equal(2, vm.HistoryItems.Count);
+            Assert.Contains(nameof(AppSettings.BackdropType), notified);
+
+            // Selecting again when already in OnlineVideo notifies OnlineVideoUrl
+            notified.Clear();
+            vm.SelectCard(vm.HistoryItems[0]);
+            Assert.Equal("https://youtu.be/first", current.OnlineVideoUrl);
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.False(vm.HistoryItems[1].IsActive);
+            Assert.Contains(nameof(AppSettings.OnlineVideoUrl), notified);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void RemoveCard_InactivePreservesPlayback_ActiveStopsPlaybackAndDeletesCachedThumbnail()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        string activeUrl = "https://youtu.be/active-" + Guid.NewGuid().ToString("N");
+        string inactiveUrl = "https://youtu.be/inactive-" + Guid.NewGuid().ToString("N");
+        string activeThumbPath = OnlineVideoThumbnailCache.GetCachePath(activeUrl);
+        string inactiveThumbPath = OnlineVideoThumbnailCache.GetCachePath(inactiveUrl);
+
+        var notified = new List<string>();
+        void OnSettingChanged(string prop) => notified.Add(prop);
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+
+        try
+        {
+            AppPaths.EnsureDirectory(activeThumbPath);
+            File.WriteAllBytes(activeThumbPath, [1, 2, 3]);
+            File.WriteAllBytes(inactiveThumbPath, [4, 5, 6]);
+
+            current.BackdropType = "OnlineVideo";
+            current.OnlineVideoUrl = activeUrl;
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem(activeUrl, "Active Video"),
+                new OnlineVideoHistoryItem(inactiveUrl, "Inactive Video")
+            ];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
+
+            // Removing inactive card deletes its thumbnail cache and leaves OnlineVideoUrl untouched
+            vm.RemoveCard(vm.HistoryItems[1]);
+            Assert.Single(vm.HistoryItems);
+            Assert.Single(current.OnlineVideoHistory);
+            Assert.False(File.Exists(inactiveThumbPath));
+            Assert.True(File.Exists(activeThumbPath));
+            Assert.Equal(activeUrl, current.OnlineVideoUrl);
+            Assert.Empty(notified);
+
+            // Removing active card deletes its thumbnail cache, clears OnlineVideoUrl, and notifies BackdropManager
+            vm.RemoveCard(vm.HistoryItems[0]);
+            Assert.Empty(vm.HistoryItems);
+            Assert.Empty(current.OnlineVideoHistory);
+            Assert.False(vm.HasHistory);
+            Assert.False(File.Exists(activeThumbPath));
+            Assert.Null(current.OnlineVideoUrl);
+            Assert.Equal([nameof(AppSettings.OnlineVideoUrl)], notified);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+            if (File.Exists(activeThumbPath)) File.Delete(activeThumbPath);
+            if (File.Exists(inactiveThumbPath)) File.Delete(inactiveThumbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_CancelsThumbnailTasksAndClearsThumbnailReferences()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/thumb-fast", "Fast Thumb"),
+                new OnlineVideoHistoryItem("https://youtu.be/thumb-slow", "Slow Thumb")
+            ];
+
+            var fastThumb = CreateFrozenTestBitmap();
+            var fastLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var slowCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                async (url, _, ct) =>
+                {
+                    if (url.Contains("fast", StringComparison.Ordinal))
+                    {
+                        fastLoaded.TrySetResult();
+                        return fastThumb;
+                    }
+
+                    using var reg = ct.Register(() => slowCanceled.TrySetResult(true));
+                    slowStarted.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return null;
+                },
+                _ => { });
+
+            await fastLoaded.Task;
+            await slowStarted.Task;
+
+            // Give the fast card continuation a moment to assign Thumbnail
+            for (int i = 0; i < 40 && vm.HistoryItems[0].Thumbnail is null; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            OnlineVideoCardItem fastCard = vm.HistoryItems[0];
+            Assert.Same(fastThumb, fastCard.Thumbnail);
+
+            vm.Dispose();
+
+            Assert.True(await slowCanceled.Task);
+            Assert.Null(fastCard.Thumbnail);
+            Assert.Empty(vm.HistoryItems);
+            Assert.Null(vm.Preview);
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    [Fact]
+    public void OnlineVideoDialog_LoadsAndMeasuresLayoutWithoutMissingResources()
+    {
+        var current = SettingsService.Instance.Current;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoUrl = "https://youtu.be/live-city";
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/live-city", "Tokyo Night Live", IsLive: true),
+                new OnlineVideoHistoryItem("https://youtu.be/sunset", "Alpine Sunset", Duration: "12:34", Channel: "Nature 4K")
+            ];
+
+            WpfTestHost.RunSta(() =>
+            {
+                var vm = new OnlineVideoDialogViewModel(
+                    SettingsService.Instance,
+                    null,
+                    (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                    _ => { })
+                {
+                    Preview = new OnlineVideoCardItem(
+                        "https://youtu.be/preview",
+                        "Preview Video",
+                        duration: "3:45",
+                        channel: "Preview Channel",
+                        qualityLabel: "1080p")
+                };
+
+                var dlg = new OnlineVideoDialog(vm);
+                Assert.Equal(Wpf.Ui.Controls.WindowCornerPreference.DoNotRound, dlg.WindowCornerPreference);
+                dlg.ApplyTemplate();
+                Assert.NotNull(dlg.Template);
+                Assert.NotNull(dlg.Template.FindName("PART_CloseButton", dlg));
+
+                dlg.Measure(new Size(720, 560));
+                dlg.Arrange(new Rect(0, 0, 720, 560));
+                dlg.UpdateLayout();
+
+                Assert.NotNull(dlg.Content);
+
+                dlg.Close();
+                Assert.Empty(vm.HistoryItems);
+                Assert.Null(vm.Preview);
+            });
+        }
+        finally
+        {
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    private static BitmapImage CreateFrozenTestBitmap()
+    {
+        var pixel = new byte[] { 255, 255, 255, 255 };
+        var source = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, pixel, 4);
+        using var ms = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        encoder.Save(ms);
+        ms.Position = 0;
+
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = ms;
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+}
