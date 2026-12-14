@@ -702,7 +702,7 @@ public sealed class BackdropManager : IDisposable
                         return;
                     }
 
-                    SyncOnlineVideoHistoryTitle(settings, settings.OnlineVideoUrl, resolved.Title);
+                    SyncOnlineVideoHistoryEntry(settings, settings.OnlineVideoUrl, resolved);
                     OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () =>
                     {
                         if (_window.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
@@ -1429,13 +1429,17 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
-    private static void SyncOnlineVideoHistoryTitle(AppSettings settings, string rawUrl, string resolvedTitle)
+    internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
     {
         string trimmedUrl = rawUrl.Trim();
-        if (string.IsNullOrEmpty(trimmedUrl) || string.IsNullOrWhiteSpace(resolvedTitle))
+        if (string.IsNullOrEmpty(trimmedUrl) || string.IsNullOrWhiteSpace(resolved.Title))
         {
             return;
         }
+
+        string? resolvedThumb = string.IsNullOrWhiteSpace(resolved.ThumbnailUrl) ? null : resolved.ThumbnailUrl.Trim();
+        string? resolvedDuration = string.IsNullOrWhiteSpace(resolved.Duration) ? null : resolved.Duration.Trim();
+        string? resolvedChannel = string.IsNullOrWhiteSpace(resolved.Channel) ? null : resolved.Channel.Trim();
 
         settings.OnlineVideoHistory ??= new();
         for (int i = 0; i < settings.OnlineVideoHistory.Count; i++)
@@ -1443,16 +1447,31 @@ public sealed class BackdropManager : IDisposable
             OnlineVideoHistoryItem item = settings.OnlineVideoHistory[i];
             if (string.Equals(item.Url?.Trim(), trimmedUrl, StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.Equals(item.Title, resolvedTitle, StringComparison.Ordinal))
+                OnlineVideoHistoryItem updated = item with
                 {
-                    settings.OnlineVideoHistory[i] = item with { Title = resolvedTitle };
+                    Title = resolved.Title,
+                    ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
+                    Duration = resolvedDuration ?? item.Duration,
+                    Channel = resolvedChannel ?? item.Channel,
+                    IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null)
+                };
+
+                if (!Equals(item, updated))
+                {
+                    settings.OnlineVideoHistory[i] = updated;
                     SettingsService.Instance.Save();
                 }
                 return;
             }
         }
 
-        settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(trimmedUrl, resolvedTitle));
+        settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(
+            trimmedUrl,
+            resolved.Title,
+            resolvedThumb,
+            resolvedDuration,
+            resolvedChannel,
+            resolved.IsLive));
         SettingsService.Instance.Save();
     }
 

@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
+using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 using Xunit;
@@ -160,9 +162,159 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("Live Stream", withMeta.Title);
         Assert.Equal("https://stream.example.com/live.m3u8", withMeta.StreamUrl);
         Assert.Equal("vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True", withMeta.StreamMeta);
+        Assert.True(withMeta.IsLive);
 
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput("ERROR: Video unavailable", "example.com"));
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(string.Empty, "example.com"));
+    }
+
+    [Fact]
+    public void ParseYtDlpOutput_ParsesThumbAndInfoAndNormalizesNaNone()
+    {
+        OnlineVideoResolution? rich = OnlineVideoResolver.ParseYtDlpOutput(
+            "Tokyo Night — 雨 · Lo-Fi\n" +
+            "META:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=False\n" +
+            "THUMB:https://i.ytimg.com/vi/abc/hqdefault.jpg\n" +
+            "INFO:03:45\tChannel 雨\ttrue\n" +
+            "https://stream.example.com/rich.m3u8\n",
+            "youtube.com");
+
+        Assert.NotNull(rich);
+        Assert.Equal("Tokyo Night — 雨 · Lo-Fi", rich.Title);
+        Assert.Equal("https://stream.example.com/rich.m3u8", rich.StreamUrl);
+        Assert.Equal("https://i.ytimg.com/vi/abc/hqdefault.jpg", rich.ThumbnailUrl);
+        Assert.Equal("03:45", rich.Duration);
+        Assert.Equal("Channel 雨", rich.Channel);
+        Assert.True(rich.IsLive);
+
+        OnlineVideoResolution? normalized = OnlineVideoResolver.ParseYtDlpOutput(
+            "No Extras\n" +
+            "META:vcodec=avc1 live=True\n" +
+            "THUMB:NA\n" +
+            "INFO:None\tNA\tFALSE\n" +
+            "https://stream.example.com/plain.mp4\n",
+            "example.com");
+
+        Assert.NotNull(normalized);
+        Assert.Null(normalized.ThumbnailUrl);
+        Assert.Null(normalized.Duration);
+        Assert.Null(normalized.Channel);
+        Assert.False(normalized.IsLive);
+
+        OnlineVideoResolution? emptyThumb = OnlineVideoResolver.ParseYtDlpOutput(
+            "Empty Thumb\n" +
+            "THUMB:\n" +
+            "INFO:\tUploader\tNA\n" +
+            "https://stream.example.com/vod.mp4\n",
+            "example.com");
+
+        Assert.NotNull(emptyThumb);
+        Assert.Null(emptyThumb.ThumbnailUrl);
+        Assert.Null(emptyThumb.Duration);
+        Assert.Equal("Uploader", emptyThumb.Channel);
+        Assert.False(emptyThumb.IsLive);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ConfiguresUtf8ProcessEncodingAndPrintsThumbAndInfo()
+    {
+        ProcessStartInfo? capturedPsi = null;
+        var resolver = new OnlineVideoResolver(
+            (psi, _) =>
+            {
+                capturedPsi = psi;
+                return Task.FromResult((
+                    0,
+                    "Café Del Mar — Chill\n" +
+                    "META:vcodec=avc1 1920x1080@60 live=False\n" +
+                    "THUMB:https://i.ytimg.com/vi/cafe/maxresdefault.jpg\n" +
+                    "INFO:10:15\tChill Channel\tFalse\n" +
+                    "https://stream.example.com/cafe.mp4\n",
+                    string.Empty));
+            },
+            (_, _) => Task.CompletedTask);
+
+        OnlineVideoResolution resolved = await resolver.ResolveAsync("https://www.youtube.com/watch?v=cafedelmar");
+
+        Assert.NotNull(capturedPsi);
+        Assert.Equal(Encoding.UTF8, capturedPsi.StandardOutputEncoding);
+        Assert.Equal(Encoding.UTF8, capturedPsi.StandardErrorEncoding);
+
+        int encodingIdx = capturedPsi.ArgumentList.IndexOf("--encoding");
+        Assert.True(encodingIdx >= 0 && encodingIdx + 1 < capturedPsi.ArgumentList.Count);
+        Assert.Equal("utf-8", capturedPsi.ArgumentList[encodingIdx + 1]);
+        Assert.Contains("THUMB:%(thumbnail)s", capturedPsi.ArgumentList);
+        Assert.Contains("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s", capturedPsi.ArgumentList);
+
+        Assert.Equal("Café Del Mar — Chill", resolved.Title);
+        Assert.Equal("https://i.ytimg.com/vi/cafe/maxresdefault.jpg", resolved.ThumbnailUrl);
+        Assert.Equal("10:15", resolved.Duration);
+        Assert.Equal("Chill Channel", resolved.Channel);
+        Assert.False(resolved.IsLive);
+    }
+
+    [Fact]
+    public void BackdropManager_SyncOnlineVideoHistoryEntry_PopulatesPreservesAndInsertsMetadata()
+    {
+        var settings = new AppSettings
+        {
+            OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/legacy", "Old Title")
+            ]
+        };
+
+        var fullResolved = new OnlineVideoResolution(
+            "https://stream.example.com/1.m3u8",
+            "Updated Title",
+            IsDirect: false,
+            ThumbnailUrl: "https://i.ytimg.com/vi/1/hq.jpg",
+            Duration: "04:20",
+            Channel: "Creator",
+            IsLive: true);
+
+        BackdropManager.SyncOnlineVideoHistoryEntry(settings, "HTTPS://YOUTU.BE/LEGACY", fullResolved);
+
+        OnlineVideoHistoryItem populated = Assert.Single(settings.OnlineVideoHistory);
+        Assert.Equal("Updated Title", populated.Title);
+        Assert.Equal("https://i.ytimg.com/vi/1/hq.jpg", populated.ThumbnailUrl);
+        Assert.Equal("04:20", populated.Duration);
+        Assert.Equal("Creator", populated.Channel);
+        Assert.True(populated.IsLive);
+
+        // Partial resolution omits metadata: existing values must be preserved.
+        var partialResolved = new OnlineVideoResolution(
+            "https://stream.example.com/1.mp4",
+            "Updated Title",
+            IsDirect: true);
+
+        BackdropManager.SyncOnlineVideoHistoryEntry(settings, "https://youtu.be/legacy", partialResolved);
+
+        OnlineVideoHistoryItem preserved = Assert.Single(settings.OnlineVideoHistory);
+        Assert.Equal("https://i.ytimg.com/vi/1/hq.jpg", preserved.ThumbnailUrl);
+        Assert.Equal("04:20", preserved.Duration);
+        Assert.Equal("Creator", preserved.Channel);
+        Assert.True(preserved.IsLive);
+
+        // New URL inserts at index 0 with full metadata.
+        var newResolved = new OnlineVideoResolution(
+            "https://stream.example.com/2.mp4",
+            "Second Video",
+            IsDirect: false,
+            ThumbnailUrl: "https://i.ytimg.com/vi/2/hq.jpg",
+            Duration: "01:05",
+            Channel: "Second Channel",
+            IsLive: false);
+
+        BackdropManager.SyncOnlineVideoHistoryEntry(settings, " https://youtu.be/new ", newResolved);
+
+        Assert.Equal(2, settings.OnlineVideoHistory.Count);
+        Assert.Equal("https://youtu.be/new", settings.OnlineVideoHistory[0].Url);
+        Assert.Equal("Second Video", settings.OnlineVideoHistory[0].Title);
+        Assert.Equal("https://i.ytimg.com/vi/2/hq.jpg", settings.OnlineVideoHistory[0].ThumbnailUrl);
+        Assert.Equal("01:05", settings.OnlineVideoHistory[0].Duration);
+        Assert.Equal("Second Channel", settings.OnlineVideoHistory[0].Channel);
+        Assert.False(settings.OnlineVideoHistory[0].IsLive);
     }
 
     [Fact]

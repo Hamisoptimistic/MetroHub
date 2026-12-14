@@ -1,6 +1,6 @@
 namespace MetroHub.Core.Models;
 
-public sealed record OnlineVideoHistoryItem(string Url, string Title);
+public sealed record OnlineVideoHistoryItem(string Url, string Title, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false);
 
 public sealed class AppSettings
 {

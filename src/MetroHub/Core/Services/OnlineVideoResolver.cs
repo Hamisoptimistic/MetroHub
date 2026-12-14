@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MetroHub.Core.Models;
@@ -13,7 +14,7 @@ using MetroHub.Presentation.Controllers;
 
 namespace MetroHub.Core.Services;
 
-public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null);
+public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -307,8 +308,12 @@ public sealed class OnlineVideoResolver
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
+        psi.ArgumentList.Add("--encoding");
+        psi.ArgumentList.Add("utf-8");
         psi.ArgumentList.Add("--no-playlist");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
@@ -316,6 +321,10 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("%(title)s");
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("META:vcodec=%(vcodec)s acodec=%(acodec)s %(width)sx%(height)s@%(fps)s proto=%(protocol)s ext=%(ext)s live=%(is_live)s");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("THUMB:%(thumbnail)s");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s");
         psi.ArgumentList.Add("--get-url");
         HardwareVideoCapabilities caps = HardwareVideoCapabilities.Current;
         psi.ArgumentList.Add("-S");
@@ -467,11 +476,36 @@ public sealed class OnlineVideoResolver
         string? title = null;
         string? streamUrl = null;
         string? streamMeta = null;
+        string? thumbnailUrl = null;
+        string? duration = null;
+        string? channel = null;
+        bool? infoIsLive = null;
         foreach (string line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (line.StartsWith("META:", StringComparison.Ordinal))
             {
                 streamMeta ??= line["META:".Length..].Trim();
+            }
+            else if (line.StartsWith("THUMB:", StringComparison.Ordinal))
+            {
+                thumbnailUrl ??= NormalizeYtDlpField(line["THUMB:".Length..]);
+            }
+            else if (line.StartsWith("INFO:", StringComparison.Ordinal))
+            {
+                string[] parts = line["INFO:".Length..].Split('\t');
+                if (parts.Length > 0)
+                {
+                    duration ??= NormalizeYtDlpField(parts[0]);
+                }
+                if (parts.Length > 1)
+                {
+                    channel ??= NormalizeYtDlpField(parts[1]);
+                }
+                if (parts.Length > 2 &&
+                    bool.TryParse(NormalizeYtDlpField(parts[2]), out bool parsedLive))
+                {
+                    infoIsLive ??= parsedLive;
+                }
             }
             else if (TryParseHttpUri(line, out string validUrl, out _))
             {
@@ -491,7 +525,48 @@ public sealed class OnlineVideoResolver
         string effectiveTitle = !string.IsNullOrWhiteSpace(title)
             ? title
             : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
-        return new OnlineVideoResolution(streamUrl, effectiveTitle, IsDirect: false, streamMeta);
+        bool isLive = infoIsLive ?? HasLiveTrueInMeta(streamMeta);
+        return new OnlineVideoResolution(
+            streamUrl,
+            effectiveTitle,
+            IsDirect: false,
+            streamMeta,
+            thumbnailUrl,
+            duration,
+            channel,
+            isLive);
+    }
+
+    private static string? NormalizeYtDlpField(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        string trimmed = value.Trim();
+        return string.Equals(trimmed, "NA", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmed, "None", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : trimmed;
+    }
+
+    private static bool HasLiveTrueInMeta(string? streamMeta)
+    {
+        if (string.IsNullOrWhiteSpace(streamMeta))
+        {
+            return false;
+        }
+
+        foreach (string token in streamMeta.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (string.Equals(token, "live=true", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static int? TryParseResolvedHeight(string? streamMeta)
