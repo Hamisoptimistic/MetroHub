@@ -9,6 +9,7 @@ using Xunit;
 
 namespace MetroHub.Tests;
 
+[Collection("StorageTests")]
 public class PersonalizeSettingsViewModelTests
 {
     [Fact]

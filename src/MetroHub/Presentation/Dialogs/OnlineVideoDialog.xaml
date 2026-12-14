@@ -1,6 +1,7 @@
 <dialogs:MetroDialog x:Class="MetroHub.Presentation.Dialogs.OnlineVideoDialog"
                      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                      xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
                      xmlns:dialogs="clr-namespace:MetroHub.Presentation.Dialogs"
@@ -11,24 +12,8 @@
                      Title="Online Video"
                      Width="720"
                      Height="560"
-                     MinWidth="600"
-                     MinHeight="460"
-                     WindowStartupLocation="CenterOwner"
-                     WindowBackdropType="Acrylic"
-                     WindowCornerPreference="DoNotRound"
-                     WindowStyle="None"
-                     ResizeMode="NoResize"
-                     ShowInTaskbar="False"
-                     Background="Transparent"
-                     ExtendsContentIntoTitleBar="True"
-                     Foreground="{DynamicResource TextPrimaryBrush}"
-                     FontFamily="{DynamicResource AppFontFamily}"
                      FontSize="{DynamicResource TypeBodyFontSize}"
-                     TextOptions.TextFormattingMode="Ideal"
-                     TextOptions.TextRenderingMode="ClearType"
-                     TextOptions.TextHintingMode="Auto"
-                     SnapsToDevicePixels="True"
-                     UseLayoutRounding="True"
+                     TextOptions.TextRenderingMode="Grayscale"
                      KeyboardNavigation.TabNavigation="Cycle">
 
     <dialogs:MetroDialog.Template>
@@ -63,14 +48,62 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
-        <Style x:Key="ThumbnailFallbackIconStyle" TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
-            <Setter Property="Visibility" Value="Visible" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+        <DataTemplate x:Key="OnlineVideoThumbnailTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
+            <Grid Background="{DynamicResource SurfaceInsetWellBrush}"
+                  controls:ClipHelper.IsCornerClipped="True"
+                  controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                  controls:ClipHelper.BorderThickness="0">
+                <ui:SymbolIcon Symbol="Video24"
+                               FontSize="26"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Opacity="0.6"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center">
+                    <ui:SymbolIcon.Style>
+                        <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ui:SymbolIcon.Style>
+                </ui:SymbolIcon>
+
+                <Image Source="{Binding Thumbnail}"
+                       Stretch="UniformToFill"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+
+                <!-- LIVE Pill -->
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="6"
+                        Padding="6,2"
+                        Background="{DynamicResource StatusDangerBrush}"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="LIVE"
+                               FontSize="10"
+                               FontWeight="Bold"
+                               Foreground="#FFFFFF" />
+                </Border>
+
+                <!-- Duration Pill -->
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="6"
+                        Padding="5,2"
+                        Background="#CC0D0D11"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Duration}"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </Border>
+            </Grid>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid Margin="24,20,24,20">
@@ -135,7 +168,7 @@
             </Grid>
 
             <TextBlock Text="{Binding ErrorText}"
-                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                       FontSize="{DynamicResource TypeBodyFontSize}"
                        Foreground="{DynamicResource StatusErrorBrush}"
                        TextWrapping="Wrap"
                        Margin="0,6,0,0"
@@ -152,77 +185,31 @@
                 Margin="0,0,0,14"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
-            <Grid>
+            <Grid DataContext="{Binding Preview}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="192" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 16:9 Preview Thumbnail -->
                 <Border Grid.Column="0"
                         Width="192"
                         Height="108"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
                         BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
                         BorderThickness="1"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
-                        DataContext="{Binding Preview}"
                         SnapsToDevicePixels="True">
-                    <Grid controls:ClipHelper.IsCornerClipped="True"
-                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                          controls:ClipHelper.BorderThickness="0">
-                        <ui:SymbolIcon Symbol="Video24"
-                                       FontSize="28"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Opacity="0.6"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource ThumbnailFallbackIconStyle}" />
-
-                        <Image Source="{Binding Thumbnail}"
-                               Stretch="UniformToFill"
-                               RenderOptions.BitmapScalingMode="HighQuality" />
-
-                        <!-- LIVE Pill -->
-                        <Border HorizontalAlignment="Right"
-                                VerticalAlignment="Bottom"
-                                Margin="6"
-                                Padding="6,2"
-                                Background="{DynamicResource StatusDangerBrush}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="LIVE"
-                                       FontSize="10"
-                                       FontWeight="Bold"
-                                       Foreground="#FFFFFF" />
-                        </Border>
-
-                        <!-- Duration Pill -->
-                        <Border HorizontalAlignment="Right"
-                                VerticalAlignment="Bottom"
-                                Margin="6"
-                                Padding="6,2"
-                                Background="#CC0D0D11"
-                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding Duration}"
-                                       FontSize="11"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}" />
-                        </Border>
-                    </Grid>
+                    <ContentControl Content="{Binding}"
+                                    ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
+                                    Focusable="False" />
                 </Border>
 
-                <!-- Preview Metadata & Actions -->
                 <Grid Grid.Column="1" Margin="14,0,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0"
-                                DataContext="{Binding Preview}"
-                                VerticalAlignment="Top">
+                    <StackPanel Grid.Row="0" VerticalAlignment="Top">
                         <TextBlock Text="{Binding Title}"
                                    FontSize="{DynamicResource TypeBodyStrongFontSize}"
                                    FontWeight="SemiBold"
@@ -322,62 +309,23 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
-                                <!-- 16:9 Thumbnail Container -->
-                                <Grid Grid.Row="0"
-                                      Background="{DynamicResource SurfaceInsetWellBrush}"
-                                      controls:ClipHelper.IsCornerClipped="True"
-                                      controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                      controls:ClipHelper.BorderThickness="0">
-                                    <ui:SymbolIcon Symbol="Video24"
-                                                   FontSize="26"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   Opacity="0.6"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center"
-                                                   Style="{StaticResource ThumbnailFallbackIconStyle}" />
+                                <Grid Grid.Row="0">
+                                    <ContentControl Content="{Binding}"
+                                                    ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
+                                                    Focusable="False" />
 
-                                    <Image Source="{Binding Thumbnail}"
-                                           Stretch="UniformToFill"
-                                           RenderOptions.BitmapScalingMode="HighQuality" />
-
-                                    <!-- Top-Left Badges: Playing & LIVE -->
-                                    <StackPanel Orientation="Horizontal"
-                                                HorizontalAlignment="Left"
-                                                VerticalAlignment="Top"
-                                                Margin="6">
-                                        <Border Padding="6,2"
-                                                Margin="0,0,4,0"
-                                                Background="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                                Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock Text="Playing"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
-                                                       Foreground="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                        </Border>
-                                        <Border Padding="6,2"
-                                                Background="{DynamicResource StatusDangerBrush}"
-                                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock Text="LIVE"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
-                                                       Foreground="#FFFFFF" />
-                                        </Border>
-                                    </StackPanel>
-
-                                    <!-- Bottom-Right Duration Pill -->
-                                    <Border HorizontalAlignment="Right"
-                                            VerticalAlignment="Bottom"
+                                    <!-- Top-Left Playing Badge -->
+                                    <Border Padding="6,2"
                                             Margin="6"
-                                            Padding="5,2"
-                                            Background="#CC0D0D11"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Top"
+                                            Background="{DynamicResource SystemAccentColorPrimaryBrush}"
                                             CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="{Binding Duration}"
+                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="Playing"
                                                    FontSize="10"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource SystemAccentColorForegroundBrush}" />
                                     </Border>
 
                                     <!-- Top-Right Hover-Only Remove Button -->
@@ -390,9 +338,13 @@
                                             ToolTip="Remove"
                                             Cursor="Hand"
                                             Click="OnRemoveCardClick">
+                                        <Button.Resources>
+                                            <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
+                                            <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
+                                        </Button.Resources>
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                <Setter Property="Background" Value="#A60D0D11" />
+                                                <Setter Property="Background" Value="#CC0D0D11" />
                                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                                 <Setter Property="Opacity" Value="0" />
                                                 <Setter Property="IsHitTestVisible" Value="False" />
@@ -407,7 +359,6 @@
                                         <TextBlock Text="×"
                                                    FontSize="15"
                                                    LineHeight="15"
-                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center" />
                                     </Button>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
@@ -70,7 +71,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly SettingsService _settingsService;
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
-    private readonly Action<string?> _thumbnailDeleter;
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     private CancellationTokenSource? _resolveCts;
@@ -97,23 +97,20 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsNotResolving => !IsResolving;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasPreview => Preview is not null;
-    public bool HasHistory => HistoryItems.Count > 0;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
-        : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null, thumbnailDeleter: null)
+        : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null)
     {
     }
 
     internal OnlineVideoDialogViewModel(
         SettingsService? settingsService,
         Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>>? onlineVideoResolver,
-        Func<string, string?, CancellationToken, Task<BitmapImage?>>? thumbnailLoader = null,
-        Action<string?>? thumbnailDeleter = null)
+        Func<string, string?, CancellationToken, Task<BitmapImage?>>? thumbnailLoader = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
         _thumbnailLoader = thumbnailLoader ?? OnlineVideoThumbnailCache.GetOrDownloadAsync;
-        _thumbnailDeleter = thumbnailDeleter ?? OnlineVideoThumbnailCache.DeleteCachedThumbnail;
 
         LoadHistoryFromSettings();
     }
@@ -122,8 +119,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (_disposed) return;
 
-        CancelPendingResolve();
-        CancelPreviewThumbnail();
+        CancelCts(ref _resolveCts);
+        CancelCts(ref _previewThumbCts);
         ClearPreview();
         ErrorText = string.Empty;
 
@@ -156,7 +153,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             }
 
             string effectiveTitle = string.IsNullOrWhiteSpace(resolved.Title) ? trimmedUrl : resolved.Title.Trim();
-            string qualityLabel = FormatQualityBadge(resolved, maxHeight);
             var previewCard = new OnlineVideoCardItem(
                 trimmedUrl,
                 effectiveTitle,
@@ -164,7 +160,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 resolved.Duration,
                 resolved.Channel,
                 resolved.IsLive,
-                qualityLabel: qualityLabel);
+                qualityLabel: FormatQualityBadge(resolved, maxHeight));
 
             Preview = previewCard;
             StartPreviewThumbnailLoad(previewCard);
@@ -216,7 +212,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         current.BackdropType = "OnlineVideo";
 
         BitmapImage? loadedThumb = preview.Thumbnail;
-        CancelPreviewThumbnail();
+        CancelCts(ref _previewThumbCts);
         ClearPreview();
 
         RemoveMatchingCard(preview.Url);
@@ -233,11 +229,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         };
         HistoryItems.Insert(0, card);
         UpdateActiveMarkers(newHistoryItem.Url);
-        OnPropertyChanged(nameof(HasHistory));
 
         if (loadedThumb is null)
         {
-            LoadCardThumbnailAsync(card, _lifetimeCts.Token).FireAndForget("OnlineVideoDialogViewModel.LoadAddedCardThumb");
+            FetchThumbnailAsync(card, _lifetimeCts.Token).FireAndForget("OnlineVideoDialogViewModel.LoadAddedCardThumb");
         }
 
         InputUrl = string.Empty;
@@ -252,8 +247,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     public void CancelPreviewOrResolve()
     {
-        CancelPendingResolve();
-        CancelPreviewThumbnail();
+        CancelCts(ref _resolveCts);
+        CancelCts(ref _previewThumbCts);
         ClearPreview();
         ErrorText = string.Empty;
         IsResolving = false;
@@ -263,7 +258,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (_disposed || card is null || string.IsNullOrWhiteSpace(card.Url)) return;
 
-        CancelPendingResolve();
+        CancelCts(ref _resolveCts);
         IsResolving = false;
         ErrorText = string.Empty;
 
@@ -293,12 +288,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         current.OnlineVideoHistory?.RemoveAll(item =>
             string.Equals(item.Url?.Trim(), cardUrl, StringComparison.OrdinalIgnoreCase));
 
-        card.IsRemoved = true;
-        card.Thumbnail = null;
+        ClearCardThumbnail(card);
         HistoryItems.Remove(card);
-        OnPropertyChanged(nameof(HasHistory));
 
-        Safe.TryIgnore(() => _thumbnailDeleter(card.Url), "OnlineVideoDialogViewModel.DeleteCachedThumbnail");
+        OnlineVideoThumbnailCache.DeleteCachedThumbnail(card.Url);
 
         if (wasPlaying)
         {
@@ -316,8 +309,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         if (_disposed) return;
         _disposed = true;
 
-        CancelPendingResolve();
-        CancelPreviewThumbnail();
+        CancelCts(ref _resolveCts);
+        CancelCts(ref _previewThumbCts);
         Safe.TryIgnore(_lifetimeCts.Cancel, "OnlineVideoDialogViewModel.Dispose.Cancel");
         _lifetimeCts.Dispose();
 
@@ -325,8 +318,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         foreach (OnlineVideoCardItem card in HistoryItems)
         {
-            card.IsRemoved = true;
-            card.Thumbnail = null;
+            ClearCardThumbnail(card);
         }
         HistoryItems.Clear();
     }
@@ -366,8 +358,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             }
         }
 
-        OnPropertyChanged(nameof(HasHistory));
-
         if (HistoryItems.Count > 0)
         {
             LoadHistoryThumbnailsAsync(new List<OnlineVideoCardItem>(HistoryItems), _lifetimeCts.Token)
@@ -378,99 +368,61 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private async Task LoadHistoryThumbnailsAsync(List<OnlineVideoCardItem> cards, CancellationToken ct)
     {
         using var gate = new SemaphoreSlim(4, 4);
-        var tasks = new List<Task>(cards.Count);
-
-        foreach (OnlineVideoCardItem card in cards)
+        await Task.WhenAll(cards.Select(async card =>
         {
-            tasks.Add(LoadCardThumbnailWithGateAsync(card, gate, ct));
-        }
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
-    }
-
-    private async Task LoadCardThumbnailWithGateAsync(OnlineVideoCardItem card, SemaphoreSlim gate, CancellationToken ct)
-    {
-        bool entered = false;
-        try
-        {
-            await gate.WaitAsync(ct).ConfigureAwait(true);
-            entered = true;
-            await LoadCardThumbnailAsync(card, ct).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException ex)
-        {
-            Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadHistoryThumbnailCancelled");
-        }
-        finally
-        {
-            if (entered)
+            bool entered = false;
+            try
             {
-                gate.Release();
+                await gate.WaitAsync(ct).ConfigureAwait(true);
+                entered = true;
+                await FetchThumbnailAsync(card, ct).ConfigureAwait(true);
             }
-        }
-    }
-
-    private async Task LoadCardThumbnailAsync(OnlineVideoCardItem card, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested || _disposed || card.IsRemoved) return;
-
-        try
-        {
-            BitmapImage? bmp = await _thumbnailLoader(card.Url, card.ThumbnailUrl, ct).ConfigureAwait(true);
-            if (bmp is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
+            catch (OperationCanceledException ex)
             {
-                card.Thumbnail = bmp;
-                if (_disposed || card.IsRemoved)
-                {
-                    card.Thumbnail = null;
-                }
+                Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadHistoryThumbnailCancelled");
             }
-        }
-        catch (OperationCanceledException ex)
-        {
-            Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadCardThumbnailCancelled");
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "OnlineVideoDialogViewModel.LoadCardThumbnail");
-        }
+            finally
+            {
+                if (entered) gate.Release();
+            }
+        })).ConfigureAwait(false);
     }
 
     private void StartPreviewThumbnailLoad(OnlineVideoCardItem previewCard)
     {
-        CancelPreviewThumbnail();
+        CancelCts(ref _previewThumbCts);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _previewThumbCts = cts;
-        LoadPreviewThumbnailAsync(previewCard, cts).FireAndForget("OnlineVideoDialogViewModel.LoadPreviewThumbnail");
+        FetchThumbnailAsync(previewCard, cts.Token, cts).FireAndForget("OnlineVideoDialogViewModel.LoadPreviewThumbnail");
     }
 
-    private async Task LoadPreviewThumbnailAsync(OnlineVideoCardItem card, CancellationTokenSource cts)
+    private async Task FetchThumbnailAsync(OnlineVideoCardItem card, CancellationToken ct, CancellationTokenSource? ownedCts = null)
     {
-        CancellationToken ct = cts.Token;
         try
         {
+            if (ct.IsCancellationRequested || _disposed || card.IsRemoved) return;
+
             BitmapImage? bmp = await _thumbnailLoader(card.Url, card.ThumbnailUrl, ct).ConfigureAwait(true);
-            if (bmp is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved && ReferenceEquals(Preview, card))
+            if (bmp is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
             {
                 card.Thumbnail = bmp;
-                if (_disposed || card.IsRemoved || !ReferenceEquals(Preview, card))
-                {
-                    card.Thumbnail = null;
-                }
             }
         }
         catch (OperationCanceledException ex)
         {
-            Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadPreviewThumbnailCancelled");
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchThumbnailCancelled");
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "OnlineVideoDialogViewModel.LoadPreviewThumbnail");
+            Safe.Log(ex, "OnlineVideoDialogViewModel.FetchThumbnail");
         }
         finally
         {
-            Interlocked.CompareExchange(ref _previewThumbCts, null, cts);
-            cts.Dispose();
+            if (ownedCts is not null)
+            {
+                Interlocked.CompareExchange(ref _previewThumbCts, null, ownedCts);
+                ownedCts.Dispose();
+            }
         }
     }
 
@@ -482,8 +434,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             OnlineVideoCardItem existing = HistoryItems[i];
             if (string.Equals(existing.Url.Trim(), target, StringComparison.OrdinalIgnoreCase))
             {
-                existing.IsRemoved = true;
-                existing.Thumbnail = null;
+                ClearCardThumbnail(existing);
                 HistoryItems.RemoveAt(i);
             }
         }
@@ -503,27 +454,23 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (Preview is { } existing)
         {
-            existing.IsRemoved = true;
-            existing.Thumbnail = null;
+            ClearCardThumbnail(existing);
             Preview = null;
         }
     }
 
-    private void CancelPendingResolve()
+    private static void ClearCardThumbnail(OnlineVideoCardItem card)
     {
-        CancellationTokenSource? previous = Interlocked.Exchange(ref _resolveCts, null);
-        if (previous is not null)
-        {
-            Safe.TryIgnore(previous.Cancel, "OnlineVideoDialogViewModel.CancelPendingResolve");
-        }
+        card.IsRemoved = true;
+        card.Thumbnail = null;
     }
 
-    private void CancelPreviewThumbnail()
+    private static void CancelCts(ref CancellationTokenSource? field)
     {
-        CancellationTokenSource? previous = Interlocked.Exchange(ref _previewThumbCts, null);
+        CancellationTokenSource? previous = Interlocked.Exchange(ref field, null);
         if (previous is not null)
         {
-            Safe.TryIgnore(previous.Cancel, "OnlineVideoDialogViewModel.CancelPreviewThumbnail");
+            Safe.TryIgnore(previous.Cancel, "OnlineVideoDialogViewModel.CancelCts");
         }
     }
 }

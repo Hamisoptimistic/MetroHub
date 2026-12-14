@@ -13,6 +13,7 @@ using Xunit;
 
 namespace MetroHub.Tests;
 
+[Collection("StorageTests")]
 public class OnlineVideoDialogViewModelTests
 {
     [Fact]
@@ -52,8 +53,7 @@ public class OnlineVideoDialogViewModelTests
                             "Direct Loop",
                             IsDirect: true));
                 },
-                (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                _ => { });
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
 
             // Blank input does nothing
             vm.InputUrl = "   ";
@@ -137,8 +137,7 @@ public class OnlineVideoDialogViewModelTests
                     Duration: "4:20",
                     Channel: "Ambient Hub",
                     IsLive: false)),
-                (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                _ => { });
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
 
             Assert.Equal(12, vm.HistoryItems.Count);
 
@@ -245,8 +244,7 @@ public class OnlineVideoDialogViewModelTests
 
                     return new OnlineVideoResolution("https://stream.example.com/ok.mp4", "Recovered", IsDirect: false);
                 },
-                (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                _ => { });
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
 
             vm.InputUrl = "https://youtu.be/slow";
             Task firstTask = vm.SearchAsync();
@@ -323,8 +321,7 @@ public class OnlineVideoDialogViewModelTests
             using var vm = new OnlineVideoDialogViewModel(
                 SettingsService.Instance,
                 null,
-                (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                _ => { });
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
 
             Assert.True(vm.HistoryItems[0].IsActive);
             Assert.False(vm.HistoryItems[1].IsActive);
@@ -405,7 +402,6 @@ public class OnlineVideoDialogViewModelTests
             vm.RemoveCard(vm.HistoryItems[0]);
             Assert.Empty(vm.HistoryItems);
             Assert.Empty(current.OnlineVideoHistory);
-            Assert.False(vm.HasHistory);
             Assert.False(File.Exists(activeThumbPath));
             Assert.Null(current.OnlineVideoUrl);
             Assert.Equal([nameof(AppSettings.OnlineVideoUrl)], notified);
@@ -437,7 +433,8 @@ public class OnlineVideoDialogViewModelTests
             ];
 
             var fastThumb = CreateFrozenTestBitmap();
-            var fastLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fastGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thumbAssigned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var slowCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -448,7 +445,7 @@ public class OnlineVideoDialogViewModelTests
                 {
                     if (url.Contains("fast", StringComparison.Ordinal))
                     {
-                        fastLoaded.TrySetResult();
+                        await fastGate.Task;
                         return fastThumb;
                     }
 
@@ -456,19 +453,25 @@ public class OnlineVideoDialogViewModelTests
                     slowStarted.TrySetResult();
                     await Task.Delay(Timeout.InfiniteTimeSpan, ct);
                     return null;
-                },
-                _ => { });
-
-            await fastLoaded.Task;
-            await slowStarted.Task;
-
-            // Give the fast card continuation a moment to assign Thumbnail
-            for (int i = 0; i < 40 && vm.HistoryItems[0].Thumbnail is null; i++)
-            {
-                await Task.Delay(10);
-            }
+                });
 
             OnlineVideoCardItem fastCard = vm.HistoryItems[0];
+            fastCard.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(OnlineVideoCardItem.Thumbnail) && fastCard.Thumbnail is not null)
+                {
+                    thumbAssigned.TrySetResult();
+                }
+            };
+            if (fastCard.Thumbnail is not null)
+            {
+                thumbAssigned.TrySetResult();
+            }
+
+            fastGate.TrySetResult();
+            await thumbAssigned.Task;
+            await slowStarted.Task;
+
             Assert.Same(fastThumb, fastCard.Thumbnail);
 
             vm.Dispose();
@@ -505,8 +508,7 @@ public class OnlineVideoDialogViewModelTests
                 var vm = new OnlineVideoDialogViewModel(
                     SettingsService.Instance,
                     null,
-                    (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                    _ => { })
+                    (_, _, _) => Task.FromResult<BitmapImage?>(null))
                 {
                     Preview = new OnlineVideoCardItem(
                         "https://youtu.be/preview",
