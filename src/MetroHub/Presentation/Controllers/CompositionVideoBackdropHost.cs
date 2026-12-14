@@ -1,5 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -67,6 +70,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _syncingPlacement;
     private bool _isDisposed;
     private int _loadGeneration;
+    private long _sourceSetTimestamp;
+    private long _bufferingStartedTimestamp;
+    private Windows.Foundation.Size _lastSurfaceSize;
     private bool _hasModifiedOwnerStyles;
     private int _savedOwnerCaptionBits;
     private int _savedOwnerWindowEdgeBit;
@@ -99,10 +105,13 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _isPausedByHost = false;
                 UpdateVisualLayout(updateSurfaceSize: true);
                 SyncPlacementAndVisibility();
+                VideoWallpaperLog.Info("CompHost", "Reuse", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}");
                 return true;
             }
 
             _loadGeneration++;
+            _sourceSetTimestamp = Stopwatch.GetTimestamp();
+            Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
             CurrentVideoPath = path;
             _isActive = true;
             _isPausedByHost = false;
@@ -125,11 +134,18 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             UpdateVisualLayout(updateSurfaceSize: true);
             SyncPlacementAndVisibility();
+
+            IntPtr ownerHwnd = GetOwnerHwnd();
+            IntPtr backdropHwnd = GetBackdropHwnd();
+            bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
+            bool backdropVisible = backdropHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(backdropHwnd);
+            MediaPlaybackState state = _mediaPlayer?.PlaybackSession.PlaybackState ?? MediaPlaybackState.None;
+            VideoWallpaperLog.Info("CompHost", "Open", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}  ownerVis={ownerVisible}  backdropVis={backdropVisible}  state={state}  dim={_dimOpacity:0.00}  parallax={_parallaxEnabled}");
             return true;
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "CompositionVideoBackdropHost.TryShowVideo");
+            VideoWallpaperLog.Error(ex, "CompositionVideoBackdropHost.TryShowVideo", "CompHost", "Failed", $"c{_loadGeneration}  source={VideoWallpaperLog.SummarizeUrl(path)}");
             HideAndPause();
             CurrentVideoPath = null;
             return false;
@@ -307,6 +323,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer.CommandManager.IsEnabled = false;
         _mediaPlayer.MediaOpened += OnMediaPlayerOpened;
         _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
+        _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
+        _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
 
         _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
         _mediaSurface = _mediaPlayer.GetSurface(_compositor);
@@ -327,6 +345,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _rootVisual.Children.InsertAtTop(_backgroundVisual);
         _rootVisual.Children.InsertAtTop(_videoVisual);
         _rootVisual.Children.InsertAtTop(_scrimVisual);
+        VideoWallpaperLog.Info("CompHost", "Init", $"hwnd=0x{backdropHwnd.ToInt64():X}  dpi={GetDpiScaleY():0.00}");
     }
 
     private void EnsureOwnerHook()
@@ -388,6 +407,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _mediaPlayer.PlaybackSession.NaturalVideoHeight,
                 _pixelWidth,
                 _pixelHeight + extraBottomPx);
+            _lastSurfaceSize = surfaceSize;
             _mediaPlayer.SetSurfaceSize(surfaceSize);
         }
     }
@@ -411,7 +431,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
         catch (Exception ex)
         {
-            Safe.Ignore(ex, "CompositionVideoBackdropHost.TrySetPlaybackState");
+            VideoWallpaperLog.Warn("CompHost", "PlayState", $"c{_loadGeneration}  play={play} failed", ex);
         }
     }
 
@@ -562,10 +582,22 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private void OnMediaPlayerOpened(MediaPlayer sender, object args)
     {
         int gen = _loadGeneration;
+        uint naturalW = sender.PlaybackSession.NaturalVideoWidth;
+        uint naturalH = sender.PlaybackSession.NaturalVideoHeight;
+        TimeSpan dur = sender.PlaybackSession.NaturalDuration;
+        bool canSeek = sender.PlaybackSession.CanSeek;
+        string durText = (!canSeek || dur <= TimeSpan.Zero || dur >= TimeSpan.FromDays(1))
+            ? "live"
+            : dur.ToString(dur.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture);
+        double elapsedMs = _sourceSetTimestamp > 0
+            ? Stopwatch.GetElapsedTime(_sourceSetTimestamp).TotalMilliseconds
+            : 0.0;
+
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
             if (_isDisposed || !_isActive || gen != _loadGeneration || _videoVisual == null || _compositor == null)
             {
+                VideoWallpaperLog.Info("Playback", "Ignored", $"c{gen} MediaOpened ignored (disposed={_isDisposed}  active={_isActive}  currentGen={_loadGeneration})");
                 return;
             }
 
@@ -577,16 +609,41 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             fadeIn.InsertKeyFrame(0f, 0f);
             fadeIn.InsertKeyFrame(1f, 1f);
             _videoVisual.StartAnimation("Opacity", fadeIn);
+            VideoWallpaperLog.Info("Playback", "Opened", $"{naturalW}x{naturalH}  surface={_lastSurfaceSize.Width:0}x{_lastSurfaceSize.Height:0}  dur={durText}  seek={canSeek}  {elapsedMs:0}ms");
         }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerOpened");
+    }
+
+    private void OnBufferingStarted(MediaPlaybackSession sender, object args)
+    {
+        Interlocked.Exchange(ref _bufferingStartedTimestamp, Stopwatch.GetTimestamp());
+        VideoWallpaperLog.Warn("Playback", "Buffer", $"c{_loadGeneration} stalled (progress={sender.BufferingProgress * 100:0}%)");
+    }
+
+    private void OnBufferingEnded(MediaPlaybackSession sender, object args)
+    {
+        long startedAt = Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
+        double stallMs = startedAt > 0 ? Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds : 0.0;
+        VideoWallpaperLog.Info("Playback", "Buffer", $"c{_loadGeneration} resumed after {stallMs:0}ms");
     }
 
     private void OnMediaPlayerFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
     {
         int gen = _loadGeneration;
-        string errorMessage = args.ErrorMessage ?? args.ExtendedErrorCode?.Message ?? "MediaPlayer failed";
+        double elapsedMs = _sourceSetTimestamp > 0
+            ? Stopwatch.GetElapsedTime(_sourceSetTimestamp).TotalMilliseconds
+            : 0.0;
+        double bufPct = sender.PlaybackSession.BufferingProgress * 100.0;
+        string hrText = args.ExtendedErrorCode is { } ext ? $"0x{ext.HResult:X8}" : "none";
+        string rawMessage = args.ErrorMessage ?? args.ExtendedErrorCode?.Message ?? "MediaPlayer failed";
+        string errorMessage = $"{args.Error} (hr={hrText}, {elapsedMs:0}ms, buf={bufPct:0}%): {rawMessage}";
+
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
-            if (_isDisposed || gen != _loadGeneration) return;
+            if (_isDisposed || gen != _loadGeneration)
+            {
+                VideoWallpaperLog.Info("Playback", "Ignored", $"c{gen} MediaFailed ignored (disposed={_isDisposed}  currentGen={_loadGeneration})  {errorMessage}");
+                return;
+            }
             string failedPath = CurrentVideoPath ?? string.Empty;
             StopAndHide();
             _onPlaybackFailed?.Invoke(failedPath, errorMessage);
@@ -709,6 +766,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         {
             _mediaPlayer.MediaOpened -= OnMediaPlayerOpened;
             _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
+            _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
+            _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;
             ReleaseMediaSource();
         }
 

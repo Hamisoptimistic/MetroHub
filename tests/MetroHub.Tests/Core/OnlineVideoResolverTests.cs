@@ -123,6 +123,14 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("https://v.example.com/v.mp4", multiUrl.StreamUrl);
         Assert.Equal("Ambient Loop", multiUrl.Title);
 
+        OnlineVideoResolution? withMeta = OnlineVideoResolver.ParseYtDlpOutput(
+            "Live Stream\nMETA:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True\nhttps://stream.example.com/live.m3u8\n",
+            "twitch.tv");
+        Assert.NotNull(withMeta);
+        Assert.Equal("Live Stream", withMeta.Title);
+        Assert.Equal("https://stream.example.com/live.m3u8", withMeta.StreamUrl);
+        Assert.Equal("vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True", withMeta.StreamMeta);
+
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput("ERROR: Video unavailable", "example.com"));
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(string.Empty, "example.com"));
     }

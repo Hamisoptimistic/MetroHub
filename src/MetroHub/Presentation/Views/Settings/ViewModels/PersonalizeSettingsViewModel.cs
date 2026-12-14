@@ -350,6 +350,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         CancellationToken ct = cts.Token;
         _onlineVideoCts = cts;
 
+        int sid = VideoWallpaperLog.NextId();
         HasOnlineVideoError = false;
         OnlineVideoStatusText = "Loading...";
         IsResolvingOnlineVideo = true;
@@ -358,6 +359,8 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         {
             int maxHeight = SelectedOnlineVideoQuality?.MaxHeight
                 ?? BackdropCatalog.NormalizeOnlineVideoHeight(_settingsService.Current.OnlineVideoMaxHeight);
+            VideoWallpaperLog.Section($"UI Search #{sid} (OnlineVideo)");
+            VideoWallpaperLog.Info("UI", "Search", $"url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}  maxHeight={maxHeight}");
 
             void OnStatus(string status)
             {
@@ -409,12 +412,15 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
             HasOnlineVideoError = false;
             OnlineVideoStatusText = string.Empty;
 
+            VideoWallpaperLog.Info("UI", "Applied", $"title=\"{effectiveTitle}\"  backdropChanged={backdropChanged}");
+
             _settingsService.NotifyChanged(backdropChanged
                 ? nameof(AppSettings.BackdropType)
                 : nameof(AppSettings.OnlineVideoUrl));
         }
         catch (OperationCanceledException)
         {
+            VideoWallpaperLog.Info("UI", "Cancel", $"Search #{sid} cancelled");
             if (ReferenceEquals(_onlineVideoCts, cts))
             {
                 HasOnlineVideoError = false;
@@ -423,7 +429,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "PersonalizeSettingsViewModel.SearchOnlineVideo");
+            VideoWallpaperLog.Error(ex, "PersonalizeSettingsViewModel.SearchOnlineVideo", "UI", "Failed", $"Search #{sid}  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
             if (!ct.IsCancellationRequested && ReferenceEquals(_onlineVideoCts, cts))
             {
                 HasOnlineVideoError = true;
@@ -456,6 +462,9 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         current.BackdropType = "OnlineVideo";
         SelectBackdropModeSilently("OnlineVideo");
         UpdateActiveHistoryMarkers(row.Url);
+
+        VideoWallpaperLog.Section("History Select (OnlineVideo)");
+        VideoWallpaperLog.Info("UI", "History", $"url={VideoWallpaperLog.SummarizeUrl(row.Url)}  backdropChanged={backdropChanged}");
 
         _settingsService.NotifyChanged(backdropChanged
             ? nameof(AppSettings.BackdropType)

@@ -690,11 +690,17 @@ public sealed class BackdropManager : IDisposable
                 _dailyWallpaperUpToDate = false;
                 if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
                 {
+                    VideoWallpaperLog.Section($"Backdrop Load (g{currentGen} · OnlineVideo)");
+                    VideoWallpaperLog.Info("Backdrop", "Start", $"url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  quality={settings.OnlineVideoMaxHeight}p  overlay={settings.WallpaperOverlayEffect}");
                     OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
                         .ResolveAsync(settings.OnlineVideoUrl, settings.OnlineVideoMaxHeight, null, ct)
                         .ConfigureAwait(true);
 
-                    if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
+                    if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration)
+                    {
+                        VideoWallpaperLog.Info("Backdrop", "Discard", $"g{currentGen} discarded (cancelled={ct.IsCancellationRequested}  activeGen={_wallpaperLoadGeneration})");
+                        return;
+                    }
 
                     SyncOnlineVideoHistoryTitle(settings, settings.OnlineVideoUrl, resolved.Title);
                     OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () =>
@@ -710,6 +716,10 @@ public sealed class BackdropManager : IDisposable
                         }
                     });
                     videoSource = resolved.StreamUrl;
+                }
+                else
+                {
+                    VideoWallpaperLog.Warn("Backdrop", "Empty", $"g{currentGen} OnlineVideo active but OnlineVideoUrl is empty");
                 }
             }
             else
@@ -791,17 +801,32 @@ public sealed class BackdropManager : IDisposable
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
             Safe.Ignore(ex, "BackdropManager.UpdateWallpaperDisplayAsync");
+            if (IsOnlineVideoBackdrop(backdropType))
+            {
+                VideoWallpaperLog.Info("Backdrop", "Cancel", $"g{currentGen} OnlineVideo load cancelled");
+            }
             return;
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "BackdropManager.UpdateWallpaperDisplayAsync");
+            if (IsOnlineVideoBackdrop(backdropType) || DailyWallpaperService.IsVideoWallpaper(settings.CustomWallpaperPath))
+            {
+                VideoWallpaperLog.Error(ex, "BackdropManager.UpdateWallpaperDisplayAsync", "Backdrop", "Failed", $"g{currentGen}  backdrop={backdropType}");
+            }
+            else
+            {
+                Safe.Log(ex, "BackdropManager.UpdateWallpaperDisplayAsync");
+            }
             lastError ??= ex.Message;
         }
 
         if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration) return;
 
         // Fallback to dark background if no image or video could be loaded
+        if (IsOnlineVideoBackdrop(backdropType))
+        {
+            VideoWallpaperLog.Warn("Backdrop", "Fallback", $"g{currentGen} falling back to dark background  lastError={lastError ?? "none"}");
+        }
         if (IsSlideshowBackdrop(backdropType) && !string.IsNullOrEmpty(settings.SlideshowCurrentPath))
         {
             settings.SlideshowCurrentPath = null;
@@ -1333,15 +1358,31 @@ public sealed class BackdropManager : IDisposable
 
     private bool ActivateVideoWallpaper(string videoSource, AppSettings settings, bool showToastOnError)
     {
+        if (!IsOnlineVideoBackdrop(settings.BackdropType))
+        {
+            VideoWallpaperLog.Section("Backdrop Load (Local Video)");
+            string fileMeta = File.Exists(videoSource)
+                ? $"  size={(new FileInfo(videoSource).Length / (1024.0 * 1024.0)):0.1}MB  ext={Path.GetExtension(videoSource)}"
+                : string.Empty;
+            VideoWallpaperLog.Info("Backdrop", "Local", $"file={VideoWallpaperLog.SummarizeUrl(videoSource)}{fileMeta}");
+        }
+
         DetachShader();
         if (TryActivateVideoWallpaper(videoSource, settings))
         {
+            VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
         }
         if (_wallpaperVideo == null || _customWallpaperHost == null)
         {
+            VideoWallpaperLog.Warn("Route", "NoHost", $"source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             return false;
         }
+
+        string fallbackReason = MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect)
+            ? $"overlay:{settings.WallpaperOverlayEffect}"
+            : "CompositionFailed";
+        VideoWallpaperLog.Info("Route", "Fallback", $"host=WpfMediaElement  reason={fallbackReason}  source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
 
         // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
         _compositionVideoHost?.StopAndHide();
@@ -1377,7 +1418,7 @@ public sealed class BackdropManager : IDisposable
         }
         catch (Exception ex)
         {
-            Safe.Log(ex, "BackdropManager.LoadWallpaperVideo");
+            VideoWallpaperLog.Error(ex, "BackdropManager.LoadWallpaperVideo", "Route", "Failed", $"WpfMediaElement failed  source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             _currentLoadedWallpaperPath = null;
             TeardownWallpaperVideo();
             if (showToastOnError)
@@ -1450,7 +1491,13 @@ public sealed class BackdropManager : IDisposable
 
     public void HandleVideoPlaybackFailed(string failedPath, string errorMessage)
     {
-        Safe.Log(new InvalidOperationException(errorMessage), "BackdropManager.CompositionVideoFailed");
+        VideoWallpaperLog.Error(
+            new InvalidOperationException(errorMessage),
+            "BackdropManager.CompositionVideoFailed",
+            "Playback",
+            "Failed",
+            errorMessage,
+            $"source={VideoWallpaperLog.SummarizeUrl(failedPath)}");
         _currentLoadedWallpaperPath = null;
         TeardownWallpaperVideo();
 
@@ -1465,8 +1512,13 @@ public sealed class BackdropManager : IDisposable
             if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) &&
                 TryConsumeOnlineVideoRetry(settings.OnlineVideoUrl, DateTime.UtcNow))
             {
+                VideoWallpaperLog.Info("Playback", "Retry", $"retrying OnlineVideo  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
                 OnlineVideoResolver.Instance.Invalidate(settings.OnlineVideoUrl);
                 ApplyConfiguredBackdrop(force: true);
+            }
+            else
+            {
+                VideoWallpaperLog.Warn("Playback", "Retry", $"skipped (cooldown/already retried)  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
             }
             return;
         }

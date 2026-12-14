@@ -13,7 +13,7 @@ using MetroHub.Presentation.Controllers;
 
 namespace MetroHub.Core.Services;
 
-public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect);
+public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -67,13 +67,16 @@ public sealed class OnlineVideoResolver
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        int rid = VideoWallpaperLog.NextId();
         if (!TryParseHttpUri(url, out string trimmedUrl, out Uri? uri))
         {
+            VideoWallpaperLog.Warn("Resolve", "Invalid", $"url={VideoWallpaperLog.SummarizeUrl(url)}");
             throw new ArgumentException("Enter a valid HTTP or HTTPS video URL.", nameof(url));
         }
 
         if (IsDirectMediaUrl(trimmedUrl))
         {
+            VideoWallpaperLog.Info("Resolve", "Direct", $"r{rid}  stream={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
             return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true);
         }
 
@@ -81,6 +84,7 @@ public sealed class OnlineVideoResolver
         var key = new CacheKey(trimmedUrl, normalizedHeight);
         if (_cache.TryGetValue(key, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
         {
+            VideoWallpaperLog.Info("Resolve", "Cache", $"r{rid}  HIT ({normalizedHeight}p)  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
             return cached.Resolution;
         }
 
@@ -88,13 +92,33 @@ public sealed class OnlineVideoResolver
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke("Loading...");
 
+        VideoWallpaperLog.Info("Resolve", "yt-dlp", $"r{rid}  started (height={normalizedHeight})  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
+        var sw = Stopwatch.StartNew();
         ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl, normalizedHeight);
-        var (exitCode, stdout, stderr) = _processRunner is not null
-            ? await _processRunner(psi, ct).ConfigureAwait(false)
-            : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
+        int exitCode;
+        string stdout;
+        string stderr;
+        try
+        {
+            (exitCode, stdout, stderr) = _processRunner is not null
+                ? await _processRunner(psi, ct).ConfigureAwait(false)
+                : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            VideoWallpaperLog.Info("Resolve", "Cancel", $"r{rid}  cancelled after {sw.ElapsedMilliseconds}ms");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            VideoWallpaperLog.Error(ex, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp execution failed after {sw.ElapsedMilliseconds}ms");
+            throw;
+        }
 
         if (exitCode != 0)
         {
+            string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
+            VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
             string detail = FirstNonEmptyLine(stderr);
             throw new InvalidOperationException(string.IsNullOrEmpty(detail)
                 ? $"Video resolution failed (exit code {exitCode.ToString(CultureInfo.InvariantCulture)})."
@@ -104,9 +128,16 @@ public sealed class OnlineVideoResolver
         OnlineVideoResolution? resolved = ParseYtDlpOutput(stdout, uri!.Host);
         if (resolved is null)
         {
+            VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  parse failed  exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stdout={stdout.Trim()}", $"stderr={stderr.Trim()}");
             throw new InvalidOperationException("No playable video stream was found for this URL.");
         }
 
+        VideoWallpaperLog.Info(
+            "Resolve",
+            "OK",
+            $"r{rid}  {sw.ElapsedMilliseconds}ms  title=\"{resolved.Title}\"",
+            $"stream={VideoWallpaperLog.SummarizeUrl(resolved.StreamUrl)}",
+            resolved.StreamMeta is not null ? $"meta={resolved.StreamMeta}" : null);
         _cache[key] = new CacheEntry(resolved, DateTime.UtcNow.Add(CacheTtl));
         return resolved;
     }
@@ -172,6 +203,7 @@ public sealed class OnlineVideoResolver
                     ? await _processRunner(psi, CancellationToken.None).ConfigureAwait(false)
                     : await RunProcessAsync(psi, TimeSpan.FromSeconds(60), CancellationToken.None).ConfigureAwait(false);
 
+                VideoWallpaperLog.Info("Helper", "Update", $"yt-dlp self-update exit={exitCode}");
                 if (exitCode == 0)
                 {
                     settings.YtDlpLastUpdatedUtc = DateTime.UtcNow;
@@ -187,7 +219,7 @@ public sealed class OnlineVideoResolver
             }
             catch (Exception ex)
             {
-                Safe.Log(ex, "OnlineVideoResolver.SelfUpdate");
+                VideoWallpaperLog.Error(ex, "OnlineVideoResolver.SelfUpdate", "Helper", "Update", "yt-dlp self-update failed");
             }
             finally
             {
@@ -212,6 +244,7 @@ public sealed class OnlineVideoResolver
             }
 
             statusCallback?.Invoke("Setting up...");
+            VideoWallpaperLog.Info("Helper", "Download", "yt-dlp.exe missing; downloading latest release");
             Directory.CreateDirectory(AppPaths.ToolsDir);
 
             string id = Guid.NewGuid().ToString("N");
@@ -227,10 +260,12 @@ public sealed class OnlineVideoResolver
                 string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
                 if (!VerifySha256Sums(sums, tempExe))
                 {
+                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.EnsureHelperAsync", "Helper", "Verify", "yt-dlp.exe SHA-256 verification failed");
                     throw new InvalidOperationException("yt-dlp download failed checksum verification.");
                 }
 
                 File.Move(tempExe, AppPaths.YtDlpExePath, overwrite: true);
+                VideoWallpaperLog.Info("Helper", "Ready", $"yt-dlp.exe verified at {AppPaths.YtDlpExePath}");
             }
             finally
             {
@@ -279,6 +314,8 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--ignore-config");
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("%(title)s");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("META:vcodec=%(vcodec)s acodec=%(acodec)s %(width)sx%(height)s@%(fps)s proto=%(protocol)s ext=%(ext)s live=%(is_live)s");
         psi.ArgumentList.Add("--get-url");
         psi.ArgumentList.Add("-S");
         psi.ArgumentList.Add(BuildFormatSort(normalizedHeight));
@@ -408,9 +445,14 @@ public sealed class OnlineVideoResolver
 
         string? title = null;
         string? streamUrl = null;
+        string? streamMeta = null;
         foreach (string line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (TryParseHttpUri(line, out string validUrl, out _))
+            if (line.StartsWith("META:", StringComparison.Ordinal))
+            {
+                streamMeta ??= line["META:".Length..].Trim();
+            }
+            else if (TryParseHttpUri(line, out string validUrl, out _))
             {
                 streamUrl ??= validUrl;
             }
@@ -428,7 +470,7 @@ public sealed class OnlineVideoResolver
         string effectiveTitle = !string.IsNullOrWhiteSpace(title)
             ? title
             : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
-        return new OnlineVideoResolution(streamUrl, effectiveTitle, IsDirect: false);
+        return new OnlineVideoResolution(streamUrl, effectiveTitle, IsDirect: false, streamMeta);
     }
 
     private static bool HasHelperBinary()

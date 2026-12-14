@@ -341,4 +341,38 @@ public class VideoWallpaperTests
             if (File.Exists(tempVideo)) File.Delete(tempVideo);
         }
     }
+
+    [Theory]
+    [InlineData(null, "(empty)")]
+    [InlineData("   ", "(empty)")]
+    [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")]
+    [InlineData(@"C:\Videos\loop.mp4", @"C:\Videos\loop.mp4")]
+    public void VideoWallpaperLog_SummarizeUrl_FormatsStandardInputs(string? input, string expected)
+    {
+        Assert.Equal(expected, VideoWallpaperLog.SummarizeUrl(input));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_SummarizeUrl_TruncatesLongPathsAndQueries()
+    {
+        string longQueryUrl = "https://cdn.example.com/videoplayback?" + new string('a', 100);
+        Assert.Equal("https://cdn.example.com/videoplayback?[query]", VideoWallpaperLog.SummarizeUrl(longQueryUrl));
+
+        string longPathUrl = "https://aps31.playlist.ttvnw.net/v1/playlist/" + new string('x', 80) + "w5RA.m3u8";
+        Assert.Equal("https://aps31.playlist.ttvnw.net/v1/playlist/xxxxx...xxxxxxxw5RA.m3u8", VideoWallpaperLog.SummarizeUrl(longPathUrl));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_InfoAndShutdown_WritesAlignedEntryToLogFile()
+    {
+        string marker = "test_video_log_" + Guid.NewGuid().ToString("N");
+        VideoWallpaperLog.Section("Test Session");
+        VideoWallpaperLog.Info("Resolve", "OK", marker, "meta=vcodec=avc1");
+        VideoWallpaperLog.Shutdown();
+
+        Assert.True(File.Exists(VideoWallpaperLog.LogFilePath));
+        string content = File.ReadAllText(VideoWallpaperLog.LogFilePath);
+        Assert.Contains("Resolve    OK       " + marker, content);
+        Assert.Contains(new string(' ', 38) + "meta=vcodec=avc1", content);
+    }
 }
