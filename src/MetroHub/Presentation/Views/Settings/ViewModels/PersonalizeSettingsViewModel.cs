@@ -410,7 +410,10 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
 
             OnlineVideoInputUrl = string.Empty;
             HasOnlineVideoError = false;
-            OnlineVideoStatusText = string.Empty;
+            OnlineVideoStatusText = OnlineVideoResolver.FormatResolutionNotice(
+                maxHeight,
+                resolved,
+                HardwareVideoCapabilities.Current);
 
             VideoWallpaperLog.Info("UI", "Applied", $"title=\"{effectiveTitle}\"  backdropChanged={backdropChanged}");
 
@@ -724,6 +727,10 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject, IDi
         if (_settingsService.Current.OnlineVideoMaxHeight == value.MaxHeight) return;
 
         _settingsService.Current.OnlineVideoMaxHeight = value.MaxHeight;
+        if (!HasOnlineVideoError && !IsResolvingOnlineVideo)
+        {
+            OnlineVideoStatusText = string.Empty;
+        }
         _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
     }
 

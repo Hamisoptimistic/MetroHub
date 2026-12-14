@@ -464,14 +464,14 @@ public class PersonalizeSettingsViewModelTests
             using var fallbackVm = new PersonalizeSettingsViewModel();
             Assert.Equal(3, fallbackVm.OnlineVideoQualities.Count);
             Assert.Equal(1080, fallbackVm.SelectedOnlineVideoQuality.MaxHeight);
-            Assert.Equal("1080p 60fps (Default)", fallbackVm.SelectedOnlineVideoQuality.Label);
+            Assert.Equal("1080p", fallbackVm.SelectedOnlineVideoQuality.Label);
 
             current.OnlineVideoMaxHeight = 1440;
             using var vm = new PersonalizeSettingsViewModel();
             Assert.Equal(1440, vm.SelectedOnlineVideoQuality.MaxHeight);
-            Assert.Equal("2K (1440p)", vm.SelectedOnlineVideoQuality.Label);
+            Assert.Equal("1440p", vm.SelectedOnlineVideoQuality.Label);
 
-            vm.SelectedOnlineVideoQuality = new OnlineVideoQualityOption(2160, "4K (2160p)");
+            vm.SelectedOnlineVideoQuality = new OnlineVideoQualityOption(2160, "4K");
             Assert.Equal(2160, current.OnlineVideoMaxHeight);
             Assert.Equal(nameof(AppSettings.OnlineVideoMaxHeight), lastChanged);
         }

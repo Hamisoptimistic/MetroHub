@@ -63,14 +63,44 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1080, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(1440, "res:1440,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(2160, "res:2160,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(720, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(0, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    public void BuildFormatSort_NormalizesHeightAndBuildsExpectedSortOrder(int height, string expectedSort)
+    [InlineData(1080, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(1440, true, "res:1440,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(2160, true, "res:2160,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(720, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(0, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(1080, false, "res:1080,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
+    [InlineData(2160, false, "res:2160,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
+    public void BuildFormatSort_NormalizesHeightAndBuildsExpectedSortOrder(int height, bool canHwAv1, string expectedSort)
     {
-        Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height));
+        var caps = new HardwareVideoCapabilities(
+            HwAv1: canHwAv1,
+            MfAv1: canHwAv1,
+            HwHevc: true,
+            MfHevc: true,
+            HwVp9: true);
+        Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height, caps));
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false,
+        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best")]
+    [InlineData(false, false, true, true,
+        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+    [InlineData(true, false, true, true,
+        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+    [InlineData(true, true, true, true,
+        "best[protocol^=m3u8][vcodec!^=vp]/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
+    public void BuildFormatSelector_ExcludesUnsupportedCodecsAndPrioritizesChunkedHls(
+        bool hwAv1, bool mfAv1, bool hwHevc, bool mfHevc, string expectedSelector)
+    {
+        var caps = new HardwareVideoCapabilities(hwAv1, mfAv1, hwHevc, mfHevc, HwVp9: true);
+        string actual = OnlineVideoResolver.BuildFormatSelector(caps);
+
+        Assert.Equal(expectedSelector, actual);
+        Assert.Contains("[vcodec!^=vp]", actual, StringComparison.Ordinal);
+        Assert.True(
+            actual.IndexOf("bestvideo[protocol^=m3u8]", StringComparison.Ordinal) <
+            actual.IndexOf("bestvideo[vcodec", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -195,14 +225,43 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Contains(BackdropCatalog.Modes, m => m.BackdropType == "OnlineVideo" && m.Label == "Online Video");
 
         Assert.Equal(3, BackdropCatalog.OnlineVideoQualities.Count);
-        Assert.Equal(new OnlineVideoQualityOption(1080, "1080p 60fps (Default)"), BackdropCatalog.OnlineVideoQualities[0]);
-        Assert.Equal(new OnlineVideoQualityOption(1440, "2K (1440p)"), BackdropCatalog.OnlineVideoQualities[1]);
-        Assert.Equal(new OnlineVideoQualityOption(2160, "4K (2160p)"), BackdropCatalog.OnlineVideoQualities[2]);
+        Assert.Equal(new OnlineVideoQualityOption(1080, "1080p"), BackdropCatalog.OnlineVideoQualities[0]);
+        Assert.Equal(new OnlineVideoQualityOption(1440, "1440p"), BackdropCatalog.OnlineVideoQualities[1]);
+        Assert.Equal(new OnlineVideoQualityOption(2160, "4K"), BackdropCatalog.OnlineVideoQualities[2]);
 
         Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(1080));
         Assert.Equal(1440, BackdropCatalog.NormalizeOnlineVideoHeight(1440));
         Assert.Equal(2160, BackdropCatalog.NormalizeOnlineVideoHeight(2160));
         Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(720));
         Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(0));
+    }
+
+    [Theory]
+    [InlineData("vcodec=avc1.64002A acodec=mp4a 1920x1080@60 proto=m3u8_native", 1080)]
+    [InlineData("vcodec=h26x acodec=none 1280x720@30", 720)]
+    [InlineData("vcodec=hev1 3840x2160", 2160)]
+    [InlineData(null, null)]
+    [InlineData("vcodec=avc1 proto=m3u8", null)]
+    public void TryParseResolvedHeight_ExtractsVideoHeightSafely(string? streamMeta, int? expected)
+    {
+        Assert.Equal(expected, OnlineVideoResolver.TryParseResolvedHeight(streamMeta));
+    }
+
+    [Theory]
+    [InlineData(2160, "vcodec=avc1 1920x1080@60", false, "Playing 1080p (highest GPU-supported stream)")]
+    [InlineData(2160, "vcodec=av01 1920x1080@60", true, "Playing 1080p (highest available)")]
+    [InlineData(2160, "vcodec=avc1 1280x720@30", false, "Playing 720p (highest available)")]
+    [InlineData(2160, "vcodec=hev1 3840x2160@60", false, "")]
+    [InlineData(1080, "vcodec=avc1 1920x1080@60", false, "")]
+    [InlineData(2160, null, false, "")]
+    public void FormatResolutionNotice_ReportsOnlyActualDowngrades(
+        int requestedMaxHeight,
+        string? streamMeta,
+        bool canHwAv1,
+        string expectedNotice)
+    {
+        var caps = new HardwareVideoCapabilities(canHwAv1, canHwAv1, true, true, true);
+        var resolved = new OnlineVideoResolution("https://stream.example.com/v.m3u8", "Video", IsDirect: false, streamMeta);
+        Assert.Equal(expectedNotice, OnlineVideoResolver.FormatResolutionNotice(requestedMaxHeight, resolved, caps));
     }
 }

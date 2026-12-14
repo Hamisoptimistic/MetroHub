@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -73,6 +74,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private long _sourceSetTimestamp;
     private long _bufferingStartedTimestamp;
     private Windows.Foundation.Size _lastSurfaceSize;
+    private CancellationTokenSource? _openWatchdogCts;
     private bool _hasModifiedOwnerStyles;
     private int _savedOwnerCaptionBits;
     private int _savedOwnerWindowEdgeBit;
@@ -140,6 +142,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
             bool backdropVisible = backdropHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(backdropHwnd);
             MediaPlaybackState state = _mediaPlayer?.PlaybackSession.PlaybackState ?? MediaPlaybackState.None;
+            ArmOpenWatchdog(_loadGeneration, path);
             VideoWallpaperLog.Info("CompHost", "Open", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}  ownerVis={ownerVisible}  backdropVis={backdropVisible}  state={state}  dim={_dimOpacity:0.00}  parallax={_parallaxEnabled}");
             return true;
         }
@@ -236,6 +239,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _isActive = false;
         _isPausedByHost = false;
         CurrentVideoPath = null;
+        CancelOpenWatchdog();
         HideBackdropWindow();
         ReleaseMediaSource();
         RestoreOwnerGlassStyles();
@@ -438,6 +442,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private void HideAndPause()
     {
         _isActive = false;
+        CancelOpenWatchdog();
         TrySetPlaybackState(play: false);
         HideBackdropWindow();
     }
@@ -595,6 +600,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
+            CancelOpenWatchdog();
             if (_isDisposed || !_isActive || gen != _loadGeneration || _videoVisual == null || _compositor == null)
             {
                 VideoWallpaperLog.Info("Playback", "Ignored", $"c{gen} MediaOpened ignored (disposed={_isDisposed}  active={_isActive}  currentGen={_loadGeneration})");
@@ -639,6 +645,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
+            CancelOpenWatchdog();
             if (_isDisposed || gen != _loadGeneration)
             {
                 VideoWallpaperLog.Info("Playback", "Ignored", $"c{gen} MediaFailed ignored (disposed={_isDisposed}  currentGen={_loadGeneration})  {errorMessage}");
@@ -751,6 +758,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _loadGeneration++;
         _isActive = false;
         CurrentVideoPath = null;
+        CancelOpenWatchdog();
 
         if (_ownerHwndSource != null)
         {
@@ -812,5 +820,47 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _backdropHwndSource.Dispose();
             _backdropHwndSource = null;
         }
+    }
+
+    private void ArmOpenWatchdog(int gen, string path)
+    {
+        CancelOpenWatchdog();
+        var cts = new CancellationTokenSource();
+        _openWatchdogCts = cts;
+        CancellationToken token = cts.Token;
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(6), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (_isDisposed || token.IsCancellationRequested) return;
+            _ownerWindow.Dispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposed || !_isActive || gen != _loadGeneration || _videoVisual is null || _videoVisual.Opacity > 0f)
+                {
+                    return;
+                }
+
+                MediaPlaybackState state = _mediaPlayer?.PlaybackSession.PlaybackState ?? MediaPlaybackState.None;
+                double bufPct = (_mediaPlayer?.PlaybackSession.BufferingProgress ?? 0.0) * 100.0;
+                VideoWallpaperLog.Warn("Playback", "Stall", $"c{gen} still waiting for MediaOpened after 6000ms (state={state}, buf={bufPct:0}%)  source={VideoWallpaperLog.SummarizeUrl(path)}");
+            }).FireAndForget("CompositionVideoBackdropHost.OpenWatchdog");
+        }, token).FireAndForget("CompositionVideoBackdropHost.OpenWatchdogTimer");
+    }
+
+    private void CancelOpenWatchdog()
+    {
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _openWatchdogCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch { /* Best-effort cancel. */ }
+        cts.Dispose();
     }
 }

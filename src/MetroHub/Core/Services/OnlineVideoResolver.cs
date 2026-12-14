@@ -317,10 +317,11 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("META:vcodec=%(vcodec)s acodec=%(acodec)s %(width)sx%(height)s@%(fps)s proto=%(protocol)s ext=%(ext)s live=%(is_live)s");
         psi.ArgumentList.Add("--get-url");
+        HardwareVideoCapabilities caps = HardwareVideoCapabilities.Current;
         psi.ArgumentList.Add("-S");
-        psi.ArgumentList.Add(BuildFormatSort(normalizedHeight));
+        psi.ArgumentList.Add(BuildFormatSort(normalizedHeight, caps));
         psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("best[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best");
+        psi.ArgumentList.Add(BuildFormatSelector(caps));
         psi.ArgumentList.Add(url);
         return psi;
     }
@@ -395,10 +396,30 @@ public sealed class OnlineVideoResolver
         return "Online Video";
     }
 
-    internal static string BuildFormatSort(int maxHeight)
+    internal static string BuildFormatSelector(HardwareVideoCapabilities caps)
+    {
+        string exclusions = "[vcodec!^=vp]";
+        if (!caps.CanHardwareDecodeAv1)
+        {
+            exclusions += "[vcodec!^=av01]";
+        }
+        if (!caps.CanHardwareDecodeHevc)
+        {
+            exclusions += "[vcodec!^=hev1][vcodec!^=hvc1]";
+        }
+
+        return $"best[protocol^=m3u8]{exclusions}/bestvideo[protocol^=m3u8]{exclusions}/bestvideo{exclusions}/best{exclusions}/best";
+    }
+
+    internal static string BuildFormatSort(int maxHeight) =>
+        BuildFormatSort(maxHeight, HardwareVideoCapabilities.Current);
+
+    internal static string BuildFormatSort(int maxHeight, HardwareVideoCapabilities caps)
     {
         string h = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight).ToString(CultureInfo.InvariantCulture);
-        return "res:" + h + ",fps:60,proto:m3u8,ext:mp4";
+        return caps.CanHardwareDecodeAv1
+            ? $"res:{h},fps:60,proto:m3u8,ext:mp4"
+            : $"res:{h},vcodec:h264,proto:m3u8,fps:60,ext:mp4";
     }
 
     internal static bool VerifySha256Sums(string? sumsContent, string filePath, string expectedFileName = "yt-dlp.exe")
@@ -471,6 +492,54 @@ public sealed class OnlineVideoResolver
             ? title
             : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
         return new OnlineVideoResolution(streamUrl, effectiveTitle, IsDirect: false, streamMeta);
+    }
+
+    internal static int? TryParseResolvedHeight(string? streamMeta)
+    {
+        if (string.IsNullOrWhiteSpace(streamMeta))
+        {
+            return null;
+        }
+
+        foreach (string token in streamMeta.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int xIndex = token.IndexOf('x', StringComparison.OrdinalIgnoreCase);
+            if (xIndex <= 0)
+            {
+                continue;
+            }
+
+            if (!int.TryParse(token.AsSpan(0, xIndex), NumberStyles.Integer, CultureInfo.InvariantCulture, out int width) || width <= 0)
+            {
+                continue;
+            }
+
+            int atIndex = token.IndexOf('@', xIndex + 1);
+            ReadOnlySpan<char> heightSpan = atIndex > xIndex
+                ? token.AsSpan(xIndex + 1, atIndex - xIndex - 1)
+                : token.AsSpan(xIndex + 1);
+
+            if (int.TryParse(heightSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int height) && height > 0)
+            {
+                return height;
+            }
+        }
+
+        return null;
+    }
+
+    internal static string FormatResolutionNotice(int requestedMaxHeight, OnlineVideoResolution resolved, HardwareVideoCapabilities caps)
+    {
+        int normalizedMax = BackdropCatalog.NormalizeOnlineVideoHeight(requestedMaxHeight);
+        if (TryParseResolvedHeight(resolved.StreamMeta) is not int actualHeight || actualHeight >= normalizedMax)
+        {
+            return string.Empty;
+        }
+
+        string actualLabel = actualHeight == 2160 ? "4K" : $"{actualHeight}p";
+        return !caps.CanHardwareDecodeAv1 && actualHeight >= 1080
+            ? $"Playing {actualLabel} (highest GPU-supported stream)"
+            : $"Playing {actualLabel} (highest available)";
     }
 
     private static bool HasHelperBinary()

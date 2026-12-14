@@ -301,13 +301,13 @@
                         </Grid>
                     </Border>
 
-                    <!-- Video Quality -->
+                    <!-- Max Resolution -->
                     <ui:CardControl Margin="0">
                         <ui:CardControl.Icon>
                             <ui:SymbolIcon Symbol="Video24" FontSize="18" />
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
-                            <TextBlock Text="Video Quality"
+                            <TextBlock Text="Max Resolution"
                                        FontSize="{DynamicResource TypeBodyFontSize}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
