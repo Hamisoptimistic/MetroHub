@@ -63,11 +63,11 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1080, "res:1080,fps:60,vcodec:h264,ext:mp4")]
-    [InlineData(1440, "res:1440,fps:60,vcodec:h264,ext:mp4")]
-    [InlineData(2160, "res:2160,fps:60,vcodec:h264,ext:mp4")]
-    [InlineData(720, "res:1080,fps:60,vcodec:h264,ext:mp4")]
-    [InlineData(0, "res:1080,fps:60,vcodec:h264,ext:mp4")]
+    [InlineData(1080, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(1440, "res:1440,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(2160, "res:2160,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(720, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(0, "res:1080,fps:60,proto:m3u8,ext:mp4")]
     public void BuildFormatSort_NormalizesHeightAndBuildsExpectedSortOrder(int height, string expectedSort)
     {
         Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height));

@@ -254,6 +254,43 @@ public class VideoWallpaperTests
     }
 
     [Fact]
+    public void CompositionVideoHost_StopAndHide_RestoresOriginalCaptionFlags()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var owner = new MetroHub.Presentation.Views.BorderlessFluentWindow
+            {
+                Left = -32000,
+                Top = -32000,
+                Width = 64,
+                Height = 64,
+                ShowActivated = false
+            };
+
+            try
+            {
+                owner.Show();
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+                int initialCaption = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000;
+                int initialEdge = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) & 0x00000100;
+
+                using var host = new CompositionVideoBackdropHost(owner);
+                Assert.True(host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: false, parallaxRatio: 0.0));
+                Assert.Equal(0, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000);
+
+                host.StopAndHide();
+
+                Assert.Equal(initialCaption, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000);
+                Assert.Equal(initialEdge, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) & 0x00000100);
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+    }
+
+    [Fact]
     public void BackdropManager_CachesAndClearsScrollViewer_DuringCompositionVideoLifecycle()
     {
         string tempVideo = Path.Combine(Path.GetTempPath(), $"metrohub_comp_cache_{Guid.NewGuid():N}.mp4");

@@ -67,6 +67,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _syncingPlacement;
     private bool _isDisposed;
     private int _loadGeneration;
+    private bool _hasModifiedOwnerStyles;
+    private int _savedOwnerCaptionBits;
+    private int _savedOwnerWindowEdgeBit;
 
     public CompositionVideoBackdropHost(Window ownerWindow, Action<string, string>? onPlaybackFailed = null)
     {
@@ -219,6 +222,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         CurrentVideoPath = null;
         HideBackdropWindow();
         ReleaseMediaSource();
+        RestoreOwnerGlassStyles();
     }
 
     internal static Windows.UI.Color ComputeScrimColor(double opacity)
@@ -431,13 +435,20 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    private static void EnsureOwnerGlassCompatible(IntPtr ownerHwnd)
+    private void EnsureOwnerGlassCompatible(IntPtr ownerHwnd)
     {
         int style = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_STYLE);
         int exStyle = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE);
         if ((style & WS_CAPTION) == 0 && (exStyle & WS_EX_WINDOWEDGE) == 0)
         {
             return;
+        }
+
+        if (!_hasModifiedOwnerStyles)
+        {
+            _savedOwnerCaptionBits = style & (WS_CAPTION | WS_SYSMENU);
+            _savedOwnerWindowEdgeBit = exStyle & WS_EX_WINDOWEDGE;
+            _hasModifiedOwnerStyles = true;
         }
 
         // FluentWindow/WindowChrome keeps WS_CAPTION and WS_EX_WINDOWEDGE set, which causes
@@ -450,6 +461,41 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         if ((exStyle & WS_EX_WINDOWEDGE) != 0)
         {
             _ = NativeMethods.SetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE, exStyle & ~WS_EX_WINDOWEDGE);
+        }
+
+        NativeMethods.SetWindowPos(
+            ownerHwnd,
+            IntPtr.Zero,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    private void RestoreOwnerGlassStyles()
+    {
+        if (!_hasModifiedOwnerStyles)
+        {
+            return;
+        }
+
+        _hasModifiedOwnerStyles = false;
+        IntPtr ownerHwnd = GetOwnerHwnd();
+        if (ownerHwnd == IntPtr.Zero || !NativeMethods.IsWindow(ownerHwnd))
+        {
+            return;
+        }
+
+        int style = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_STYLE);
+        int restoredStyle = (style & ~(WS_CAPTION | WS_SYSMENU)) | _savedOwnerCaptionBits;
+        if (restoredStyle != style)
+        {
+            _ = NativeMethods.SetWindowLong(ownerHwnd, NativeMethods.GWL_STYLE, restoredStyle);
+        }
+
+        int exStyle = NativeMethods.GetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE);
+        int restoredExStyle = (exStyle & ~WS_EX_WINDOWEDGE) | _savedOwnerWindowEdgeBit;
+        if (restoredExStyle != exStyle)
+        {
+            _ = NativeMethods.SetWindowLong(ownerHwnd, NativeMethods.GWL_EXSTYLE, restoredExStyle);
         }
 
         NativeMethods.SetWindowPos(
@@ -657,6 +703,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _ownerHookedHwnd = IntPtr.Zero;
 
         HideBackdropWindow();
+        RestoreOwnerGlassStyles();
 
         if (_mediaPlayer != null)
         {

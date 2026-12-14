@@ -229,6 +229,45 @@ public sealed class BackdropManager : IDisposable
         ResetOnlineVideoRetryState();
     }
 
+    public void RefreshSystemBackdropIfNeeded()
+    {
+        var settings = _settingsProvider();
+        if (IsWallpaperBackdrop(settings.BackdropType)) return;
+
+        IntPtr hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        ApplySystemBackdrop(hwnd, settings);
+    }
+
+    private void ApplySystemBackdrop(IntPtr hwnd, AppSettings settings)
+    {
+        if (string.Equals(settings.BackdropType, "Acrylic", StringComparison.OrdinalIgnoreCase))
+        {
+            NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW);
+            if (_rootGrid != null)
+            {
+                _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
+            }
+        }
+        else if (string.Equals(settings.BackdropType, "MicaAlt", StringComparison.OrdinalIgnoreCase))
+        {
+            NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TABBEDWINDOW);
+            if (_rootGrid != null)
+            {
+                _rootGrid.Background = System.Windows.Media.Brushes.Transparent;
+            }
+        }
+        else
+        {
+            NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_MAINWINDOW);
+            if (_rootGrid != null)
+            {
+                _rootGrid.Background = System.Windows.Media.Brushes.Transparent;
+            }
+        }
+    }
+
     public void ApplyConfiguredBackdrop(bool force = true)
     {
         var settings = _settingsProvider();
@@ -323,30 +362,7 @@ public sealed class BackdropManager : IDisposable
 
             _currentLoadedWallpaperPath = null;
 
-            if (string.Equals(settings.BackdropType, "Acrylic", StringComparison.OrdinalIgnoreCase))
-            {
-                NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW);
-                if (_rootGrid != null)
-                {
-                    _rootGrid.Background = CreateAcrylicTintBrush(settings.AcrylicOpacity);
-                }
-            }
-            else if (string.Equals(settings.BackdropType, "MicaAlt", StringComparison.OrdinalIgnoreCase))
-            {
-                NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TABBEDWINDOW);
-                if (_rootGrid != null)
-                {
-                    _rootGrid.Background = System.Windows.Media.Brushes.Transparent;
-                }
-            }
-            else
-            {
-                NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_MAINWINDOW);
-                if (_rootGrid != null)
-                {
-                    _rootGrid.Background = System.Windows.Media.Brushes.Transparent;
-                }
-            }
+            ApplySystemBackdrop(hwnd, settings);
         }
 
         _updateMenuChecksAction?.Invoke();

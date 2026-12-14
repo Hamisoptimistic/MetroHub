@@ -1262,6 +1262,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
 
         Show();
         WindowState = WindowState.Normal;
+        BackdropManager.RefreshSystemBackdropIfNeeded();
         Topmost = true;
         ReinstallWinEventHook();
 
