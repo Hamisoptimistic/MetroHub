@@ -280,8 +280,10 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("%(title)s");
         psi.ArgumentList.Add("--get-url");
+        psi.ArgumentList.Add("-S");
+        psi.ArgumentList.Add(BuildFormatSort(normalizedHeight));
         psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add(BuildFormatSelector(normalizedHeight));
+        psi.ArgumentList.Add("best[protocol^=m3u8]/bestvideo/best");
         psi.ArgumentList.Add(url);
         return psi;
     }
@@ -356,10 +358,10 @@ public sealed class OnlineVideoResolver
         return "Online Video";
     }
 
-    internal static string BuildFormatSelector(int maxHeight)
+    internal static string BuildFormatSort(int maxHeight)
     {
         string h = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight).ToString(CultureInfo.InvariantCulture);
-        return "best[height<=" + h + "][fps<=60][protocol^=m3u8]/bestvideo[height<=" + h + "][fps<=60][ext=mp4]/best[height<=" + h + "][fps<=60][ext=mp4]/bestvideo[height<=" + h + "][fps<=60]/best[height<=" + h + "]";
+        return "res:" + h + ",fps:60,vcodec:h264,ext:mp4";
     }
 
     internal static bool VerifySha256Sums(string? sumsContent, string filePath, string expectedFileName = "yt-dlp.exe")
