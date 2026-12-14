@@ -28,9 +28,16 @@ public static class OnlineVideoThumbnailCache
         return Path.Combine(AppPaths.CacheDir, "video_thumbs", $"{hash}.jpg");
     }
 
-    public static async Task<BitmapImage?> GetOrDownloadAsync(
+    public static Task<BitmapImage?> GetOrDownloadAsync(
         string videoUrl,
         string? thumbnailUrl,
+        CancellationToken ct = default) =>
+        GetOrDownloadAsync(videoUrl, thumbnailUrl, httpClient: null, ct);
+
+    internal static async Task<BitmapImage?> GetOrDownloadAsync(
+        string videoUrl,
+        string? thumbnailUrl,
+        HttpClient? httpClient,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(videoUrl))
@@ -67,7 +74,7 @@ public static class OnlineVideoThumbnailCache
                 return null;
             }
 
-            return await DownloadAndCacheAsync(thumbUri!, cachePath, ct).ConfigureAwait(false);
+            return await DownloadAndCacheAsync(thumbUri!, cachePath, httpClient, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -107,14 +114,19 @@ public static class OnlineVideoThumbnailCache
         }
     }
 
-    private static async Task<BitmapImage?> DownloadAndCacheAsync(Uri thumbUri, string cachePath, CancellationToken ct)
+    private static async Task<BitmapImage?> DownloadAndCacheAsync(
+        Uri thumbUri,
+        string cachePath,
+        HttpClient? httpClient,
+        CancellationToken ct)
     {
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(DownloadTimeout);
 
-            using HttpResponseMessage response = await HttpHelper.Client
+            HttpClient client = httpClient ?? HttpHelper.Client;
+            using HttpResponseMessage response = await client
                 .GetAsync(thumbUri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)

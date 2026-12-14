@@ -90,13 +90,11 @@ public sealed class OnlineVideoThumbnailCacheTests : IDisposable
             Content = new ByteArrayContent(pngBytes)
         });
 
-        BitmapImage? downloaded;
-        using (HttpHelper.UseTestClient(new HttpClient(downloadHandler)))
-        {
-            downloaded = await OnlineVideoThumbnailCache.GetOrDownloadAsync(
-                videoUrl,
-                "https://img.example.com/thumb.png");
-        }
+        using var downloadClient = new HttpClient(downloadHandler);
+        BitmapImage? downloaded = await OnlineVideoThumbnailCache.GetOrDownloadAsync(
+            videoUrl,
+            "https://img.example.com/thumb.png",
+            downloadClient);
 
         Assert.NotNull(downloaded);
         Assert.True(downloaded.IsFrozen);
@@ -113,14 +111,12 @@ public sealed class OnlineVideoThumbnailCacheTests : IDisposable
 
         // Subsequent call must serve from disk cache without needing network/thumbnailUrl.
         var failingHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
-        using (HttpHelper.UseTestClient(new HttpClient(failingHandler)))
-        {
-            BitmapImage? fromDisk = await OnlineVideoThumbnailCache.GetOrDownloadAsync(videoUrl, null);
-            Assert.NotNull(fromDisk);
-            Assert.True(fromDisk.IsFrozen);
-            Assert.Equal(320, fromDisk.PixelWidth);
-            Assert.Equal(180, fromDisk.PixelHeight);
-        }
+        using var failingClient = new HttpClient(failingHandler);
+        BitmapImage? fromDisk = await OnlineVideoThumbnailCache.GetOrDownloadAsync(videoUrl, null, failingClient);
+        Assert.NotNull(fromDisk);
+        Assert.True(fromDisk.IsFrozen);
+        Assert.Equal(320, fromDisk.PixelWidth);
+        Assert.Equal(180, fromDisk.PixelHeight);
     }
 
     [Fact]
@@ -144,23 +140,25 @@ public sealed class OnlineVideoThumbnailCacheTests : IDisposable
         Assert.Null(await OnlineVideoThumbnailCache.GetOrDownloadAsync("https://youtu.be/invalidscheme", "ftp://img.example.com/a.jpg"));
 
         var notFoundHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        using (HttpHelper.UseTestClient(new HttpClient(notFoundHandler)))
+        using (var notFoundClient = new HttpClient(notFoundHandler))
         {
             Assert.Null(await OnlineVideoThumbnailCache.GetOrDownloadAsync(
                 "https://youtu.be/missing404",
-                "https://img.example.com/missing.jpg"));
+                "https://img.example.com/missing.jpg",
+                notFoundClient));
         }
 
         var oversizedHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new ByteArrayContent(new byte[(5 * 1024 * 1024) + 1])
         });
-        using (HttpHelper.UseTestClient(new HttpClient(oversizedHandler)))
+        using (var oversizedClient = new HttpClient(oversizedHandler))
         {
             const string oversizedUrl = "https://youtu.be/oversized";
             Assert.Null(await OnlineVideoThumbnailCache.GetOrDownloadAsync(
                 oversizedUrl,
-                "https://img.example.com/huge.jpg"));
+                "https://img.example.com/huge.jpg",
+                oversizedClient));
             Assert.False(File.Exists(OnlineVideoThumbnailCache.GetCachePath(oversizedUrl)));
         }
     }
