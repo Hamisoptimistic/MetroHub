@@ -82,6 +82,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotResolving))]
+    [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
     private bool _isResolving;
 
     [ObservableProperty]
@@ -90,6 +91,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview))]
+    [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
     private OnlineVideoCardItem? _preview;
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
@@ -97,6 +99,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsNotResolving => !IsResolving;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasPreview => Preview is not null;
+    public bool ShowPreviewCard => IsResolving || HasPreview;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
         : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null)
@@ -121,12 +124,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
-        ClearPreview();
         ErrorText = string.Empty;
 
         string trimmedUrl = InputUrl?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmedUrl))
         {
+            ClearPreview();
             IsResolving = false;
             return;
         }
@@ -137,6 +140,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         int sid = VideoWallpaperLog.NextId();
         IsResolving = true;
+        ClearPreview();
 
         try
         {

@@ -56,6 +56,7 @@ public sealed class BackdropManager : IDisposable
     private static readonly TimeSpan OnlineVideoRetryCooldown = TimeSpan.FromSeconds(20);
     private string? _lastFailedOnlineVideoUrl;
     private DateTime _lastOnlineVideoRetryUtc;
+    private bool _forceOnlineVideo1080Fallback;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -489,11 +490,13 @@ public sealed class BackdropManager : IDisposable
     private void StopWpfWallpaperVideoElement()
     {
         if (_wallpaperVideo == null) return;
+        string? previousUrl = _wallpaperVideo.Source?.OriginalString;
         try { _wallpaperVideo.BeginAnimation(UIElement.OpacityProperty, null); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Opacity"); }
         try { _wallpaperVideo.Effect = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Effect"); }
         try { _wallpaperVideo.Stop(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Stop"); }
         try { _wallpaperVideo.Source = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Source"); }
         try { _wallpaperVideo.Close(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Close"); }
+        CompositionVideoBackdropHost.TryEvictWinInetCache(previousUrl);
         _wallpaperVideo.Visibility = Visibility.Collapsed;
         SyncContentScrollViewerCache();
     }
@@ -690,10 +693,11 @@ public sealed class BackdropManager : IDisposable
                 _dailyWallpaperUpToDate = false;
                 if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
                 {
+                    int requestedHeight = _forceOnlineVideo1080Fallback ? 1080 : settings.OnlineVideoMaxHeight;
                     VideoWallpaperLog.Section($"Backdrop Load (g{currentGen} · OnlineVideo)");
-                    VideoWallpaperLog.Info("Backdrop", "Start", $"url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  quality={settings.OnlineVideoMaxHeight}p  overlay={settings.WallpaperOverlayEffect}");
+                    VideoWallpaperLog.Info("Backdrop", "Start", $"url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  quality={requestedHeight}p  overlay={settings.WallpaperOverlayEffect}");
                     OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
-                        .ResolveAsync(settings.OnlineVideoUrl, settings.OnlineVideoMaxHeight, null, ct)
+                        .ResolveAsync(settings.OnlineVideoUrl, requestedHeight, null, ct)
                         .ConfigureAwait(true);
 
                     if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration)
@@ -1403,10 +1407,15 @@ public sealed class BackdropManager : IDisposable
         try
         {
             _currentLoadedWallpaperPath = videoSource;
+            string? previousUrl = _wallpaperVideo.Source?.OriginalString;
             var uri = new Uri(videoSource, UriKind.Absolute);
             if (!Equals(_wallpaperVideo.Source, uri))
             {
                 _wallpaperVideo.Source = uri;
+                if (!string.Equals(previousUrl, videoSource, StringComparison.OrdinalIgnoreCase))
+                {
+                    CompositionVideoBackdropHost.TryEvictWinInetCache(previousUrl);
+                }
             }
             _wallpaperVideo.Visibility = Visibility.Visible;
             _customWallpaperHost.Visibility = Visibility.Visible;
@@ -1503,6 +1512,7 @@ public sealed class BackdropManager : IDisposable
     {
         _lastFailedOnlineVideoUrl = null;
         _lastOnlineVideoRetryUtc = DateTime.MinValue;
+        _forceOnlineVideo1080Fallback = false;
     }
 
     private void OnCompositionVideoFailed(string failedPath, string errorMessage) =>
@@ -1531,7 +1541,11 @@ public sealed class BackdropManager : IDisposable
             if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) &&
                 TryConsumeOnlineVideoRetry(settings.OnlineVideoUrl, DateTime.UtcNow))
             {
-                VideoWallpaperLog.Info("Playback", "Retry", $"retrying OnlineVideo  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
+                if (BackdropCatalog.NormalizeOnlineVideoHeight(settings.OnlineVideoMaxHeight) > 1080)
+                {
+                    _forceOnlineVideo1080Fallback = true;
+                }
+                VideoWallpaperLog.Info("Playback", "Retry", $"retrying OnlineVideo{( _forceOnlineVideo1080Fallback ? " (1080p fallback)" : string.Empty )}  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
                 OnlineVideoResolver.Instance.Invalidate(settings.OnlineVideoUrl);
                 ApplyConfiguredBackdrop(force: true);
             }

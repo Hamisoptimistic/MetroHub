@@ -251,6 +251,8 @@ public class OnlineVideoDialogViewModelTests
             await firstStarted.Task;
             Assert.True(vm.IsResolving);
             Assert.False(vm.IsNotResolving);
+            Assert.True(vm.ShowPreviewCard);
+            Assert.False(vm.HasPreview);
 
             // Second search cancels the first and fails cleanly with inline error
             vm.InputUrl = "https://youtu.be/fail";
@@ -262,6 +264,7 @@ public class OnlineVideoDialogViewModelTests
             Assert.True(vm.IsNotResolving);
             Assert.True(vm.HasError);
             Assert.False(vm.HasPreview);
+            Assert.False(vm.ShowPreviewCard);
             Assert.Equal("Couldn't play that link. Check the URL and try again.", vm.ErrorText);
             Assert.Equal("https://existing.example.com/video.mp4", current.OnlineVideoUrl);
 
@@ -270,6 +273,7 @@ public class OnlineVideoDialogViewModelTests
             await vm.SearchAsync();
             Assert.False(vm.HasError);
             Assert.True(vm.HasPreview);
+            Assert.True(vm.ShowPreviewCard);
             Assert.Equal("Recovered", vm.Preview!.Title);
 
             // CancelPreviewOrResolve cancels an in-flight resolve and hides preview
@@ -278,6 +282,7 @@ public class OnlineVideoDialogViewModelTests
             await thirdStarted.Task;
             Assert.True(vm.IsResolving);
             Assert.False(vm.HasPreview);
+            Assert.True(vm.ShowPreviewCard);
 
             vm.CancelPreviewOrResolve();
             await thirdTask;
@@ -286,6 +291,7 @@ public class OnlineVideoDialogViewModelTests
             Assert.False(vm.IsResolving);
             Assert.False(vm.HasError);
             Assert.False(vm.HasPreview);
+            Assert.False(vm.ShowPreviewCard);
         }
         finally
         {
@@ -524,6 +530,13 @@ public class OnlineVideoDialogViewModelTests
                 Assert.NotNull(dlg.Template);
                 Assert.NotNull(dlg.Template.FindName("PART_CloseButton", dlg));
 
+                dlg.Measure(new Size(720, 560));
+                dlg.Arrange(new Rect(0, 0, 720, 560));
+                dlg.UpdateLayout();
+
+                // Verify skeleton loading state also measures and arranges cleanly
+                vm.Preview = null;
+                vm.IsResolving = true;
                 dlg.Measure(new Size(720, 560));
                 dlg.Arrange(new Rect(0, 0, 720, 560));
                 dlg.UpdateLayout();

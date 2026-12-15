@@ -69,4 +69,10 @@ public sealed partial class PersonalizePage : UserControl
         OnlineVideoDialog.Show(Window.GetWindow(this));
         vm.RefreshOnlineVideoSummary();
     }
+
+    private void OnEnableWebmClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+        vm.EnableWebmPlayback();
+    }
 }

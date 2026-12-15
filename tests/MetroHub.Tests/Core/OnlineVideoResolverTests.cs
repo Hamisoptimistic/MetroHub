@@ -416,4 +416,90 @@ public sealed class OnlineVideoResolverTests : IDisposable
         var resolved = new OnlineVideoResolution("https://stream.example.com/v.m3u8", "Video", IsDirect: false, streamMeta);
         Assert.Equal(expectedNotice, OnlineVideoResolver.FormatResolutionNotice(requestedMaxHeight, resolved, caps));
     }
+
+    [Theory]
+    [InlineData(1080, false, "res:1080,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
+    [InlineData(1440, false, "res:1440,hdr:sdr,fps:60")]
+    [InlineData(2160, false, "res:2160,hdr:sdr,fps:60")]
+    [InlineData(1080, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
+    [InlineData(2160, true, "res:2160,hdr:sdr,fps:60")]
+    public void BuildFormatSort_WithWebmVp9Ready_SwitchesToSdrResolutionSortAbove1080p(
+        int height,
+        bool canHwAv1,
+        string expectedSort)
+    {
+        var caps = new HardwareVideoCapabilities(
+            HwAv1: canHwAv1,
+            MfAv1: canHwAv1,
+            HwHevc: true,
+            MfHevc: true,
+            HwVp9: true,
+            MfVp9: true,
+            WebmHandlerReady: true);
+        Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height, caps));
+    }
+
+    [Theory]
+    [InlineData(1080, false,
+        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+    [InlineData(1440, false,
+        "bestvideo[height>1080][height<=1440][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=1440][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+    [InlineData(2160, false,
+        "bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+    [InlineData(2160, true,
+        "bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp]/bestvideo[height>1080][height<=2160][ext=mp4][vcodec^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp]/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
+    public void BuildFormatSelector_WithWebmVp9Ready_AllowsWebmVp9Above1080pAndKeepsHlsFallback(
+        int maxHeight,
+        bool canHwAv1,
+        string expectedSelector)
+    {
+        var caps = new HardwareVideoCapabilities(
+            HwAv1: canHwAv1,
+            MfAv1: canHwAv1,
+            HwHevc: true,
+            MfHevc: true,
+            HwVp9: true,
+            MfVp9: true,
+            WebmHandlerReady: true);
+        Assert.Equal(expectedSelector, OnlineVideoResolver.BuildFormatSelector(caps, maxHeight));
+    }
+
+    [Fact]
+    public void HardwareVideoCapabilities_DoNotUseHelpers_DetectAndRemoveClsidCleanly()
+    {
+        string testSubKey = $@"Software\MetroHub_OnlineVideoTest_{Guid.NewGuid():N}";
+        const string clsid = "{1f9a2c18-d89e-463e-b4f4-bb90152acc64}";
+
+        try
+        {
+            Assert.False(HardwareVideoCapabilities.IsClsidBlockedInDoNotUse(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+            Assert.False(HardwareVideoCapabilities.HasByteStreamHandlerInRegistry(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(testSubKey))
+            {
+                key.SetValue(clsid.ToUpperInvariant(), string.Empty);
+            }
+
+            Assert.True(HardwareVideoCapabilities.IsClsidBlockedInDoNotUse(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+            Assert.True(HardwareVideoCapabilities.HasByteStreamHandlerInRegistry(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+            Assert.True(HardwareVideoCapabilities.TryRemoveClsidFromDoNotUse(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+            Assert.False(HardwareVideoCapabilities.IsClsidBlockedInDoNotUse(Microsoft.Win32.Registry.CurrentUser, testSubKey, clsid));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testSubKey, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://rr1---sn.googlevideo.com/videoplayback?itag=315&id=1", "mms://rr1---sn.googlevideo.com:443/videoplayback?itag=315&id=1")]
+    [InlineData("http://cdn.example.com/clip.webm?v=2", "mms://cdn.example.com:80/clip.webm?v=2")]
+    [InlineData("https://manifest.googlevideo.com/api/manifest/hls_playlist/index.m3u8", null)]
+    [InlineData(@"C:\Videos\loop.mp4", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void TryBuildWinInetMmsUrl_NormalizesProgressiveHttpUrlsAndSkipsOthers(string? input, string? expected)
+    {
+        Assert.Equal(expected, CompositionVideoBackdropHost.TryBuildWinInetMmsUrl(input));
+    }
 }

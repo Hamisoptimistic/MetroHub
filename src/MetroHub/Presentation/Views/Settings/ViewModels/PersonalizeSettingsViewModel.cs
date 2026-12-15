@@ -129,10 +129,14 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     private string? _slideshowFolderPath;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowWebmUnblockOption))]
     private OnlineVideoQualityOption _selectedOnlineVideoQuality;
 
     [ObservableProperty]
     private string _activeOnlineVideoTitle = "No video selected";
+
+    [ObservableProperty]
+    private bool _showMediaControlOverlay = true;
 
     public bool IsCustomWallpaperMode =>
         string.Equals(SelectedBackdropMode.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase);
@@ -145,6 +149,9 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 
     public bool IsLiveShaderMode =>
         BackdropManager.IsLiveShader(SelectedBackdropMode.BackdropType);
+
+    public bool ShowWebmUnblockOption =>
+        SelectedOnlineVideoQuality.MaxHeight > 1080 && HardwareVideoCapabilities.NeedsWebmUnblockFor2K4K();
 
     public string SlideshowFolderDisplayName => FormatFolderName(SlideshowFolderPath);
     public bool HasSlideshowFolder => !string.IsNullOrWhiteSpace(SlideshowFolderPath);
@@ -222,6 +229,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
                 OnlineVideoQualities[0]);
 
             _activeOnlineVideoTitle = FormatActiveOnlineVideoTitle(current);
+            _showMediaControlOverlay = current.ShowMediaControlOverlay;
         }
         finally
         {
@@ -494,6 +502,25 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         if (_settingsService.Current.OnlineVideoMaxHeight == value.MaxHeight) return;
 
         _settingsService.Current.OnlineVideoMaxHeight = value.MaxHeight;
+        _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
+    }
+
+    partial void OnShowMediaControlOverlayChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.ShowMediaControlOverlay = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.ShowMediaControlOverlay));
+    }
+
+    public void EnableWebmPlayback()
+    {
+        if (!HardwareVideoCapabilities.TryUnblockWebmByteStreamHandler())
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(ShowWebmUnblockOption));
+        OnlineVideoResolver.Instance.Invalidate();
         _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
     }
 

@@ -524,6 +524,39 @@ public class PersonalizeSettingsViewModelTests
     }
 
     [Fact]
+    public void PersonalizeSettingsViewModel_ShowMediaControlOverlay_DefaultsInitializesAndNotifies()
+    {
+        var defaults = new AppSettings();
+        Assert.True(defaults.ShowMediaControlOverlay);
+
+        var current = SettingsService.Instance.Current;
+        bool original = current.ShowMediaControlOverlay;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.ShowMediaControlOverlay = false;
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.False(vm.ShowMediaControlOverlay);
+
+            vm.ShowMediaControlOverlay = true;
+            Assert.True(current.ShowMediaControlOverlay);
+            Assert.Equal("ShowMediaControlOverlay", lastChanged);
+
+            vm.ShowMediaControlOverlay = false;
+            Assert.False(current.ShowMediaControlOverlay);
+            Assert.Equal("ShowMediaControlOverlay", lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.ShowMediaControlOverlay = original;
+        }
+    }
+
+    [Fact]
     public void PersonalizePage_InitializesOnlineVideoControlsWithoutMissingResources()
     {
         var current = SettingsService.Instance.Current;

@@ -60,6 +60,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private MediaPlayerSurface? _mediaSurface;
     private CompositionSurfaceBrush? _surfaceBrush;
     private MediaSource? _currentMediaSource;
+    private string? _loadedSourcePath;
 
     private int _pixelWidth;
     private int _pixelHeight;
@@ -114,6 +115,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _loadGeneration++;
             _sourceSetTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
+            string? previousPath = _loadedSourcePath;
+            _loadedSourcePath = path;
             CurrentVideoPath = path;
             _isActive = true;
             _isPausedByHost = false;
@@ -133,6 +136,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _mediaPlayer.Source = nextSource;
             }
             previousSource?.Dispose();
+            if (!string.Equals(previousPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                TryEvictWinInetCache(previousPath);
+            }
 
             UpdateVisualLayout(updateSurfaceSize: true);
             SyncPlacementAndVisibility();
@@ -738,6 +745,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     private void ReleaseMediaSource()
     {
+        string? releasedPath = _loadedSourcePath;
+        _loadedSourcePath = null;
+
         if (_mediaPlayer != null)
         {
             try { _mediaPlayer.Pause(); } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.Pause"); }
@@ -749,7 +759,51 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             try { _currentMediaSource.Dispose(); } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.DisposeSource"); }
             _currentMediaSource = null;
         }
+
+        TryEvictWinInetCache(releasedPath);
     }
+
+    internal static string? TryBuildWinInetMmsUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            return null;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return $"mms://{uri.Host}:{uri.Port}{uri.PathAndQuery}";
+    }
+
+    internal static void TryEvictWinInetCache(string? url)
+    {
+        if (TryBuildWinInetMmsUrl(url) is not string mmsUrl)
+        {
+            return;
+        }
+
+        Safe.TryIgnore(() =>
+        {
+            if (!DeleteUrlCacheEntryW(mmsUrl))
+            {
+                _ = DeleteUrlCacheEntryW(url!);
+            }
+        }, "CompositionVideoBackdropHost.TryEvictWinInetCache");
+    }
+
+    [DllImport("wininet.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteUrlCacheEntryW(string lpszUrlName);
 
     public void Dispose()
     {

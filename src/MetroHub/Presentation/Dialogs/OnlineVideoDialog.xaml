@@ -146,6 +146,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -184,23 +185,13 @@
 
                 <Button x:Name="SearchButton"
                         Grid.Column="1"
+                        Content="Search"
                         Style="{DynamicResource AccentButtonStyle}"
                         Height="36"
                         MinWidth="90"
-                        IsEnabled="{Binding IsNotResolving}"
                         Click="OnSearchClick"
                         Margin="8,0,0,0"
-                        VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:ProgressRing Width="14"
-                                         Height="14"
-                                         IsIndeterminate="{Binding IsResolving}"
-                                         Margin="0,0,8,0"
-                                         VerticalAlignment="Center"
-                                         Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock Text="Search" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                        VerticalAlignment="Center" />
             </Grid>
 
             <TextBlock Text="{Binding ErrorText}"
@@ -211,7 +202,7 @@
                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
         </StackPanel>
 
-        <!-- Preview Card -->
+        <!-- Preview Card (Loading Skeleton + Resolved Preview) -->
         <Border Grid.Row="2"
                 Background="{DynamicResource SurfaceGlassBrush}"
                 BorderBrush="{DynamicResource SurfaceBorderBrush}"
@@ -220,8 +211,8 @@
                 Padding="16"
                 Margin="0,0,0,16"
                 SnapsToDevicePixels="True"
-                Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
-            <Grid DataContext="{Binding Preview}">
+                Visibility="{Binding ShowPreviewCard, Converter={StaticResource BoolToVis}}">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="192" />
                     <ColumnDefinition Width="*" />
@@ -230,6 +221,7 @@
                 <Border Grid.Column="0"
                         Width="192"
                         Height="108"
+                        Background="{DynamicResource SurfaceInsetWellBrush}"
                         BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
                         BorderThickness="1"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
@@ -237,9 +229,18 @@
                     <Grid controls:ClipHelper.IsCornerClipped="True"
                           controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                           controls:ClipHelper.BorderThickness="1">
-                        <ContentControl Content="{Binding}"
+                        <ui:SymbolIcon Symbol="Video24"
+                                       FontSize="26"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Opacity="0.6"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
+
+                        <ContentControl Content="{Binding Preview}"
                                         ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
-                                        Focusable="False" />
+                                        Focusable="False"
+                                        Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}" />
                     </Grid>
                 </Border>
 
@@ -249,8 +250,33 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" VerticalAlignment="Top">
-                        <TextBlock Text="{Binding Title}"
+                    <!-- Loading Skeleton -->
+                    <StackPanel Grid.Row="0"
+                                VerticalAlignment="Top"
+                                Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}">
+                        <Border Height="16"
+                                CornerRadius="{DynamicResource ControlCornerRadius}"
+                                Background="{DynamicResource SurfaceGlassBrush}"
+                                Margin="0,2,48,0" />
+                        <Border Height="12"
+                                Width="180"
+                                HorizontalAlignment="Left"
+                                CornerRadius="{DynamicResource ControlCornerRadius}"
+                                Background="{DynamicResource SurfaceGlassSubtleBrush}"
+                                Margin="0,10,0,0" />
+                        <ProgressBar IsIndeterminate="{Binding IsResolving}"
+                                     Height="3"
+                                     Margin="0,16,0,0"
+                                     Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                     Background="{DynamicResource SurfaceGlassSubtleBrush}"
+                                     BorderThickness="0" />
+                    </StackPanel>
+
+                    <!-- Resolved Metadata -->
+                    <StackPanel Grid.Row="0"
+                                VerticalAlignment="Top"
+                                Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding Preview.Title}"
                                    FontSize="{DynamicResource TypeBodyStrongFontSize}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
@@ -261,14 +287,14 @@
                         <StackPanel Orientation="Horizontal"
                                     Margin="0,6,0,0"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Channel}"
+                            <TextBlock Text="{Binding Preview.Channel}"
                                        FontSize="{DynamicResource TypeCaptionFontSize}"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        MaxWidth="280"
                                        VerticalAlignment="Center"
                                        Margin="0,0,8,0"
-                                       Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
+                                       Visibility="{Binding Preview.HasChannel, Converter={StaticResource BoolToVis}}" />
 
                             <Border Padding="6,2"
                                     Background="{DynamicResource SurfaceGlassSubtleBrush}"
@@ -276,8 +302,8 @@
                                     BorderThickness="1"
                                     CornerRadius="{DynamicResource ControlCornerRadius}"
                                     VerticalAlignment="Center"
-                                    Visibility="{Binding HasQuality, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{Binding QualityLabel}"
+                                    Visibility="{Binding Preview.HasQuality, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding Preview.QualityLabel}"
                                            FontSize="11"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -297,14 +323,34 @@
                         <Button Content="Add"
                                 Style="{DynamicResource AccentButtonStyle}"
                                 MinWidth="90"
+                                IsEnabled="{Binding HasPreview}"
                                 Click="OnAddPreviewClick" />
                     </StackPanel>
                 </Grid>
             </Grid>
         </Border>
 
-        <!-- History Grid -->
-        <ScrollViewer Grid.Row="3"
+        <!-- Recent Heading -->
+        <TextBlock Grid.Row="3"
+                   Text="Recent"
+                   FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   Margin="0,0,0,10">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HistoryItems.Count}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
+        <!-- Recent Grid -->
+        <ScrollViewer Grid.Row="4"
                       Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
                       controls:AutoHideScrollBehavior.IsEnabled="True"
                       VerticalScrollBarVisibility="Auto"

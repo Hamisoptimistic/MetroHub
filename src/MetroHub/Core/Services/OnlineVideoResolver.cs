@@ -326,11 +326,11 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s");
         psi.ArgumentList.Add("--get-url");
-        HardwareVideoCapabilities caps = HardwareVideoCapabilities.Current;
+        HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
         psi.ArgumentList.Add("-S");
         psi.ArgumentList.Add(BuildFormatSort(normalizedHeight, caps));
         psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add(BuildFormatSelector(caps));
+        psi.ArgumentList.Add(BuildFormatSelector(caps, normalizedHeight));
         psi.ArgumentList.Add(url);
         return psi;
     }
@@ -405,27 +405,57 @@ public sealed class OnlineVideoResolver
         return "Online Video";
     }
 
-    internal static string BuildFormatSelector(HardwareVideoCapabilities caps)
+    internal static string BuildFormatSelector(HardwareVideoCapabilities caps) =>
+        BuildFormatSelector(caps, maxHeight: 1080);
+
+    internal static string BuildFormatSelector(HardwareVideoCapabilities caps, int maxHeight)
     {
-        string exclusions = "[vcodec!^=vp]";
+        int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
+        string codecExclusions = string.Empty;
         if (!caps.CanHardwareDecodeAv1)
         {
-            exclusions += "[vcodec!^=av01]";
+            codecExclusions += "[vcodec!^=av01]";
         }
         if (!caps.CanHardwareDecodeHevc)
         {
-            exclusions += "[vcodec!^=hev1][vcodec!^=hvc1]";
+            codecExclusions += "[vcodec!^=hev1][vcodec!^=hvc1]";
         }
 
-        return $"best[protocol^=m3u8]{exclusions}/bestvideo[protocol^=m3u8]{exclusions}/bestvideo{exclusions}/best{exclusions}/best";
+        string noVpExclusions = "[vcodec!^=vp]" + codecExclusions;
+        string baseSelector =
+            $"best[protocol^=m3u8]{noVpExclusions}" +
+            $"/bestvideo[protocol^=m3u8]{noVpExclusions}" +
+            $"/bestvideo{noVpExclusions}" +
+            $"/best{noVpExclusions}" +
+            "/best";
+
+        if (normalizedHeight <= 1080 || !caps.CanPlayWebmVp9)
+        {
+            return baseSelector;
+        }
+
+        string h = normalizedHeight.ToString(CultureInfo.InvariantCulture);
+        string av1Hi = caps.CanHardwareDecodeAv1
+            ? $"bestvideo[height>1080][height<={h}][ext=mp4][vcodec^=av01]/"
+            : string.Empty;
+        return
+            $"bestvideo[height>1080][height<={h}][protocol^=m3u8]{noVpExclusions}" +
+            $"/{av1Hi}bestvideo[height>1080][height<={h}][ext=webm][vcodec^=vp]" +
+            $"/{baseSelector}";
     }
 
     internal static string BuildFormatSort(int maxHeight) =>
-        BuildFormatSort(maxHeight, HardwareVideoCapabilities.Current);
+        BuildFormatSort(maxHeight, HardwareVideoCapabilities.GetEffectiveCurrent());
 
     internal static string BuildFormatSort(int maxHeight, HardwareVideoCapabilities caps)
     {
-        string h = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight).ToString(CultureInfo.InvariantCulture);
+        int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
+        string h = normalizedHeight.ToString(CultureInfo.InvariantCulture);
+        if (normalizedHeight > 1080 && caps.CanPlayWebmVp9)
+        {
+            return $"res:{h},hdr:sdr,fps:60";
+        }
+
         return caps.CanHardwareDecodeAv1
             ? $"res:{h},fps:60,proto:m3u8,ext:mp4"
             : $"res:{h},vcodec:h264,proto:m3u8,fps:60,ext:mp4";
