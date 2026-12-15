@@ -49,10 +49,7 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
         <DataTemplate x:Key="OnlineVideoThumbnailTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
-            <Grid Background="{DynamicResource SurfaceInsetWellBrush}"
-                  controls:ClipHelper.IsCornerClipped="True"
-                  controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                  controls:ClipHelper.BorderThickness="0">
+            <Grid Background="{DynamicResource SurfaceInsetWellBrush}">
                 <ui:SymbolIcon Symbol="Video24"
                                FontSize="26"
                                Foreground="{DynamicResource TextSecondaryBrush}"
@@ -93,20 +90,58 @@
                 <Border HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
                         Margin="6"
-                        Padding="5,2"
-                        Background="#CC0D0D11"
+                        Padding="6,3"
+                        Background="#FF000000"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
                         Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Duration}"
                                FontSize="10"
                                FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                               LineHeight="12"
+                               LineStackingStrategy="BlockLineHeight"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Foreground="#FFFFFFFF" />
                 </Border>
             </Grid>
         </DataTemplate>
+
+        <!-- Active Video Sweeping Play Chevrons Capsule (mounted only when IsActive=True) -->
+        <DataTemplate x:Key="ActivePlayingIndicatorTemplate">
+            <Border Margin="6"
+                    Height="20"
+                    Padding="8,0"
+                    CornerRadius="10"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Background="#CC121418"
+                    UseLayoutRounding="False"
+                    SnapsToDevicePixels="False"
+                    IsHitTestVisible="False"
+                    Loaded="OnPlayingIndicatorLoaded"
+                    Unloaded="OnPlayingIndicatorUnloaded">
+                <Border.Resources>
+                    <Style x:Key="PlayingChevronStyle" TargetType="Path">
+                        <Setter Property="Data" Value="M 0,0 L 5,3.5 L 0,7 Z" />
+                        <Setter Property="Width" Value="5" />
+                        <Setter Property="Height" Value="7" />
+                        <Setter Property="Fill" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                        <Setter Property="Opacity" Value="0.18" />
+                        <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                    </Style>
+                </Border.Resources>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Style="{StaticResource PlayingChevronStyle}" Margin="0,0,1.5,0" />
+                    <Path Style="{StaticResource PlayingChevronStyle}" Margin="0,0,1.5,0" />
+                    <Path Style="{StaticResource PlayingChevronStyle}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
 
-    <Grid Margin="24,20,24,20">
+    <Grid Margin="24,28,24,24">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -118,7 +153,7 @@
         <StackPanel Grid.Row="0"
                     Orientation="Horizontal"
                     VerticalAlignment="Center"
-                    Margin="0,0,36,14">
+                    Margin="0,0,36,24">
             <ui:SymbolIcon Symbol="Video24"
                            FontSize="20"
                            Foreground="{DynamicResource TextPrimaryBrush}"
@@ -132,7 +167,7 @@
         </StackPanel>
 
         <!-- Top Search Bar & Inline Error -->
-        <StackPanel Grid.Row="1" Margin="0,0,0,14">
+        <StackPanel Grid.Row="1" Margin="0,0,0,16">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -149,11 +184,12 @@
 
                 <Button x:Name="SearchButton"
                         Grid.Column="1"
-                        Style="{DynamicResource DefaultButtonStyle}"
+                        Style="{DynamicResource AccentButtonStyle}"
                         Height="36"
+                        MinWidth="90"
                         IsEnabled="{Binding IsNotResolving}"
                         Click="OnSearchClick"
-                        Margin="10,0,0,0"
+                        Margin="8,0,0,0"
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ui:ProgressRing Width="14"
@@ -181,8 +217,8 @@
                 BorderBrush="{DynamicResource SurfaceBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="{DynamicResource ControlCornerRadius}"
-                Padding="12"
-                Margin="0,0,0,14"
+                Padding="16"
+                Margin="0,0,0,16"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
             <Grid DataContext="{Binding Preview}">
@@ -198,12 +234,16 @@
                         BorderThickness="1"
                         CornerRadius="{DynamicResource ControlCornerRadius}"
                         SnapsToDevicePixels="True">
-                    <ContentControl Content="{Binding}"
-                                    ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
-                                    Focusable="False" />
+                    <Grid controls:ClipHelper.IsCornerClipped="True"
+                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                          controls:ClipHelper.BorderThickness="1">
+                        <ContentControl Content="{Binding}"
+                                        ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
+                                        Focusable="False" />
+                    </Grid>
                 </Border>
 
-                <Grid Grid.Column="1" Margin="14,0,0,0">
+                <Grid Grid.Column="1" Margin="16,0,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
@@ -254,7 +294,7 @@
                                 MinWidth="80"
                                 Margin="0,0,8,0"
                                 Click="OnCancelPreviewClick" />
-                        <Button Content="+ Add"
+                        <Button Content="Add"
                                 Style="{DynamicResource AccentButtonStyle}"
                                 MinWidth="90"
                                 Click="OnAddPreviewClick" />
@@ -269,11 +309,12 @@
                       controls:AutoHideScrollBehavior.IsEnabled="True"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
+                      Margin="0,0,-8,0"
                       Padding="0,0,8,0">
             <ItemsControl ItemsSource="{Binding HistoryItems}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <controls:SpacedUniformGrid Columns="3" ColumnGap="12" RowGap="12" />
+                        <controls:SpacedUniformGrid Columns="3" ColumnGap="16" RowGap="16" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -295,17 +336,15 @@
                                             <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
                                         </Trigger>
-                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorSelectionFill}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
 
-                            <Grid>
+                            <Grid controls:ClipHelper.IsCornerClipped="True"
+                                  controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                                  controls:ClipHelper.BorderThickness="1">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="118" />
+                                    <RowDefinition Height="120" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
@@ -314,19 +353,22 @@
                                                     ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
                                                     Focusable="False" />
 
-                                    <!-- Top-Left Playing Badge -->
-                                    <Border Padding="6,2"
-                                            Margin="6"
-                                            HorizontalAlignment="Left"
-                                            VerticalAlignment="Top"
-                                            Background="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Playing"
-                                                   FontSize="10"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                    </Border>
+                                    <!-- Lazy Active Playing Indicator (0 visual/animation cost when inactive) -->
+                                    <ContentControl Focusable="False"
+                                                    IsHitTestVisible="False"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Top">
+                                        <ContentControl.Style>
+                                            <Style TargetType="ContentControl">
+                                                <Setter Property="ContentTemplate" Value="{x:Null}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource ActivePlayingIndicatorTemplate}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ContentControl.Style>
+                                    </ContentControl>
 
                                     <!-- Top-Right Hover-Only Remove Button -->
                                     <Button Width="24"
@@ -371,7 +413,7 @@
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextTrimming="CharacterEllipsis"
-                                           Margin="8,7,8,8" />
+                                           Margin="12,10,12,10" />
                             </Grid>
                         </Border>
                     </DataTemplate>
