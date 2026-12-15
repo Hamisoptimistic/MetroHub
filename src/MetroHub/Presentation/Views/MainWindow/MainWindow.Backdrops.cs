@@ -223,6 +223,7 @@ public sealed partial class MainWindow
     private void OnWallpaperVideoMediaOpened(object? sender, RoutedEventArgs e)
     {
         if (WallpaperVideo == null) return;
+        BackdropManager.NotifyWpfVideoOpened();
         var anim = new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(250));
         WallpaperVideo.BeginAnimation(UIElement.OpacityProperty, anim);
     }
@@ -234,12 +235,19 @@ public sealed partial class MainWindow
         {
             WallpaperVideo.Position = TimeSpan.Zero;
             WallpaperVideo.Play();
+            BackdropManager.NotifyWpfVideoLooped();
         }
         catch (Exception ex)
         {
             Safe.Ignore(ex, "MainWindow.WallpaperVideoLoop");
         }
     }
+
+    private void OnWallpaperVideoBufferingStarted(object? sender, RoutedEventArgs e) =>
+        BackdropManager.NotifyWpfVideoBuffering(true);
+
+    private void OnWallpaperVideoBufferingEnded(object? sender, RoutedEventArgs e) =>
+        BackdropManager.NotifyWpfVideoBuffering(false);
 
     private void OnWallpaperVideoMediaFailed(object? sender, ExceptionRoutedEventArgs e)
     {

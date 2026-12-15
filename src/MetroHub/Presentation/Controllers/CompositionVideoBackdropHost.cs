@@ -69,11 +69,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private double _parallaxRatio;
     private bool _isActive;
     private bool _isPausedByHost;
+    private bool _isMuted;
+    private bool _isPausedByAudioGate;
     private bool _syncingPlacement;
     private bool _isDisposed;
     private int _loadGeneration;
     private long _sourceSetTimestamp;
     private long _bufferingStartedTimestamp;
+    private TimeSpan _lastObservedPosition;
     private Windows.Foundation.Size _lastSurfaceSize;
     private CancellationTokenSource? _openWatchdogCts;
     private bool _hasModifiedOwnerStyles;
@@ -88,8 +91,15 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     public bool IsActive => _isActive && !_isDisposed;
     public string? CurrentVideoPath { get; private set; }
+    public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
+    public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
+    public bool CanSeek => _mediaPlayer?.PlaybackSession.CanSeek ?? false;
 
-    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio)
+    public event Action? VideoOpened;
+    public event Action<bool>? BufferingStateChanged;
+    public event Action<TimeSpan>? VideoLooped;
+
+    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -102,6 +112,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _parallaxEnabled = parallaxEnabled;
             _parallaxRatio = Math.Clamp(parallaxRatio, 0.0, 1.0);
             UpdateScrimColor(_dimOpacity);
+            SetMuted(muted);
 
             if (IsActive && string.Equals(CurrentVideoPath, path, StringComparison.OrdinalIgnoreCase))
             {
@@ -115,6 +126,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _loadGeneration++;
             _sourceSetTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
+            _lastObservedPosition = TimeSpan.Zero;
             string? previousPath = _loadedSourcePath;
             _loadedSourcePath = path;
             CurrentVideoPath = path;
@@ -182,6 +194,29 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
+    public void SetMuted(bool muted)
+    {
+        if (_isDisposed) return;
+        _isMuted = muted;
+        if (_mediaPlayer != null)
+        {
+            _mediaPlayer.IsMuted = muted;
+            _mediaPlayer.Volume = muted ? 0.0 : 1.0;
+        }
+    }
+
+    public void SetAudioBufferingHold(bool hold)
+    {
+        if (_isDisposed || _isPausedByAudioGate == hold) return;
+        _isPausedByAudioGate = hold;
+        if (_isActive)
+        {
+            IntPtr ownerHwnd = GetOwnerHwnd();
+            bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
+            TrySetPlaybackState(play: !_isPausedByHost && !_isPausedByAudioGate && ownerVisible);
+        }
+    }
+
     public void Pause()
     {
         if (_isDisposed) return;
@@ -232,7 +267,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             EnsureOwnerGlassCompatible(ownerHwnd);
             ApplyWindowPlacementBehindOwner(backdropHwnd, ownerHwnd, rect.Left, rect.Top, width, height);
-            TrySetPlaybackState(play: !_isPausedByHost);
+            TrySetPlaybackState(play: !_isPausedByHost && !_isPausedByAudioGate);
         }
         finally
         {
@@ -245,6 +280,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _loadGeneration++;
         _isActive = false;
         _isPausedByHost = false;
+        _isPausedByAudioGate = false;
+        _lastObservedPosition = TimeSpan.Zero;
         CurrentVideoPath = null;
         CancelOpenWatchdog();
         HideBackdropWindow();
@@ -327,8 +364,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer = new MediaPlayer
         {
             IsLoopingEnabled = true,
-            IsMuted = true,
-            Volume = 0,
+            IsMuted = _isMuted,
+            Volume = _isMuted ? 0.0 : 1.0,
             AutoPlay = false
         };
         _mediaPlayer.CommandManager.IsEnabled = false;
@@ -336,6 +373,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
         _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
         _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
+        _mediaPlayer.PlaybackSession.PositionChanged += OnPositionChanged;
 
         _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
         _mediaSurface = _mediaPlayer.GetSurface(_compositor);
@@ -449,6 +487,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private void HideAndPause()
     {
         _isActive = false;
+        _isPausedByAudioGate = false;
+        _lastObservedPosition = TimeSpan.Zero;
         CancelOpenWatchdog();
         TrySetPlaybackState(play: false);
         HideBackdropWindow();
@@ -616,6 +656,13 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             UpdateVisualLayout(updateSurfaceSize: true);
 
+            IntPtr ownerHwnd = GetOwnerHwnd();
+            bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
+            if (_isPausedByHost || _isPausedByAudioGate || !ownerVisible)
+            {
+                TrySetPlaybackState(play: false);
+            }
+
             _videoVisual.Opacity = 1f;
             var fadeIn = _compositor.CreateScalarKeyFrameAnimation();
             fadeIn.Duration = TimeSpan.FromMilliseconds(250);
@@ -623,6 +670,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             fadeIn.InsertKeyFrame(1f, 1f);
             _videoVisual.StartAnimation("Opacity", fadeIn);
             VideoWallpaperLog.Info("Playback", "Opened", $"{naturalW}x{naturalH}  surface={_lastSurfaceSize.Width:0}x{_lastSurfaceSize.Height:0}  dur={durText}  seek={canSeek}  {elapsedMs:0}ms");
+            VideoOpened?.Invoke();
         }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerOpened");
     }
 
@@ -630,6 +678,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     {
         Interlocked.Exchange(ref _bufferingStartedTimestamp, Stopwatch.GetTimestamp());
         VideoWallpaperLog.Warn("Playback", "Buffer", $"c{_loadGeneration} stalled (progress={sender.BufferingProgress * 100:0}%)");
+        int gen = _loadGeneration;
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (!_isDisposed && _isActive && gen == _loadGeneration)
+            {
+                BufferingStateChanged?.Invoke(true);
+            }
+        }).FireAndForget("CompositionVideoBackdropHost.OnBufferingStarted");
     }
 
     private void OnBufferingEnded(MediaPlaybackSession sender, object args)
@@ -637,6 +693,31 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         long startedAt = Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
         double stallMs = startedAt > 0 ? Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds : 0.0;
         VideoWallpaperLog.Info("Playback", "Buffer", $"c{_loadGeneration} resumed after {stallMs:0}ms");
+        int gen = _loadGeneration;
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (!_isDisposed && _isActive && gen == _loadGeneration)
+            {
+                BufferingStateChanged?.Invoke(false);
+            }
+        }).FireAndForget("CompositionVideoBackdropHost.OnBufferingEnded");
+    }
+
+    private void OnPositionChanged(MediaPlaybackSession sender, object args)
+    {
+        if (VideoLooped == null) return;
+        int gen = _loadGeneration;
+        TimeSpan pos = sender.Position;
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isActive || gen != _loadGeneration) return;
+            TimeSpan prev = _lastObservedPosition;
+            _lastObservedPosition = pos;
+            if (prev > TimeSpan.FromSeconds(2) && pos + TimeSpan.FromSeconds(1) < prev)
+            {
+                VideoLooped?.Invoke(pos);
+            }
+        }).FireAndForget("CompositionVideoBackdropHost.OnPositionChanged");
     }
 
     private void OnMediaPlayerFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
@@ -830,8 +911,12 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
             _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
             _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;
+            _mediaPlayer.PlaybackSession.PositionChanged -= OnPositionChanged;
             ReleaseMediaSource();
         }
+        VideoOpened = null;
+        BufferingStateChanged = null;
+        VideoLooped = null;
 
         if (_surfaceBrush != null)
         {

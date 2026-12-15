@@ -195,9 +195,33 @@ public sealed partial class MainWindow
         OnlineVideoDialog.Show(this);
     }
 
+    private void OnMediaOverlayMuteClick(object sender, RoutedEventArgs e)
+    {
+        if (!IsMediaOverlayEnabled()) return;
+        bool isMuted = BackdropManager.ToggleOnlineVideoMute();
+        SyncMediaOverlayMuteIcon(isMuted);
+    }
+
+    private void SyncMediaOverlayMuteIcon(bool isMuted)
+    {
+        if (MediaOverlayMuteIcon != null)
+        {
+            MediaOverlayMuteIcon.Symbol = isMuted
+                ? Wpf.Ui.Controls.SymbolRegular.SpeakerOff24
+                : Wpf.Ui.Controls.SymbolRegular.Speaker224;
+        }
+        if (MediaOverlayMuteButton != null)
+        {
+            System.Windows.Automation.AutomationProperties.SetName(
+                MediaOverlayMuteButton,
+                isMuted ? "Unmute Online Video" : "Mute Online Video");
+        }
+    }
+
     public void ShowMediaControlOverlayPill()
     {
         if (!IsMediaOverlayEnabled() || MediaControlOverlayPill == null || MediaOverlayTranslate == null) return;
+        SyncMediaOverlayMuteIcon(_backdropManager?.IsOnlineVideoMuted ?? false);
 
         _mediaOverlayGraceTimer?.Stop();
         if (_isMediaOverlayTargetVisible &&

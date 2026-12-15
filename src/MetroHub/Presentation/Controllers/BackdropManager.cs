@@ -53,6 +53,12 @@ public sealed class BackdropManager : IDisposable
     private ImageBrush? _blurredCacheBrush;
     private DispatcherTimer? _slideshowTimer;
     private CompositionVideoBackdropHost? _compositionVideoHost;
+    private VideoBackdropAudioSync? _audioSync;
+    private bool _isOnlineVideoMuted;
+    private string? _currentAudioStreamUrl;
+    private bool _isWpfVideoPausedByHost;
+    private bool _isWpfVideoBuffering;
+    private bool _isWpfVideoOpened;
     private static readonly TimeSpan OnlineVideoRetryCooldown = TimeSpan.FromSeconds(20);
     private string? _lastFailedOnlineVideoUrl;
     private DateTime _lastOnlineVideoRetryUtc;
@@ -66,6 +72,14 @@ public sealed class BackdropManager : IDisposable
 
     public string? CurrentLoadedWallpaperPath => _currentLoadedWallpaperPath;
     public BackdropShaderDriver ShaderDriver => _shaderDriver;
+    public bool IsOnlineVideoMuted => _isOnlineVideoMuted;
+
+    public bool ToggleOnlineVideoMute()
+    {
+        _isOnlineVideoMuted = !_isOnlineVideoMuted;
+        ApplyCurrentVideoMuteState();
+        return _isOnlineVideoMuted;
+    }
 
     public BackdropManager(
         Window window,
@@ -454,6 +468,8 @@ public sealed class BackdropManager : IDisposable
 
     public void TeardownWallpaperVideo()
     {
+        _currentAudioStreamUrl = null;
+        _audioSync?.Stop();
         _compositionVideoHost?.StopAndHide();
         StopWpfWallpaperVideoElement();
         SyncContentScrollViewerCache();
@@ -461,6 +477,7 @@ public sealed class BackdropManager : IDisposable
 
     public void PauseVideo()
     {
+        _audioSync?.SetVideoPaused(true);
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             compHost.Pause();
@@ -469,12 +486,14 @@ public sealed class BackdropManager : IDisposable
 
         if (_wallpaperVideo != null)
         {
+            _isWpfVideoPausedByHost = true;
             try { _wallpaperVideo.Pause(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.PauseVideo"); }
         }
     }
 
     public void ResumeVideo()
     {
+        _audioSync?.SetVideoPaused(false);
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             compHost.Resume();
@@ -483,12 +502,38 @@ public sealed class BackdropManager : IDisposable
 
         if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null })
         {
-            try { _wallpaperVideo.Play(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.ResumeVideo"); }
+            _isWpfVideoPausedByHost = false;
+            if (_audioSync?.IsHoldingVideo != true)
+            {
+                try { _wallpaperVideo.Play(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.ResumeVideo"); }
+            }
         }
     }
 
+    internal void NotifyWpfVideoOpened()
+    {
+        _isWpfVideoOpened = true;
+        _isWpfVideoBuffering = false;
+        if (_isWpfVideoPausedByHost || _audioSync?.IsHoldingVideo == true)
+        {
+            Safe.TryIgnore(() => _wallpaperVideo?.Pause(), "BackdropManager.NotifyWpfVideoOpened");
+        }
+        _audioSync?.NotifyVideoOpened();
+    }
+
+    internal void NotifyWpfVideoBuffering(bool isBuffering)
+    {
+        _isWpfVideoBuffering = isBuffering;
+        _audioSync?.NotifyVideoBuffering(isBuffering);
+    }
+
+    internal void NotifyWpfVideoLooped() => _audioSync?.NotifyVideoLooped(TimeSpan.Zero);
+
     private void StopWpfWallpaperVideoElement()
     {
+        _isWpfVideoPausedByHost = false;
+        _isWpfVideoBuffering = false;
+        _isWpfVideoOpened = false;
         if (_wallpaperVideo == null) return;
         string? previousUrl = _wallpaperVideo.Source?.OriginalString;
         try { _wallpaperVideo.BeginAnimation(UIElement.OpacityProperty, null); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Opacity"); }
@@ -640,6 +685,8 @@ public sealed class BackdropManager : IDisposable
 
             string? imagePath = null;
             string? videoSource = null;
+            string? audioSource = null;
+            bool videoIsLive = false;
 
             if (string.Equals(backdropType, "DesktopWallpaper", StringComparison.OrdinalIgnoreCase))
             {
@@ -720,6 +767,8 @@ public sealed class BackdropManager : IDisposable
                         }
                     });
                     videoSource = resolved.StreamUrl;
+                    videoIsLive = resolved.IsLive;
+                    audioSource = resolved.AudioStreamUrl;
                 }
                 else
                 {
@@ -736,7 +785,7 @@ public sealed class BackdropManager : IDisposable
 
             if (!string.IsNullOrEmpty(videoSource))
             {
-                if (ActivateVideoWallpaper(videoSource, settings, showToastOnError: false))
+                if (ActivateVideoWallpaper(videoSource, settings, showToastOnError: false, audioSource, videoIsLive))
                 {
                     return;
                 }
@@ -1329,7 +1378,7 @@ public sealed class BackdropManager : IDisposable
         if (_window.IsVisible) AdvanceSlideshow();
     }
 
-    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings)
+    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings, bool muteVideoPlayer, bool holdForAudio)
     {
         // Overlay shader effects (e.g. RainyGlass) run on the WPF MediaElement visual tree.
         if (MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect))
@@ -1337,10 +1386,19 @@ public sealed class BackdropManager : IDisposable
             return false;
         }
 
-        _compositionVideoHost ??= new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed);
-        bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
-        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio()))
+        if (_compositionVideoHost == null)
         {
+            _compositionVideoHost = new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed);
+            _compositionVideoHost.VideoOpened += OnCompositionVideoOpened;
+            _compositionVideoHost.BufferingStateChanged += OnCompositionVideoBufferingChanged;
+            _compositionVideoHost.VideoLooped += OnCompositionVideoLooped;
+        }
+
+        _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
+        bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
+        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer))
+        {
+            _compositionVideoHost.SetAudioBufferingHold(false);
             return false;
         }
 
@@ -1360,9 +1418,24 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
-    private bool ActivateVideoWallpaper(string videoSource, AppSettings settings, bool showToastOnError)
+    private bool ActivateVideoWallpaper(
+        string videoSource,
+        AppSettings settings,
+        bool showToastOnError,
+        string? audioUrl = null,
+        bool isLive = false)
     {
-        if (!IsOnlineVideoBackdrop(settings.BackdropType))
+        bool isOnlineVideo = IsOnlineVideoBackdrop(settings.BackdropType);
+        bool hasSplitAudio = !string.IsNullOrWhiteSpace(audioUrl);
+        bool effectiveMuted = isOnlineVideo && _isOnlineVideoMuted;
+        bool muteVideoPlayer = hasSplitAudio || effectiveMuted;
+        _currentAudioStreamUrl = hasSplitAudio ? audioUrl : null;
+        if (!hasSplitAudio)
+        {
+            _audioSync?.Stop();
+        }
+
+        if (!isOnlineVideo)
         {
             VideoWallpaperLog.Section("Backdrop Load (Local Video)");
             string fileMeta = File.Exists(videoSource)
@@ -1372,13 +1445,27 @@ public sealed class BackdropManager : IDisposable
         }
 
         DetachShader();
-        if (TryActivateVideoWallpaper(videoSource, settings))
+        if (TryActivateVideoWallpaper(videoSource, settings, muteVideoPlayer, holdForAudio: hasSplitAudio && !effectiveMuted))
         {
+            if (hasSplitAudio && _compositionVideoHost != null)
+            {
+                _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher);
+                _audioSync.Configure(
+                    audioUrl,
+                    isLive,
+                    effectiveMuted,
+                    isVideoPaused: false,
+                    () => (_compositionVideoHost.Position, _compositionVideoHost.CanSeek),
+                    () => _compositionVideoHost.IsOpeningOrBuffering,
+                    _compositionVideoHost.SetAudioBufferingHold);
+            }
             VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
         }
         if (_wallpaperVideo == null || _customWallpaperHost == null)
         {
+            _currentAudioStreamUrl = null;
+            _audioSync?.Stop();
             VideoWallpaperLog.Warn("Route", "NoHost", $"source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             return false;
         }
@@ -1390,6 +1477,10 @@ public sealed class BackdropManager : IDisposable
 
         // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
         _compositionVideoHost?.StopAndHide();
+        _wallpaperVideo.IsMuted = muteVideoPlayer;
+        _wallpaperVideo.Volume = muteVideoPlayer ? 0.0 : 1.0;
+        _isWpfVideoPausedByHost = false;
+
         if (string.Equals(_currentLoadedWallpaperPath, videoSource, StringComparison.OrdinalIgnoreCase) &&
             _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
         {
@@ -1398,6 +1489,10 @@ public sealed class BackdropManager : IDisposable
             _customWallpaperHost.Visibility = Visibility.Visible;
             UpdateWallpaperParallax();
             ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
+            if (hasSplitAudio)
+            {
+                ConfigureWpfAudioSync(audioUrl, isLive, effectiveMuted);
+            }
             return true;
         }
 
@@ -1407,6 +1502,8 @@ public sealed class BackdropManager : IDisposable
         try
         {
             _currentLoadedWallpaperPath = videoSource;
+            _isWpfVideoOpened = false;
+            _isWpfVideoBuffering = false;
             string? previousUrl = _wallpaperVideo.Source?.OriginalString;
             var uri = new Uri(videoSource, UriKind.Absolute);
             if (!Equals(_wallpaperVideo.Source, uri))
@@ -1421,6 +1518,10 @@ public sealed class BackdropManager : IDisposable
             _customWallpaperHost.Visibility = Visibility.Visible;
             UpdateWallpaperParallax();
             ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
+            if (hasSplitAudio)
+            {
+                ConfigureWpfAudioSync(audioUrl, isLive, effectiveMuted);
+            }
             _wallpaperVideo.Play();
             SyncContentScrollViewerCache();
             return true;
@@ -1437,6 +1538,71 @@ public sealed class BackdropManager : IDisposable
             return false;
         }
     }
+
+    private void ConfigureWpfAudioSync(string? audioUrl, bool isLive, bool isMuted)
+    {
+        if (_wallpaperVideo == null) return;
+        _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher);
+        _audioSync.Configure(
+            audioUrl,
+            isLive,
+            isMuted,
+            _isWpfVideoPausedByHost,
+            () => (_wallpaperVideo.Position, _wallpaperVideo.NaturalDuration.HasTimeSpan),
+            () => !_isWpfVideoOpened || _isWpfVideoBuffering,
+            SetWpfVideoAudioHold);
+    }
+
+    private void SetWpfVideoAudioHold(bool hold)
+    {
+        if (_wallpaperVideo == null || _wallpaperVideo.Visibility != Visibility.Visible || _wallpaperVideo.Source == null)
+        {
+            return;
+        }
+
+        if (hold)
+        {
+            Safe.TryIgnore(() => _wallpaperVideo.Pause(), "BackdropManager.WpfVideoAudioHold");
+        }
+        else if (!_isWpfVideoPausedByHost)
+        {
+            Safe.TryIgnore(() => _wallpaperVideo.Play(), "BackdropManager.WpfVideoAudioRelease");
+        }
+    }
+
+    private void ApplyCurrentVideoMuteState()
+    {
+        if (!IsOnlineVideoBackdrop(_settingsProvider().BackdropType)) return;
+
+        if (_currentAudioStreamUrl != null)
+        {
+            _compositionVideoHost?.SetMuted(true);
+            if (_wallpaperVideo != null)
+            {
+                _wallpaperVideo.IsMuted = true;
+                _wallpaperVideo.Volume = 0.0;
+            }
+            _audioSync?.SetMuted(_isOnlineVideoMuted);
+            return;
+        }
+
+        _audioSync?.Stop();
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            compHost.SetMuted(_isOnlineVideoMuted);
+        }
+        if (_wallpaperVideo is { Visibility: Visibility.Visible })
+        {
+            _wallpaperVideo.IsMuted = _isOnlineVideoMuted;
+            _wallpaperVideo.Volume = _isOnlineVideoMuted ? 0.0 : 1.0;
+        }
+    }
+
+    private void OnCompositionVideoOpened() => _audioSync?.NotifyVideoOpened();
+
+    private void OnCompositionVideoBufferingChanged(bool isBuffering) => _audioSync?.NotifyVideoBuffering(isBuffering);
+
+    private void OnCompositionVideoLooped(TimeSpan position) => _audioSync?.NotifyVideoLooped(position);
 
     internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
     {
@@ -1575,8 +1741,16 @@ public sealed class BackdropManager : IDisposable
         }
         CancelPendingWallpaperLoad();
         TeardownWallpaperVideo();
-        _compositionVideoHost?.Dispose();
-        _compositionVideoHost = null;
+        _audioSync?.Dispose();
+        _audioSync = null;
+        if (_compositionVideoHost != null)
+        {
+            _compositionVideoHost.VideoOpened -= OnCompositionVideoOpened;
+            _compositionVideoHost.BufferingStateChanged -= OnCompositionVideoBufferingChanged;
+            _compositionVideoHost.VideoLooped -= OnCompositionVideoLooped;
+            _compositionVideoHost.Dispose();
+            _compositionVideoHost = null;
+        }
         _shaderDriver.Dispose();
         SyncContentScrollViewerCache();
 
