@@ -57,6 +57,9 @@ public sealed class BackdropManager : IDisposable
     private bool _isOnlineVideoMuted;
     private string? _currentAudioStreamUrl;
     private bool _currentVideoIsLive;
+    private bool _isVideoPaused;
+    private bool _isDriftHeartbeatSubscribed;
+    private bool _isDisposed;
     private bool _isWpfVideoPausedByHost;
     private bool _isWpfVideoBuffering;
     private bool _isWpfVideoOpened;
@@ -471,8 +474,10 @@ public sealed class BackdropManager : IDisposable
     {
         _currentAudioStreamUrl = null;
         _currentVideoIsLive = false;
+        _isVideoPaused = false;
         SyncCompositionLoopTracking();
         _audioSync?.Stop();
+        SyncDriftHeartbeatSubscription();
         _compositionVideoHost?.StopAndHide();
         StopWpfWallpaperVideoElement();
         SyncContentScrollViewerCache();
@@ -480,7 +485,9 @@ public sealed class BackdropManager : IDisposable
 
     public void PauseVideo()
     {
+        _isVideoPaused = true;
         _audioSync?.SetVideoPaused(true);
+        SyncDriftHeartbeatSubscription();
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             compHost.Pause();
@@ -496,10 +503,12 @@ public sealed class BackdropManager : IDisposable
 
     public void ResumeVideo()
     {
+        _isVideoPaused = false;
         _audioSync?.SetVideoPaused(false);
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             compHost.Resume();
+            SyncDriftHeartbeatSubscription();
             return;
         }
 
@@ -511,6 +520,7 @@ public sealed class BackdropManager : IDisposable
                 try { _wallpaperVideo.Play(); } catch (Exception ex) { Safe.Log(ex, "BackdropManager.ResumeVideo"); }
             }
         }
+        SyncDriftHeartbeatSubscription();
     }
 
     internal void NotifyWpfVideoOpened()
@@ -1433,9 +1443,11 @@ public sealed class BackdropManager : IDisposable
         bool muteVideoPlayer = hasSplitAudio || effectiveMuted;
         _currentAudioStreamUrl = hasSplitAudio ? audioUrl : null;
         _currentVideoIsLive = isLive;
+        _isVideoPaused = false;
         if (!hasSplitAudio)
         {
             _audioSync?.Stop();
+            SyncDriftHeartbeatSubscription();
         }
 
         if (!isOnlineVideo)
@@ -1453,7 +1465,7 @@ public sealed class BackdropManager : IDisposable
             SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
             {
-                _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher);
+                _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher, OnCompanionAudioFailed);
                 _audioSync.Configure(
                     audioUrl,
                     isLive,
@@ -1463,6 +1475,7 @@ public sealed class BackdropManager : IDisposable
                     () => _compositionVideoHost.IsOpeningOrBuffering,
                     _compositionVideoHost.SetAudioBufferingHold);
             }
+            SyncDriftHeartbeatSubscription();
             VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
         }
@@ -1470,6 +1483,7 @@ public sealed class BackdropManager : IDisposable
         {
             _currentAudioStreamUrl = null;
             _audioSync?.Stop();
+            SyncDriftHeartbeatSubscription();
             VideoWallpaperLog.Warn("Route", "NoHost", $"source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             return false;
         }
@@ -1501,6 +1515,7 @@ public sealed class BackdropManager : IDisposable
             {
                 ConfigureWpfAudioSync(audioUrl, isLive, effectiveMuted);
             }
+            SyncDriftHeartbeatSubscription();
             return true;
         }
 
@@ -1535,6 +1550,7 @@ public sealed class BackdropManager : IDisposable
             {
                 _wallpaperVideo.Play();
             }
+            SyncDriftHeartbeatSubscription();
             SyncContentScrollViewerCache();
             return true;
         }
@@ -1554,7 +1570,7 @@ public sealed class BackdropManager : IDisposable
     private void ConfigureWpfAudioSync(string? audioUrl, bool isLive, bool isMuted)
     {
         if (_wallpaperVideo == null) return;
-        _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher);
+        _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher, OnCompanionAudioFailed);
         _audioSync.Configure(
             audioUrl,
             isLive,
@@ -1596,10 +1612,12 @@ public sealed class BackdropManager : IDisposable
                 _wallpaperVideo.Volume = 0.0;
             }
             _audioSync?.SetMuted(_isOnlineVideoMuted);
+            SyncDriftHeartbeatSubscription();
             return;
         }
 
         _audioSync?.Stop();
+        SyncDriftHeartbeatSubscription();
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             compHost.SetMuted(_isOnlineVideoMuted);
@@ -1626,6 +1644,62 @@ public sealed class BackdropManager : IDisposable
     private void OnCompositionVideoBufferingChanged(bool isBuffering) => _audioSync?.NotifyVideoBuffering(isBuffering);
 
     private void OnCompositionVideoLooped(TimeSpan position) => _audioSync?.NotifyVideoLooped(position);
+
+    private void SyncDriftHeartbeatSubscription()
+    {
+        bool shouldSubscribe =
+            !_isDisposed &&
+            !_isVideoPaused &&
+            !_isOnlineVideoMuted &&
+            !_currentVideoIsLive &&
+            _currentAudioStreamUrl != null &&
+            _audioSync is { HasSource: true } &&
+            (_compositionVideoHost is { IsActive: true } ||
+             _wallpaperVideo is { Visibility: Visibility.Visible, Source: not null });
+
+        if (shouldSubscribe == _isDriftHeartbeatSubscribed) return;
+
+        if (shouldSubscribe)
+        {
+            WidgetHeartbeatService.SecondTick += OnDriftHeartbeatTick;
+        }
+        else
+        {
+            WidgetHeartbeatService.SecondTick -= OnDriftHeartbeatTick;
+        }
+        _isDriftHeartbeatSubscribed = shouldSubscribe;
+    }
+
+    private void OnDriftHeartbeatTick(DateTime utcNow) => _audioSync?.TickDriftSync(utcNow);
+
+    private void OnCompanionAudioFailed(string failedUrl, string errorMessage)
+    {
+        if (_isDisposed) return;
+
+        _currentAudioStreamUrl = null;
+        SyncDriftHeartbeatSubscription();
+
+        var settings = _settingsProvider();
+        if (!IsOnlineVideoBackdrop(settings.BackdropType)) return;
+
+        if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) &&
+            TryConsumeOnlineVideoRetry(settings.OnlineVideoUrl, DateTime.UtcNow))
+        {
+            VideoWallpaperLog.Info(
+                "AudioSync",
+                "Retry",
+                $"re-resolving OnlineVideo after audio failure  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  failed={VideoWallpaperLog.SummarizeUrl(failedUrl)}");
+            OnlineVideoResolver.Instance.Invalidate(settings.OnlineVideoUrl);
+            ApplyConfiguredBackdrop(force: true);
+        }
+        else
+        {
+            VideoWallpaperLog.Warn(
+                "AudioSync",
+                "Retry",
+                $"skipped (cooldown/already retried); continuing video silently  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  error={errorMessage}");
+        }
+    }
 
     internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
     {
@@ -1754,6 +1828,7 @@ public sealed class BackdropManager : IDisposable
 
     public void Dispose()
     {
+        _isDisposed = true;
         SettingsService.Instance.SettingChanged -= OnSettingChanged;
         _window.IsVisibleChanged -= OnWindowIsVisibleChanged;
         _slideshowTimer?.Stop();

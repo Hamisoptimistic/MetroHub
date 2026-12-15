@@ -7,13 +7,22 @@ using Windows.Media.Playback;
 
 namespace MetroHub.Presentation.Controllers;
 
+internal readonly record struct DriftCorrection(double PlaybackRate, bool ShouldSeek, bool UpdateCooldown);
+
 /// <summary>
 /// Coordinates companion audio playback for split-stream online video wallpapers
 /// (where video and audio arrive as separate DASH streams).
 /// </summary>
 internal sealed class VideoBackdropAudioSync : IDisposable
 {
+    private const double DriftDeadzoneMs = 100.0;
+    private const double DriftHardSeekMs = 500.0;
+    private const double DriftNudgeFastRate = 1.03;
+    private const double DriftNudgeSlowRate = 0.97;
+    private static readonly TimeSpan DriftCorrectionCooldown = TimeSpan.FromSeconds(4);
+
     private readonly Dispatcher _dispatcher;
+    private readonly Action<string, string>? _onAudioFailed;
 
     private MediaPlayer? _audioPlayer;
     private MediaSource? _currentAudioSource;
@@ -30,14 +39,16 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private bool _isHoldingVideo;
     private bool _isDisposed;
     private int _generation;
+    private DateTime _lastDriftCorrectionUtc = DateTime.MinValue;
 
     private Func<(TimeSpan Position, bool CanSeek)>? _getVideoPosition;
     private Func<bool>? _isVideoBusy;
     private Action<bool>? _setVideoHold;
 
-    public VideoBackdropAudioSync(Dispatcher dispatcher)
+    public VideoBackdropAudioSync(Dispatcher dispatcher, Action<string, string>? onAudioFailed = null)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _onAudioFailed = onAudioFailed;
     }
 
     public bool HasSource => _audioUrl != null;
@@ -82,6 +93,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _audioUrl = trimmedUrl;
         _isMuted = isMuted;
         _pendingSeekToVideoPosition = false;
+        _lastDriftCorrectionUtc = DateTime.MinValue;
 
         if (_isMuted)
         {
@@ -138,12 +150,111 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             return;
         }
 
+        ResetPlaybackRate();
+        _lastDriftCorrectionUtc = DateTime.MinValue;
         if (!_isLive && _audioPlayer.PlaybackSession.CanSeek)
         {
             Safe.TryIgnore(() => _audioPlayer.PlaybackSession.Position = position, "VideoBackdropAudioSync.LoopSeek");
         }
 
         SyncPlaybackState();
+    }
+
+    internal static DriftCorrection EvaluateDrift(
+        TimeSpan videoPos,
+        TimeSpan audioPos,
+        DateTime utcNow,
+        DateTime lastCorrectionUtc,
+        double currentRate)
+    {
+        double driftMs = (videoPos - audioPos).TotalMilliseconds;
+        double absDriftMs = Math.Abs(driftMs);
+        if (absDriftMs < DriftDeadzoneMs)
+        {
+            return new DriftCorrection(1.0, ShouldSeek: false, UpdateCooldown: false);
+        }
+
+        bool cooldownElapsed = lastCorrectionUtc == DateTime.MinValue ||
+                               (utcNow - lastCorrectionUtc) >= DriftCorrectionCooldown;
+
+        if (absDriftMs > DriftHardSeekMs)
+        {
+            return cooldownElapsed
+                ? new DriftCorrection(1.0, ShouldSeek: true, UpdateCooldown: true)
+                : new DriftCorrection(1.0, ShouldSeek: false, UpdateCooldown: false);
+        }
+
+        double desiredRate = driftMs > 0 ? DriftNudgeFastRate : DriftNudgeSlowRate;
+        bool sameDirectionNudge = (desiredRate > 1.0 && currentRate > 1.01) ||
+                                  (desiredRate < 1.0 && currentRate < 0.99);
+        if (sameDirectionNudge)
+        {
+            return new DriftCorrection(desiredRate, ShouldSeek: false, UpdateCooldown: false);
+        }
+
+        return cooldownElapsed
+            ? new DriftCorrection(desiredRate, ShouldSeek: false, UpdateCooldown: true)
+            : new DriftCorrection(1.0, ShouldSeek: false, UpdateCooldown: false);
+    }
+
+    public void TickDriftSync(DateTime utcNow)
+    {
+        if (_isDisposed ||
+            _audioUrl == null ||
+            _isMuted ||
+            _isLive ||
+            !_isAudioOpened ||
+            _isAudioOpening ||
+            _isAudioBuffering ||
+            _isVideoPaused ||
+            _isVideoBuffering ||
+            (_isVideoBusy?.Invoke() ?? false) ||
+            _audioPlayer == null ||
+            _getVideoPosition == null)
+        {
+            return;
+        }
+
+        MediaPlaybackSession session = _audioPlayer.PlaybackSession;
+        if (session.PlaybackState != MediaPlaybackState.Playing)
+        {
+            return;
+        }
+
+        (TimeSpan videoPos, bool videoCanSeek) = _getVideoPosition();
+        if (videoPos < TimeSpan.Zero)
+        {
+            return;
+        }
+
+        TimeSpan audioPos = session.Position;
+        double currentRate = session.PlaybackRate;
+        DriftCorrection correction = EvaluateDrift(videoPos, audioPos, utcNow, _lastDriftCorrectionUtc, currentRate);
+
+        if (correction.ShouldSeek)
+        {
+            ResetPlaybackRate();
+            if (videoCanSeek && session.CanSeek)
+            {
+                Safe.TryIgnore(() => session.Position = videoPos, "VideoBackdropAudioSync.DriftSeek");
+                if (correction.UpdateCooldown)
+                {
+                    _lastDriftCorrectionUtc = utcNow;
+                }
+                VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={(videoPos - audioPos).TotalMilliseconds:0}ms  pos={videoPos:mm\\:ss\\.fff}");
+            }
+            return;
+        }
+
+        if (Math.Abs(currentRate - correction.PlaybackRate) > 0.001)
+        {
+            Safe.TryIgnore(() => session.PlaybackRate = correction.PlaybackRate, "VideoBackdropAudioSync.DriftRate");
+            if (correction.UpdateCooldown)
+            {
+                _lastDriftCorrectionUtc = utcNow;
+            }
+            VideoWallpaperLog.Info("AudioSync", "DriftRate", $"rate={correction.PlaybackRate:0.00}  drift={(videoPos - audioPos).TotalMilliseconds:0}ms");
+        }
     }
 
     public void Stop()
@@ -245,6 +356,8 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _isAudioOpening = false;
         _isAudioBuffering = false;
         _isAudioOpened = false;
+        _lastDriftCorrectionUtc = DateTime.MinValue;
+        ResetPlaybackRate();
         ReleaseSource();
         SetVideoHold(false);
     }
@@ -285,9 +398,18 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private void PauseAudioPlayer()
     {
         if (_audioPlayer == null) return;
+        ResetPlaybackRate();
         if (_audioPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
             Safe.TryIgnore(() => _audioPlayer.Pause(), "VideoBackdropAudioSync.Pause");
+        }
+    }
+
+    private void ResetPlaybackRate()
+    {
+        if (_audioPlayer != null && Math.Abs(_audioPlayer.PlaybackSession.PlaybackRate - 1.0) > 0.001)
+        {
+            Safe.TryIgnore(() => _audioPlayer.PlaybackSession.PlaybackRate = 1.0, "VideoBackdropAudioSync.ResetRate");
         }
     }
 
@@ -325,15 +447,22 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _isAudioOpening = false;
             _isAudioBuffering = sender.PlaybackSession.PlaybackState == MediaPlaybackState.Buffering;
 
-            if (_pendingSeekToVideoPosition)
+            bool forceSeek = _pendingSeekToVideoPosition;
+            _pendingSeekToVideoPosition = false;
+            if (!_isLive && _getVideoPosition != null)
             {
-                _pendingSeekToVideoPosition = false;
-                if (!_isLive && _getVideoPosition != null)
+                (TimeSpan videoPos, bool videoCanSeek) = _getVideoPosition();
+                if (videoCanSeek && _audioPlayer.PlaybackSession.CanSeek && videoPos >= TimeSpan.Zero)
                 {
-                    (TimeSpan videoPos, bool videoCanSeek) = _getVideoPosition();
-                    if (videoCanSeek && _audioPlayer.PlaybackSession.CanSeek && videoPos > TimeSpan.Zero)
+                    TimeSpan audioPos = _audioPlayer.PlaybackSession.Position;
+                    bool shouldSeek = (forceSeek && videoPos > TimeSpan.Zero) ||
+                                      Math.Abs((videoPos - audioPos).TotalMilliseconds) > 150.0;
+                    if (shouldSeek)
                     {
-                        Safe.TryIgnore(() => _audioPlayer.PlaybackSession.Position = videoPos, "VideoBackdropAudioSync.SeekOnUnmute");
+                        Safe.TryIgnore(
+                            () => _audioPlayer.PlaybackSession.Position = videoPos,
+                            forceSeek ? "VideoBackdropAudioSync.SeekOnUnmute" : "VideoBackdropAudioSync.InitialAlign");
+                        _lastDriftCorrectionUtc = DateTime.UtcNow;
                     }
                 }
             }
@@ -354,8 +483,10 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         {
             if (_isDisposed || gen != Volatile.Read(ref _generation)) return;
 
+            string failedUrl = _audioUrl ?? string.Empty;
             VideoWallpaperLog.Warn("AudioSync", "Failed", $"a{gen}  {msg}");
             ResetAudioState(clearUrl: true);
+            _onAudioFailed?.Invoke(failedUrl, msg);
         }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaFailed");
     }
 
