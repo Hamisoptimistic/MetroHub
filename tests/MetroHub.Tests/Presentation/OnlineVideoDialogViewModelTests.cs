@@ -225,9 +225,16 @@ public class OnlineVideoDialogViewModelTests
                     int index = Interlocked.Increment(ref callIndex);
                     if (index == 1)
                     {
-                        using var reg = ct.Register(() => firstCanceled.TrySetResult(true));
                         firstStarted.TrySetResult();
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        try
+                        {
+                            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            firstCanceled.TrySetResult(true);
+                            throw;
+                        }
                     }
 
                     if (url.Contains("fail", StringComparison.OrdinalIgnoreCase))
@@ -237,9 +244,16 @@ public class OnlineVideoDialogViewModelTests
 
                     if (url.Contains("cancel-me", StringComparison.OrdinalIgnoreCase))
                     {
-                        using var reg = ct.Register(() => thirdCanceled.TrySetResult(true));
                         thirdStarted.TrySetResult();
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        try
+                        {
+                            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            thirdCanceled.TrySetResult(true);
+                            throw;
+                        }
                     }
 
                     return new OnlineVideoResolution("https://stream.example.com/ok.mp4", "Recovered", IsDirect: false);
@@ -455,9 +469,16 @@ public class OnlineVideoDialogViewModelTests
                         return fastThumb;
                     }
 
-                    using var reg = ct.Register(() => slowCanceled.TrySetResult(true));
                     slowStarted.TrySetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        slowCanceled.TrySetResult(true);
+                        throw;
+                    }
                     return null;
                 });
 

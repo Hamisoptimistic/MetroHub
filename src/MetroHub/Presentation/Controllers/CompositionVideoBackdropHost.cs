@@ -261,12 +261,15 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public void Pause()
+    public void Pause(bool hideWindow = true)
     {
         if (_isDisposed) return;
         _isPausedByHost = true;
         TrySetPlaybackState(play: false);
-        HideBackdropWindow();
+        if (hideWindow)
+        {
+            HideBackdropWindow();
+        }
     }
 
     public void Resume()

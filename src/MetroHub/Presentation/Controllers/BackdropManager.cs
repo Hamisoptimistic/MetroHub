@@ -132,7 +132,7 @@ public sealed class BackdropManager : IDisposable
         _isVideoPausedByUser = !_isVideoPausedByUser;
         if (_isVideoPausedByUser)
         {
-            PauseVideo();
+            PauseVideo(hideBackdropWindow: false);
         }
         else
         {
@@ -671,14 +671,14 @@ public sealed class BackdropManager : IDisposable
         OnlineVideoStateChanged?.Invoke();
     }
 
-    public void PauseVideo()
+    public void PauseVideo(bool hideBackdropWindow = true)
     {
         _isVideoPaused = true;
         _audioSync?.SetVideoPaused(true);
         SyncDriftHeartbeatSubscription();
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
-            compHost.Pause();
+            compHost.Pause(hideBackdropWindow);
             return;
         }
 

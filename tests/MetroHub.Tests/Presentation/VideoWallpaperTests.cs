@@ -291,6 +291,47 @@ public class VideoWallpaperTests
     }
 
     [Fact]
+    public void CompositionVideoHost_Pause_HidesBackdropWindowOnlyWhenRequested()
+    {
+        const uint gwHwndNext = 2;
+
+        WpfTestHost.RunSta(() =>
+        {
+            var owner = new MetroHub.Presentation.Views.BorderlessFluentWindow
+            {
+                Left = -32000,
+                Top = -32000,
+                Width = 64,
+                Height = 64,
+                ShowActivated = false
+            };
+
+            try
+            {
+                owner.Show();
+                IntPtr ownerHwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+
+                using var host = new CompositionVideoBackdropHost(owner);
+                Assert.True(host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: false, parallaxRatio: 0.0));
+
+                IntPtr backdropHwnd = NativeMethods.GetWindow(ownerHwnd, gwHwndNext);
+                Assert.NotEqual(IntPtr.Zero, backdropHwnd);
+                Assert.True(NativeMethods.IsWindowVisible(backdropHwnd));
+
+                host.Pause(hideWindow: false);
+                Assert.True(NativeMethods.IsWindowVisible(backdropHwnd));
+
+                host.Pause(hideWindow: true);
+                Assert.False(NativeMethods.IsWindowVisible(backdropHwnd));
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+    }
+
+    [Fact]
     public void BackdropManager_CachesAndClearsScrollViewer_DuringCompositionVideoLifecycle()
     {
         string tempVideo = Path.Combine(Path.GetTempPath(), $"metrohub_comp_cache_{Guid.NewGuid():N}.mp4");
