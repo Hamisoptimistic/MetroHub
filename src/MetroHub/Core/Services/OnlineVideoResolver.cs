@@ -14,7 +14,7 @@ using MetroHub.Presentation.Controllers;
 
 namespace MetroHub.Core.Services;
 
-public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false);
+public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false, string? AudioStreamUrl = null);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -325,7 +325,12 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("THUMB:%(thumbnail)s");
         psi.ArgumentList.Add("--print");
         psi.ArgumentList.Add("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s");
-        psi.ArgumentList.Add("--get-url");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("REQ0:%(requested_formats.0.vcodec)s|%(requested_formats.0.acodec)s|%(requested_formats.0.url)s");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("REQ1:%(requested_formats.1.vcodec)s|%(requested_formats.1.acodec)s|%(requested_formats.1.url)s");
+        psi.ArgumentList.Add("--print");
+        psi.ArgumentList.Add("URL:%(url)s");
         HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
         psi.ArgumentList.Add("-S");
         psi.ArgumentList.Add(BuildFormatSort(normalizedHeight, caps));
@@ -422,10 +427,12 @@ public sealed class OnlineVideoResolver
         }
 
         string noVpExclusions = "[vcodec!^=vp]" + codecExclusions;
+        const string audioSelector = "bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio";
+        string videoBase = $"bestvideo[protocol^=m3u8]{noVpExclusions}/bestvideo{noVpExclusions}";
         string baseSelector =
-            $"best[protocol^=m3u8]{noVpExclusions}" +
-            $"/bestvideo[protocol^=m3u8]{noVpExclusions}" +
-            $"/bestvideo{noVpExclusions}" +
+            $"best[protocol^=m3u8][acodec!=none][height>=720]{noVpExclusions}" +
+            $"/({videoBase})+({audioSelector})" +
+            $"/{videoBase}" +
             $"/best{noVpExclusions}" +
             "/best";
 
@@ -438,9 +445,12 @@ public sealed class OnlineVideoResolver
         string av1Hi = caps.CanHardwareDecodeAv1
             ? $"bestvideo[height>1080][height<={h}][ext=mp4][vcodec^=av01]/"
             : string.Empty;
-        return
+        string videoHi =
             $"bestvideo[height>1080][height<={h}][protocol^=m3u8]{noVpExclusions}" +
-            $"/{av1Hi}bestvideo[height>1080][height<={h}][ext=webm][vcodec^=vp]" +
+            $"/{av1Hi}bestvideo[height>1080][height<={h}][ext=webm][vcodec^=vp]";
+        return
+            $"best[protocol^=m3u8][acodec!=none][height>1080][height<={h}]{noVpExclusions}" +
+            $"/({videoHi})+({audioSelector})" +
             $"/{baseSelector}";
     }
 
@@ -504,7 +514,11 @@ public sealed class OnlineVideoResolver
         }
 
         string? title = null;
-        string? streamUrl = null;
+        string? reqVideoUrl = null;
+        string? reqAudioUrl = null;
+        string? taggedUrl = null;
+        string? bareStreamUrl = null;
+        string? bareAudioUrl = null;
         string? streamMeta = null;
         string? thumbnailUrl = null;
         string? duration = null;
@@ -537,9 +551,39 @@ public sealed class OnlineVideoResolver
                     infoIsLive ??= parsedLive;
                 }
             }
+            else if (line.StartsWith("REQ0:", StringComparison.Ordinal) || line.StartsWith("REQ1:", StringComparison.Ordinal))
+            {
+                string[] parts = line["REQ0:".Length..].Split('|', 3);
+                if (parts.Length == 3 &&
+                    TryParseHttpUri(NormalizeYtDlpField(parts[2]), out string validReqUrl, out _))
+                {
+                    if (NormalizeYtDlpField(parts[0]) is not null)
+                    {
+                        reqVideoUrl ??= validReqUrl;
+                    }
+                    else if (NormalizeYtDlpField(parts[1]) is not null)
+                    {
+                        reqAudioUrl ??= validReqUrl;
+                    }
+                }
+            }
+            else if (line.StartsWith("URL:", StringComparison.Ordinal))
+            {
+                if (TryParseHttpUri(NormalizeYtDlpField(line["URL:".Length..]), out string validTaggedUrl, out _))
+                {
+                    taggedUrl ??= validTaggedUrl;
+                }
+            }
             else if (TryParseHttpUri(line, out string validUrl, out _))
             {
-                streamUrl ??= validUrl;
+                if (bareStreamUrl is null)
+                {
+                    bareStreamUrl = validUrl;
+                }
+                else
+                {
+                    bareAudioUrl ??= validUrl;
+                }
             }
             else
             {
@@ -547,11 +591,13 @@ public sealed class OnlineVideoResolver
             }
         }
 
+        string? streamUrl = reqVideoUrl ?? taggedUrl ?? bareStreamUrl;
         if (streamUrl is null)
         {
             return null;
         }
 
+        string? audioStreamUrl = reqAudioUrl ?? (reqVideoUrl is null && taggedUrl is null ? bareAudioUrl : null);
         string effectiveTitle = !string.IsNullOrWhiteSpace(title)
             ? title
             : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
@@ -564,7 +610,8 @@ public sealed class OnlineVideoResolver
             thumbnailUrl,
             duration,
             channel,
-            isLive);
+            isLive,
+            audioStreamUrl);
     }
 
     private static string? NormalizeYtDlpField(string? value)

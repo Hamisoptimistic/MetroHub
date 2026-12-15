@@ -85,13 +85,13 @@ public sealed class OnlineVideoResolverTests : IDisposable
 
     [Theory]
     [InlineData(false, false, false, false,
-        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best")]
     [InlineData(false, false, true, true,
-        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
     [InlineData(true, false, true, true,
-        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
     [InlineData(true, true, true, true,
-        "best[protocol^=m3u8][vcodec!^=vp]/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp]/(bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
     public void BuildFormatSelector_ExcludesUnsupportedCodecsAndPrioritizesChunkedHls(
         bool hwAv1, bool mfAv1, bool hwHevc, bool mfHevc, string expectedSelector)
     {
@@ -153,6 +153,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
             "example.com");
         Assert.NotNull(multiUrl);
         Assert.Equal("https://v.example.com/v.mp4", multiUrl.StreamUrl);
+        Assert.Equal("https://a.example.com/a.m4a", multiUrl.AudioStreamUrl);
         Assert.Equal("Ambient Loop", multiUrl.Title);
 
         OnlineVideoResolution? withMeta = OnlineVideoResolver.ParseYtDlpOutput(
@@ -166,6 +167,65 @@ public sealed class OnlineVideoResolverTests : IDisposable
 
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput("ERROR: Video unavailable", "example.com"));
         Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(string.Empty, "example.com"));
+    }
+
+    [Fact]
+    public void ParseYtDlpOutput_ParsesTaggedSplitAndMuxedStreams()
+    {
+        OnlineVideoResolution? split = OnlineVideoResolver.ParseYtDlpOutput(
+            "Split 4K\n" +
+            "META:vcodec=vp9 acodec=mp4a.40.2 3840x2160@60 proto=https ext=webm live=False\n" +
+            "REQ0:vp9|none|https://v.example.com/video.webm\n" +
+            "REQ1:none|mp4a.40.2|https://a.example.com/audio.m4a\n" +
+            "URL:NA\n",
+            "youtube.com");
+
+        Assert.NotNull(split);
+        Assert.Equal("https://v.example.com/video.webm", split.StreamUrl);
+        Assert.Equal("https://a.example.com/audio.m4a", split.AudioStreamUrl);
+        Assert.Equal("Split 4K", split.Title);
+
+        OnlineVideoResolution? swapped = OnlineVideoResolver.ParseYtDlpOutput(
+            "Swapped Order\n" +
+            "REQ0:none|mp4a.40.2|https://a.example.com/first-audio.m4a\n" +
+            "REQ1:avc1.640028|none|https://v.example.com/second-video.mp4\n" +
+            "URL:None\n",
+            "youtube.com");
+
+        Assert.NotNull(swapped);
+        Assert.Equal("https://v.example.com/second-video.mp4", swapped.StreamUrl);
+        Assert.Equal("https://a.example.com/first-audio.m4a", swapped.AudioStreamUrl);
+
+        OnlineVideoResolution? muxed = OnlineVideoResolver.ParseYtDlpOutput(
+            "Live Muxed\n" +
+            "META:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True\n" +
+            "REQ0:NA|NA|NA\n" +
+            "REQ1:NA|NA|NA\n" +
+            "URL:https://stream.example.com/live.m3u8\n",
+            "twitch.tv");
+
+        Assert.NotNull(muxed);
+        Assert.Equal("https://stream.example.com/live.m3u8", muxed.StreamUrl);
+        Assert.Null(muxed.AudioStreamUrl);
+        Assert.True(muxed.IsLive);
+
+        OnlineVideoResolution? videoOnly = OnlineVideoResolver.ParseYtDlpOutput(
+            "Silent Clip\n" +
+            "REQ0:avc1.640028|none|https://v.example.com/silent.mp4\n" +
+            "REQ1:NA|NA|NA\n" +
+            "URL:NA\n",
+            "example.com");
+
+        Assert.NotNull(videoOnly);
+        Assert.Equal("https://v.example.com/silent.mp4", videoOnly.StreamUrl);
+        Assert.Null(videoOnly.AudioStreamUrl);
+
+        Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(
+            "Audio Only\n" +
+            "REQ0:none|mp4a.40.2|https://a.example.com/audio-only.m4a\n" +
+            "REQ1:NA|NA|NA\n" +
+            "URL:NA\n",
+            "example.com"));
     }
 
     [Fact]
@@ -243,8 +303,13 @@ public sealed class OnlineVideoResolverTests : IDisposable
         int encodingIdx = capturedPsi.ArgumentList.IndexOf("--encoding");
         Assert.True(encodingIdx >= 0 && encodingIdx + 1 < capturedPsi.ArgumentList.Count);
         Assert.Equal("utf-8", capturedPsi.ArgumentList[encodingIdx + 1]);
+        Assert.Contains("--no-playlist", capturedPsi.ArgumentList);
+        Assert.DoesNotContain("--get-url", capturedPsi.ArgumentList);
         Assert.Contains("THUMB:%(thumbnail)s", capturedPsi.ArgumentList);
         Assert.Contains("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s", capturedPsi.ArgumentList);
+        Assert.Contains("REQ0:%(requested_formats.0.vcodec)s|%(requested_formats.0.acodec)s|%(requested_formats.0.url)s", capturedPsi.ArgumentList);
+        Assert.Contains("REQ1:%(requested_formats.1.vcodec)s|%(requested_formats.1.acodec)s|%(requested_formats.1.url)s", capturedPsi.ArgumentList);
+        Assert.Contains("URL:%(url)s", capturedPsi.ArgumentList);
 
         Assert.Equal("Café Del Mar — Chill", resolved.Title);
         Assert.Equal("https://i.ytimg.com/vi/cafe/maxresdefault.jpg", resolved.ThumbnailUrl);
@@ -441,13 +506,13 @@ public sealed class OnlineVideoResolverTests : IDisposable
 
     [Theory]
     [InlineData(1080, false,
-        "best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
     [InlineData(1440, false,
-        "bestvideo[height>1080][height<=1440][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=1440][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>1080][height<=1440][vcodec!^=vp][vcodec!^=av01]/(bestvideo[height>1080][height<=1440][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=1440][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
     [InlineData(2160, false,
-        "bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>1080][height<=2160][vcodec!^=vp][vcodec!^=av01]/(bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
     [InlineData(2160, true,
-        "bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp]/bestvideo[height>1080][height<=2160][ext=mp4][vcodec^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp]/best[protocol^=m3u8][vcodec!^=vp]/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
+        "best[protocol^=m3u8][acodec!=none][height>1080][height<=2160][vcodec!^=vp]/(bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp]/bestvideo[height>1080][height<=2160][ext=mp4][vcodec^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp]/(bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
     public void BuildFormatSelector_WithWebmVp9Ready_AllowsWebmVp9Above1080pAndKeepsHlsFallback(
         int maxHeight,
         bool canHwAv1,
