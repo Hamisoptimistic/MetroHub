@@ -175,4 +175,48 @@ public class MediaControlOverlayTests
             Assert.True(unfilled!.Width > 20, $"Expected TrackUnfilledContainer width > 20, got {unfilled.Width}");
         });
     }
+
+    [Theory]
+    [InlineData(true, 1.0, "\uE74F")]
+    [InlineData(false, 0.0, "\uE992")]
+    [InlineData(false, 0.2, "\uE993")]
+    [InlineData(false, 0.5, "\uE994")]
+    [InlineData(false, 0.9, "\uE995")]
+    public void MediaControlOverlayControl_GetVolumeGlyph_MapsMuteAndLevels(bool isMuted, double volume, string expectedGlyph)
+    {
+        Assert.Equal(expectedGlyph, MediaControlOverlayControl.GetVolumeGlyph(isMuted, volume));
+    }
+
+    [Fact]
+    public void MediaControlOverlayControl_UsesUniformSize16Mdl2IconsAndLibraryButton()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            using var overlay = new MediaControlOverlayControl();
+            overlay.Measure(new Size(1200, 46));
+            overlay.Arrange(new Rect(0, 0, 1200, 46));
+            overlay.UpdateLayout();
+
+            var prev = overlay.FindName("PrevButton") as System.Windows.Controls.Button;
+            var playPause = overlay.FindName("PlayPauseButton") as System.Windows.Controls.Button;
+            var next = overlay.FindName("NextButton") as System.Windows.Controls.Button;
+            var mute = overlay.FindName("MuteButton") as System.Windows.Controls.Button;
+            var library = overlay.FindName("OpenDialogButton") as System.Windows.Controls.Button;
+
+            System.Windows.Controls.Button?[] buttons = [prev, playPause, next, mute, library];
+            foreach (var button in buttons)
+            {
+                Assert.NotNull(button);
+                var glyph = Assert.IsType<System.Windows.Controls.TextBlock>(button!.Content);
+                Assert.Equal(16.0, glyph.FontSize);
+            }
+
+            Assert.Equal("\uE892", ((System.Windows.Controls.TextBlock)prev!.Content).Text);
+            Assert.Equal("\uE769", ((System.Windows.Controls.TextBlock)playPause!.Content).Text);
+            Assert.Equal("\uE893", ((System.Windows.Controls.TextBlock)next!.Content).Text);
+            Assert.Equal("\uE995", ((System.Windows.Controls.TextBlock)mute!.Content).Text);
+            Assert.Equal("\uE8F1", ((System.Windows.Controls.TextBlock)library!.Content).Text);
+            Assert.Equal("Video Library", library.ToolTip);
+        });
+    }
 }

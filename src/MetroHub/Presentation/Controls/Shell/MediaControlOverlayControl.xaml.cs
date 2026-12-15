@@ -6,7 +6,6 @@ using System.Windows.Controls;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
-using Wpf.Ui.Controls;
 
 namespace MetroHub.Presentation.Controls;
 
@@ -74,6 +73,15 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         if (_isDisposed) return;
         _isDisposed = true;
         Detach();
+    }
+
+    internal static string GetVolumeGlyph(bool isMuted, double volume)
+    {
+        if (isMuted) return "\uE74F";
+        if (volume <= 0.001) return "\uE992";
+        if (volume < 0.33) return "\uE993";
+        if (volume < 0.66) return "\uE994";
+        return "\uE995";
     }
 
     internal static string FormatTimestamp(TimeSpan value)
@@ -148,8 +156,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             NextButton.IsEnabled = state.CanGoNext;
             PlayPauseButton.IsEnabled = state.IsActive;
 
-            PlayPauseIcon.Symbol = state.IsPaused ? SymbolRegular.Play24 : SymbolRegular.Pause24;
-            PlayPauseIcon.Margin = state.IsPaused ? new Thickness(1.5, 0, 0, 0) : new Thickness(0);
+            PlayPauseIcon.Text = state.IsPaused ? "\uE768" : "\uE769";
             AutomationProperties.SetName(PlayPauseButton, state.IsPaused ? "Play Video" : "Pause Video");
 
             bool showLive = state.IsLive || (state.IsActive && !state.CanSeek);
@@ -166,7 +173,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
                 DurationText.Text = FormatTimestamp(state.Duration);
             }
 
-            MuteIcon.Symbol = state.IsMuted ? SymbolRegular.SpeakerOff24 : SymbolRegular.Speaker224;
+            MuteIcon.Text = GetVolumeGlyph(state.IsMuted, state.Volume);
             AutomationProperties.SetName(MuteButton, state.IsMuted ? "Unmute Online Video" : "Mute Online Video");
 
             if (!_isAdjustingVolume)

@@ -4,7 +4,6 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
-             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              mc:Ignorable="d"
              Height="46"
              Focusable="False"
@@ -15,6 +14,25 @@
              TextOptions.TextFormattingMode="Ideal"
              TextOptions.TextRenderingMode="Grayscale"
              TextOptions.TextHintingMode="Animated">
+
+    <UserControl.Resources>
+        <Style x:Key="OverlayGlyphStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{DynamicResource AppIconFontFamily}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+        </Style>
+
+        <Style x:Key="OverlayTimestampStyle" TargetType="TextBlock">
+            <Setter Property="MinWidth" Value="42" />
+            <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+            <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
 
     <Border x:Name="OverlayBar"
             Background="{DynamicResource DialogPanelBackground}"
@@ -39,25 +57,18 @@
                         ToolTip="Previous Video"
                         AutomationProperties.Name="Previous Video"
                         Click="OnPrevClick">
-                    <ui:SymbolIcon Symbol="Previous24"
-                                   FontSize="15"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                    <TextBlock Text="&#xE892;" Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
 
                 <Button x:Name="PlayPauseButton"
-                        Style="{StaticResource WidgetMediumButtonStyle}"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
                         Margin="4,0"
                         ToolTip="Play / Pause"
                         AutomationProperties.Name="Pause Video"
                         Click="OnPlayPauseClick">
-                    <ui:SymbolIcon x:Name="PlayPauseIcon"
-                                   Symbol="Pause24"
-                                   FontSize="17"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                    <TextBlock x:Name="PlayPauseIcon"
+                               Text="&#xE769;"
+                               Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
 
                 <Button x:Name="NextButton"
@@ -65,11 +76,7 @@
                         ToolTip="Next Video"
                         AutomationProperties.Name="Next Video"
                         Click="OnNextClick">
-                    <ui:SymbolIcon Symbol="Next24"
-                                   FontSize="15"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                    <TextBlock Text="&#xE893;" Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
             </StackPanel>
 
@@ -88,14 +95,9 @@
                     <TextBlock x:Name="PositionText"
                                Grid.Column="0"
                                Text="00:00"
-                               MinWidth="38"
                                TextAlignment="Right"
                                Margin="0,0,12,0"
-                               Typography.NumeralAlignment="Tabular"
-                               FontFamily="{DynamicResource AppFontFamily}"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center" />
+                               Style="{StaticResource OverlayTimestampStyle}" />
 
                     <controls:WidgetVolumeSlider x:Name="SeekSlider"
                                                  Grid.Column="1"
@@ -114,14 +116,9 @@
                     <TextBlock x:Name="DurationText"
                                Grid.Column="2"
                                Text="00:00"
-                               MinWidth="38"
                                TextAlignment="Left"
                                Margin="12,0,0,0"
-                               Typography.NumeralAlignment="Tabular"
-                               FontFamily="{DynamicResource AppFontFamily}"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center" />
+                               Style="{StaticResource OverlayTimestampStyle}" />
                 </Grid>
 
                 <Border x:Name="LiveBadge"
@@ -156,12 +153,9 @@
                         ToolTip="Mute / Unmute"
                         AutomationProperties.Name="Mute Online Video"
                         Click="OnMuteClick">
-                    <ui:SymbolIcon x:Name="MuteIcon"
-                                   Symbol="Speaker224"
-                                   FontSize="15"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                    <TextBlock x:Name="MuteIcon"
+                               Text="&#xE995;"
+                               Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
 
                 <controls:WidgetVolumeSlider x:Name="VolumeSlider"
@@ -193,14 +187,10 @@
 
                 <Button x:Name="OpenDialogButton"
                         Style="{StaticResource WidgetMicroButtonStyle}"
-                        ToolTip="Online Video"
-                        AutomationProperties.Name="Open Online Video Dialog"
+                        ToolTip="Video Library"
+                        AutomationProperties.Name="Video Library"
                         Click="OnOpenDialogClick">
-                    <ui:SymbolIcon Symbol="Video24"
-                                   FontSize="15"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                    <TextBlock Text="&#xE8F1;" Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
             </StackPanel>
         </Grid>
