@@ -77,6 +77,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private long _sourceSetTimestamp;
     private long _bufferingStartedTimestamp;
     private TimeSpan _lastObservedPosition;
+    private Action<TimeSpan>? _videoLooped;
+    private bool _isLoopTrackingAttached;
     private Windows.Foundation.Size _lastSurfaceSize;
     private CancellationTokenSource? _openWatchdogCts;
     private bool _hasModifiedOwnerStyles;
@@ -97,7 +99,19 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     public event Action? VideoOpened;
     public event Action<bool>? BufferingStateChanged;
-    public event Action<TimeSpan>? VideoLooped;
+    public event Action<TimeSpan>? VideoLooped
+    {
+        add
+        {
+            _videoLooped += value;
+            SyncLoopTrackingSubscription();
+        }
+        remove
+        {
+            _videoLooped -= value;
+            SyncLoopTrackingSubscription();
+        }
+    }
 
     public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false)
     {
@@ -373,7 +387,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
         _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
         _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
-        _mediaPlayer.PlaybackSession.PositionChanged += OnPositionChanged;
+        SyncLoopTrackingSubscription();
 
         _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
         _mediaSurface = _mediaPlayer.GetSurface(_compositor);
@@ -703,19 +717,38 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }).FireAndForget("CompositionVideoBackdropHost.OnBufferingEnded");
     }
 
+    private void SyncLoopTrackingSubscription()
+    {
+        if (_mediaPlayer == null) return;
+        bool shouldAttach = !_isDisposed && _videoLooped != null;
+        if (shouldAttach == _isLoopTrackingAttached) return;
+
+        _isLoopTrackingAttached = shouldAttach;
+        if (shouldAttach)
+        {
+            _lastObservedPosition = TimeSpan.Zero;
+            _mediaPlayer.PlaybackSession.PositionChanged += OnPositionChanged;
+        }
+        else
+        {
+            _mediaPlayer.PlaybackSession.PositionChanged -= OnPositionChanged;
+            _lastObservedPosition = TimeSpan.Zero;
+        }
+    }
+
     private void OnPositionChanged(MediaPlaybackSession sender, object args)
     {
-        if (VideoLooped == null) return;
+        if (_videoLooped == null) return;
         int gen = _loadGeneration;
         TimeSpan pos = sender.Position;
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
-            if (_isDisposed || !_isActive || gen != _loadGeneration) return;
+            if (_isDisposed || !_isActive || gen != _loadGeneration || _videoLooped == null) return;
             TimeSpan prev = _lastObservedPosition;
             _lastObservedPosition = pos;
             if (prev > TimeSpan.FromSeconds(2) && pos + TimeSpan.FromSeconds(1) < prev)
             {
-                VideoLooped?.Invoke(pos);
+                _videoLooped?.Invoke(pos);
             }
         }).FireAndForget("CompositionVideoBackdropHost.OnPositionChanged");
     }
@@ -905,18 +938,18 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         HideBackdropWindow();
         RestoreOwnerGlassStyles();
 
+        _videoLooped = null;
+        SyncLoopTrackingSubscription();
         if (_mediaPlayer != null)
         {
             _mediaPlayer.MediaOpened -= OnMediaPlayerOpened;
             _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
             _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
             _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;
-            _mediaPlayer.PlaybackSession.PositionChanged -= OnPositionChanged;
             ReleaseMediaSource();
         }
         VideoOpened = null;
         BufferingStateChanged = null;
-        VideoLooped = null;
 
         if (_surfaceBrush != null)
         {

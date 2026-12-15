@@ -56,6 +56,7 @@ public sealed class BackdropManager : IDisposable
     private VideoBackdropAudioSync? _audioSync;
     private bool _isOnlineVideoMuted;
     private string? _currentAudioStreamUrl;
+    private bool _currentVideoIsLive;
     private bool _isWpfVideoPausedByHost;
     private bool _isWpfVideoBuffering;
     private bool _isWpfVideoOpened;
@@ -469,6 +470,8 @@ public sealed class BackdropManager : IDisposable
     public void TeardownWallpaperVideo()
     {
         _currentAudioStreamUrl = null;
+        _currentVideoIsLive = false;
+        SyncCompositionLoopTracking();
         _audioSync?.Stop();
         _compositionVideoHost?.StopAndHide();
         StopWpfWallpaperVideoElement();
@@ -1391,7 +1394,6 @@ public sealed class BackdropManager : IDisposable
             _compositionVideoHost = new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed);
             _compositionVideoHost.VideoOpened += OnCompositionVideoOpened;
             _compositionVideoHost.BufferingStateChanged += OnCompositionVideoBufferingChanged;
-            _compositionVideoHost.VideoLooped += OnCompositionVideoLooped;
         }
 
         _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
@@ -1430,6 +1432,7 @@ public sealed class BackdropManager : IDisposable
         bool effectiveMuted = isOnlineVideo && _isOnlineVideoMuted;
         bool muteVideoPlayer = hasSplitAudio || effectiveMuted;
         _currentAudioStreamUrl = hasSplitAudio ? audioUrl : null;
+        _currentVideoIsLive = isLive;
         if (!hasSplitAudio)
         {
             _audioSync?.Stop();
@@ -1447,6 +1450,7 @@ public sealed class BackdropManager : IDisposable
         DetachShader();
         if (TryActivateVideoWallpaper(videoSource, settings, muteVideoPlayer, holdForAudio: hasSplitAudio && !effectiveMuted))
         {
+            SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
             {
                 _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher);
@@ -1477,6 +1481,10 @@ public sealed class BackdropManager : IDisposable
 
         // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
         _compositionVideoHost?.StopAndHide();
+        if (_compositionVideoHost != null)
+        {
+            _compositionVideoHost.VideoLooped -= OnCompositionVideoLooped;
+        }
         _wallpaperVideo.IsMuted = muteVideoPlayer;
         _wallpaperVideo.Volume = muteVideoPlayer ? 0.0 : 1.0;
         _isWpfVideoPausedByHost = false;
@@ -1520,9 +1528,13 @@ public sealed class BackdropManager : IDisposable
             ApplyWallpaperOverlayEffect(_wallpaperVideo, settings);
             if (hasSplitAudio)
             {
+                _wallpaperVideo.Play();
                 ConfigureWpfAudioSync(audioUrl, isLive, effectiveMuted);
             }
-            _wallpaperVideo.Play();
+            if (_audioSync?.IsHoldingVideo != true)
+            {
+                _wallpaperVideo.Play();
+            }
             SyncContentScrollViewerCache();
             return true;
         }
@@ -1574,6 +1586,7 @@ public sealed class BackdropManager : IDisposable
     {
         if (!IsOnlineVideoBackdrop(_settingsProvider().BackdropType)) return;
 
+        SyncCompositionLoopTracking();
         if (_currentAudioStreamUrl != null)
         {
             _compositionVideoHost?.SetMuted(true);
@@ -1595,6 +1608,16 @@ public sealed class BackdropManager : IDisposable
         {
             _wallpaperVideo.IsMuted = _isOnlineVideoMuted;
             _wallpaperVideo.Volume = _isOnlineVideoMuted ? 0.0 : 1.0;
+        }
+    }
+
+    private void SyncCompositionLoopTracking()
+    {
+        if (_compositionVideoHost == null) return;
+        _compositionVideoHost.VideoLooped -= OnCompositionVideoLooped;
+        if (_compositionVideoHost.IsActive && _currentAudioStreamUrl != null && !_isOnlineVideoMuted && !_currentVideoIsLive)
+        {
+            _compositionVideoHost.VideoLooped += OnCompositionVideoLooped;
         }
     }
 

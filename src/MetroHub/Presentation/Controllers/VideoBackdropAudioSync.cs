@@ -102,12 +102,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         if (_isMuted)
         {
             Interlocked.Increment(ref _generation);
-            _pendingSeekToVideoPosition = false;
-            _isAudioOpening = false;
-            _isAudioBuffering = false;
-            _isAudioOpened = false;
-            ReleaseSource();
-            SetVideoHold(false);
+            ResetAudioState();
             VideoWallpaperLog.Info("AudioSync", "Muted", "companion audio released");
             return;
         }
@@ -154,21 +149,12 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     public void Stop()
     {
         Interlocked.Increment(ref _generation);
-        _audioUrl = null;
-        _pendingSeekToVideoPosition = false;
-        _isAudioOpening = false;
-        _isAudioBuffering = false;
-        _isAudioOpened = false;
         _isVideoPaused = false;
         _isVideoBuffering = false;
-        ReleaseSource();
-
-        Action<bool>? releaseHold = _setVideoHold;
+        ResetAudioState(clearUrl: true);
         _getVideoPosition = null;
         _isVideoBusy = null;
         _setVideoHold = null;
-        _isHoldingVideo = false;
-        releaseHold?.Invoke(false);
     }
 
     public void Dispose()
@@ -245,12 +231,22 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         catch (Exception ex)
         {
             VideoWallpaperLog.Warn("AudioSync", "OpenFail", $"source={VideoWallpaperLog.SummarizeUrl(_audioUrl)}", ex);
-            _isAudioOpening = false;
-            _isAudioBuffering = false;
-            _isAudioOpened = false;
-            ReleaseSource();
-            SetVideoHold(false);
+            ResetAudioState();
         }
+    }
+
+    private void ResetAudioState(bool clearUrl = false)
+    {
+        if (clearUrl)
+        {
+            _audioUrl = null;
+        }
+        _pendingSeekToVideoPosition = false;
+        _isAudioOpening = false;
+        _isAudioBuffering = false;
+        _isAudioOpened = false;
+        ReleaseSource();
+        SetVideoHold(false);
     }
 
     private void SyncPlaybackState()
@@ -266,18 +262,16 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         SetVideoHold(audioBusy);
 
         bool videoBusy = _isVideoBuffering || (_isVideoBusy?.Invoke() ?? false);
-        bool shouldPlayAudio = _isAudioOpened && !audioBusy && !_isVideoPaused && !videoBusy;
-
-        if (shouldPlayAudio)
-        {
-            if (_audioPlayer != null && _audioPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
-            {
-                Safe.TryIgnore(() => _audioPlayer.Play(), "VideoBackdropAudioSync.Play");
-            }
-        }
-        else
+        if (_isVideoPaused || videoBusy)
         {
             PauseAudioPlayer();
+            return;
+        }
+
+        if (_isAudioOpened && _audioPlayer != null &&
+            _audioPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+        {
+            Safe.TryIgnore(() => _audioPlayer.Play(), "VideoBackdropAudioSync.Play");
         }
     }
 
@@ -349,15 +343,8 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaOpened");
     }
 
-    private void OnAudioMediaEnded(MediaPlayer sender, object args)
-    {
-        int gen = Volatile.Read(ref _generation);
-        _dispatcher.InvokeAsync(() =>
-        {
-            if (_isDisposed || gen != Volatile.Read(ref _generation)) return;
-            VideoWallpaperLog.Info("AudioSync", "Ended", $"a{gen}");
-        }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaEnded");
-    }
+    private void OnAudioMediaEnded(MediaPlayer sender, object args) =>
+        VideoWallpaperLog.Info("AudioSync", "Ended", $"a{Volatile.Read(ref _generation)}");
 
     private void OnAudioMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
     {
@@ -368,13 +355,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             if (_isDisposed || gen != Volatile.Read(ref _generation)) return;
 
             VideoWallpaperLog.Warn("AudioSync", "Failed", $"a{gen}  {msg}");
-            _audioUrl = null;
-            _pendingSeekToVideoPosition = false;
-            _isAudioOpening = false;
-            _isAudioBuffering = false;
-            _isAudioOpened = false;
-            ReleaseSource();
-            SetVideoHold(false);
+            ResetAudioState(clearUrl: true);
         }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaFailed");
     }
 
