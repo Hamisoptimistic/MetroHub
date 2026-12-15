@@ -15,6 +15,18 @@ using MetroHub.Presentation.Themes;
 
 namespace MetroHub.Presentation.Controllers;
 
+public readonly record struct OnlineVideoPlaybackState(
+    bool IsActive,
+    bool IsPaused,
+    bool IsMuted,
+    double Volume,
+    TimeSpan Position,
+    TimeSpan Duration,
+    bool CanSeek,
+    bool IsLive,
+    bool CanGoPrevious,
+    bool CanGoNext);
+
 /// <summary>
 /// Manages window backdrops (Mica, Acrylic, Windows Desktop Wallpaper, Custom Wallpapers, 
 /// Bing Daily, Windows Spotlight Daily, video wallpapers, dimming, and parallax scrolling).
@@ -55,9 +67,11 @@ public sealed class BackdropManager : IDisposable
     private CompositionVideoBackdropHost? _compositionVideoHost;
     private VideoBackdropAudioSync? _audioSync;
     private bool _isOnlineVideoMuted;
+    private double _onlineVideoVolume = 1.0;
     private string? _currentAudioStreamUrl;
     private bool _currentVideoIsLive;
     private bool _isVideoPaused;
+    private bool _isVideoPausedByUser;
     private bool _isDriftHeartbeatSubscribed;
     private bool _isDisposed;
     private bool _isWpfVideoPausedByHost;
@@ -77,12 +91,181 @@ public sealed class BackdropManager : IDisposable
     public string? CurrentLoadedWallpaperPath => _currentLoadedWallpaperPath;
     public BackdropShaderDriver ShaderDriver => _shaderDriver;
     public bool IsOnlineVideoMuted => _isOnlineVideoMuted;
+    public bool IsOnlineVideoPaused => _isVideoPausedByUser;
+    public double OnlineVideoVolume => _onlineVideoVolume;
+
+    public event Action? OnlineVideoStateChanged;
 
     public bool ToggleOnlineVideoMute()
     {
+        if (_isOnlineVideoMuted && _onlineVideoVolume <= 0.001)
+        {
+            _onlineVideoVolume = 0.5;
+            _settingsProvider().OnlineVideoVolume = _onlineVideoVolume;
+            SettingsService.Instance.Save();
+        }
+
         _isOnlineVideoMuted = !_isOnlineVideoMuted;
         ApplyCurrentVideoMuteState();
+        OnlineVideoStateChanged?.Invoke();
         return _isOnlineVideoMuted;
+    }
+
+    public void SetOnlineVideoVolume(double volume, bool persist = false)
+    {
+        double clamped = Math.Clamp(volume, 0.0, 1.0);
+        _onlineVideoVolume = clamped;
+        _isOnlineVideoMuted = clamped <= 0.001;
+        ApplyCurrentVideoMuteState();
+        if (persist)
+        {
+            _settingsProvider().OnlineVideoVolume = clamped;
+            SettingsService.Instance.Save();
+        }
+        OnlineVideoStateChanged?.Invoke();
+    }
+
+    public bool ToggleOnlineVideoPlayPause()
+    {
+        if (!IsOnlineVideoBackdrop(_settingsProvider().BackdropType)) return false;
+
+        _isVideoPausedByUser = !_isVideoPausedByUser;
+        if (_isVideoPausedByUser)
+        {
+            PauseVideo();
+        }
+        else
+        {
+            ResumeVideo();
+        }
+
+        OnlineVideoStateChanged?.Invoke();
+        return _isVideoPausedByUser;
+    }
+
+    public void SeekOnlineVideo(TimeSpan position)
+    {
+        if (!IsOnlineVideoBackdrop(_settingsProvider().BackdropType) || _currentVideoIsLive) return;
+
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            if (!compHost.CanSeek) return;
+            compHost.Seek(position);
+            _audioSync?.NotifyVideoSeeked(compHost.Position);
+            OnlineVideoStateChanged?.Invoke();
+            return;
+        }
+
+        if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null } &&
+            _wallpaperVideo.NaturalDuration.HasTimeSpan)
+        {
+            TimeSpan duration = _wallpaperVideo.NaturalDuration.TimeSpan;
+            TimeSpan clamped = position < TimeSpan.Zero ? TimeSpan.Zero : (position > duration ? duration : position);
+            _wallpaperVideo.Position = clamped;
+            _audioSync?.NotifyVideoSeeked(clamped);
+            OnlineVideoStateChanged?.Invoke();
+        }
+    }
+
+    public bool StepOnlineVideo(int delta)
+    {
+        var settings = _settingsProvider();
+        if (ResolveAdjacentHistoryUrl(settings.OnlineVideoHistory, settings.OnlineVideoUrl, delta) is not string nextUrl)
+        {
+            return false;
+        }
+
+        settings.OnlineVideoUrl = nextUrl;
+        SettingsService.Instance.NotifyChanged(nameof(AppSettings.OnlineVideoUrl));
+        return true;
+    }
+
+    public OnlineVideoPlaybackState GetOnlineVideoPlaybackState()
+    {
+        var settings = _settingsProvider();
+        bool isOnlineVideo = IsOnlineVideoBackdrop(settings.BackdropType);
+        bool canStep = isOnlineVideo && settings.OnlineVideoHistory is { Count: > 1 };
+
+        if (!isOnlineVideo)
+        {
+            return new OnlineVideoPlaybackState(false, false, _isOnlineVideoMuted, _onlineVideoVolume, TimeSpan.Zero, TimeSpan.Zero, false, false, false, false);
+        }
+
+        TimeSpan position = TimeSpan.Zero;
+        TimeSpan duration = TimeSpan.Zero;
+        bool canSeek = false;
+        bool isActive = false;
+
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            isActive = true;
+            position = compHost.Position;
+            TimeSpan natural = compHost.NaturalDuration;
+            bool validDuration = natural > TimeSpan.Zero && natural < TimeSpan.FromDays(1);
+            duration = validDuration ? natural : TimeSpan.Zero;
+            canSeek = !_currentVideoIsLive && compHost.CanSeek && validDuration;
+        }
+        else if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null })
+        {
+            isActive = true;
+            position = _wallpaperVideo.Position;
+            if (_wallpaperVideo.NaturalDuration.HasTimeSpan)
+            {
+                duration = _wallpaperVideo.NaturalDuration.TimeSpan;
+                canSeek = !_currentVideoIsLive && duration > TimeSpan.Zero;
+            }
+        }
+
+        if (duration > TimeSpan.Zero && position > duration)
+        {
+            position = duration;
+        }
+        else if (position < TimeSpan.Zero)
+        {
+            position = TimeSpan.Zero;
+        }
+
+        return new OnlineVideoPlaybackState(
+            isActive,
+            _isVideoPausedByUser,
+            _isOnlineVideoMuted,
+            _onlineVideoVolume,
+            position,
+            duration,
+            canSeek,
+            _currentVideoIsLive,
+            canStep,
+            canStep);
+    }
+
+    internal static string? ResolveAdjacentHistoryUrl(
+        System.Collections.Generic.IReadOnlyList<OnlineVideoHistoryItem>? history,
+        string? currentUrl,
+        int delta)
+    {
+        if (history is null || history.Count <= 1 || delta == 0)
+        {
+            return null;
+        }
+
+        int currentIndex = -1;
+        string trimmedCurrent = currentUrl?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(trimmedCurrent))
+        {
+            for (int i = 0; i < history.Count; i++)
+            {
+                if (string.Equals(history[i].Url?.Trim(), trimmedCurrent, StringComparison.OrdinalIgnoreCase))
+                {
+                    currentIndex = i;
+                    break;
+                }
+            }
+        }
+
+        int baseIndex = currentIndex >= 0 ? currentIndex : 0;
+        int nextIndex = ((baseIndex + delta) % history.Count + history.Count) % history.Count;
+        string? nextUrl = history[nextIndex].Url?.Trim();
+        return string.IsNullOrWhiteSpace(nextUrl) ? null : nextUrl;
     }
 
     public BackdropManager(
@@ -114,6 +297,9 @@ public sealed class BackdropManager : IDisposable
         _updateMenuChecksAction = updateMenuChecksAction;
         _shaderHost = shaderHost;
         _shaderDriver = new BackdropShaderDriver(_window, _customWallpaperHost);
+        double initialVolume = Math.Clamp(_settingsProvider().OnlineVideoVolume, 0.0, 1.0);
+        _onlineVideoVolume = initialVolume;
+        _isOnlineVideoMuted = initialVolume <= 0.001;
 
         SettingsService.Instance.SettingChanged += OnSettingChanged;
         _window.IsVisibleChanged += OnWindowIsVisibleChanged;
@@ -475,12 +661,14 @@ public sealed class BackdropManager : IDisposable
         _currentAudioStreamUrl = null;
         _currentVideoIsLive = false;
         _isVideoPaused = false;
+        _isVideoPausedByUser = false;
         SyncCompositionLoopTracking();
         _audioSync?.Stop();
         SyncDriftHeartbeatSubscription();
         _compositionVideoHost?.StopAndHide();
         StopWpfWallpaperVideoElement();
         SyncContentScrollViewerCache();
+        OnlineVideoStateChanged?.Invoke();
     }
 
     public void PauseVideo()
@@ -503,6 +691,7 @@ public sealed class BackdropManager : IDisposable
 
     public void ResumeVideo()
     {
+        if (_isVideoPausedByUser) return;
         _isVideoPaused = false;
         _audioSync?.SetVideoPaused(false);
         if (_compositionVideoHost is { IsActive: true } compHost)
@@ -527,11 +716,12 @@ public sealed class BackdropManager : IDisposable
     {
         _isWpfVideoOpened = true;
         _isWpfVideoBuffering = false;
-        if (_isWpfVideoPausedByHost || _audioSync?.IsHoldingVideo == true)
+        if (_isWpfVideoPausedByHost || _isVideoPausedByUser || _audioSync?.IsHoldingVideo == true)
         {
             Safe.TryIgnore(() => _wallpaperVideo?.Pause(), "BackdropManager.NotifyWpfVideoOpened");
         }
         _audioSync?.NotifyVideoOpened();
+        OnlineVideoStateChanged?.Invoke();
     }
 
     internal void NotifyWpfVideoBuffering(bool isBuffering)
@@ -1406,6 +1596,7 @@ public sealed class BackdropManager : IDisposable
             _compositionVideoHost.BufferingStateChanged += OnCompositionVideoBufferingChanged;
         }
 
+        _compositionVideoHost.SetVolume(muteVideoPlayer ? 0.0 : _onlineVideoVolume);
         _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
         bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
         if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer))
@@ -1444,6 +1635,7 @@ public sealed class BackdropManager : IDisposable
         _currentAudioStreamUrl = hasSplitAudio ? audioUrl : null;
         _currentVideoIsLive = isLive;
         _isVideoPaused = false;
+        _isVideoPausedByUser = false;
         if (!hasSplitAudio)
         {
             _audioSync?.Stop();
@@ -1466,6 +1658,7 @@ public sealed class BackdropManager : IDisposable
             if (hasSplitAudio && _compositionVideoHost != null)
             {
                 _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher, OnCompanionAudioFailed);
+                _audioSync.SetVolume(_onlineVideoVolume);
                 _audioSync.Configure(
                     audioUrl,
                     isLive,
@@ -1476,6 +1669,7 @@ public sealed class BackdropManager : IDisposable
                     _compositionVideoHost.SetAudioBufferingHold);
             }
             SyncDriftHeartbeatSubscription();
+            OnlineVideoStateChanged?.Invoke();
             VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
         }
@@ -1500,7 +1694,7 @@ public sealed class BackdropManager : IDisposable
             _compositionVideoHost.VideoLooped -= OnCompositionVideoLooped;
         }
         _wallpaperVideo.IsMuted = muteVideoPlayer;
-        _wallpaperVideo.Volume = muteVideoPlayer ? 0.0 : 1.0;
+        _wallpaperVideo.Volume = muteVideoPlayer ? 0.0 : _onlineVideoVolume;
         _isWpfVideoPausedByHost = false;
 
         if (string.Equals(_currentLoadedWallpaperPath, videoSource, StringComparison.OrdinalIgnoreCase) &&
@@ -1552,6 +1746,7 @@ public sealed class BackdropManager : IDisposable
             }
             SyncDriftHeartbeatSubscription();
             SyncContentScrollViewerCache();
+            OnlineVideoStateChanged?.Invoke();
             return true;
         }
         catch (Exception ex)
@@ -1571,6 +1766,7 @@ public sealed class BackdropManager : IDisposable
     {
         if (_wallpaperVideo == null) return;
         _audioSync ??= new VideoBackdropAudioSync(_window.Dispatcher, OnCompanionAudioFailed);
+        _audioSync.SetVolume(_onlineVideoVolume);
         _audioSync.Configure(
             audioUrl,
             isLive,
@@ -1611,6 +1807,7 @@ public sealed class BackdropManager : IDisposable
                 _wallpaperVideo.IsMuted = true;
                 _wallpaperVideo.Volume = 0.0;
             }
+            _audioSync?.SetVolume(_onlineVideoVolume);
             _audioSync?.SetMuted(_isOnlineVideoMuted);
             SyncDriftHeartbeatSubscription();
             return;
@@ -1620,12 +1817,13 @@ public sealed class BackdropManager : IDisposable
         SyncDriftHeartbeatSubscription();
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
+            compHost.SetVolume(_onlineVideoVolume);
             compHost.SetMuted(_isOnlineVideoMuted);
         }
         if (_wallpaperVideo is { Visibility: Visibility.Visible })
         {
             _wallpaperVideo.IsMuted = _isOnlineVideoMuted;
-            _wallpaperVideo.Volume = _isOnlineVideoMuted ? 0.0 : 1.0;
+            _wallpaperVideo.Volume = _isOnlineVideoMuted ? 0.0 : _onlineVideoVolume;
         }
     }
 
@@ -1639,7 +1837,11 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
-    private void OnCompositionVideoOpened() => _audioSync?.NotifyVideoOpened();
+    private void OnCompositionVideoOpened()
+    {
+        _audioSync?.NotifyVideoOpened();
+        OnlineVideoStateChanged?.Invoke();
+    }
 
     private void OnCompositionVideoBufferingChanged(bool isBuffering) => _audioSync?.NotifyVideoBuffering(isBuffering);
 
@@ -1862,5 +2064,6 @@ public sealed class BackdropManager : IDisposable
         }
 
         _currentLoadedWallpaperPath = null;
+        OnlineVideoStateChanged = null;
     }
 }

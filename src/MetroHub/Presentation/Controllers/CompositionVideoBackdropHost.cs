@@ -70,6 +70,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _isActive;
     private bool _isPausedByHost;
     private bool _isMuted;
+    private double _volume = 1.0;
     private bool _isPausedByAudioGate;
     private bool _syncingPlacement;
     private bool _isDisposed;
@@ -95,7 +96,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     public string? CurrentVideoPath { get; private set; }
     public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
     public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
+    public TimeSpan NaturalDuration => _mediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
     public bool CanSeek => _mediaPlayer?.PlaybackSession.CanSeek ?? false;
+    public bool IsPlaying => _mediaPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
 
     public event Action? VideoOpened;
     public event Action<bool>? BufferingStateChanged;
@@ -215,8 +218,35 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         if (_mediaPlayer != null)
         {
             _mediaPlayer.IsMuted = muted;
-            _mediaPlayer.Volume = muted ? 0.0 : 1.0;
+            _mediaPlayer.Volume = muted ? 0.0 : _volume;
         }
+    }
+
+    public void SetVolume(double volume)
+    {
+        if (_isDisposed) return;
+        _volume = Math.Clamp(volume, 0.0, 1.0);
+        if (_mediaPlayer != null && !_isMuted)
+        {
+            _mediaPlayer.Volume = _volume;
+        }
+    }
+
+    public void Seek(TimeSpan position)
+    {
+        if (_isDisposed || _mediaPlayer == null) return;
+        MediaPlaybackSession session = _mediaPlayer.PlaybackSession;
+        if (!session.CanSeek) return;
+
+        TimeSpan target = position < TimeSpan.Zero ? TimeSpan.Zero : position;
+        TimeSpan duration = session.NaturalDuration;
+        if (duration > TimeSpan.Zero && duration < TimeSpan.FromDays(1) && target > duration)
+        {
+            target = duration;
+        }
+
+        _lastObservedPosition = target;
+        Safe.TryIgnore(() => session.Position = target, "CompositionVideoBackdropHost.Seek");
     }
 
     public void SetAudioBufferingHold(bool hold)
@@ -379,7 +409,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         {
             IsLoopingEnabled = true,
             IsMuted = _isMuted,
-            Volume = _isMuted ? 0.0 : 1.0,
+            Volume = _isMuted ? 0.0 : _volume,
             AutoPlay = false
         };
         _mediaPlayer.CommandManager.IsEnabled = false;

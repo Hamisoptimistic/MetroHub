@@ -18,6 +18,7 @@ public sealed class AppSettings
     public DateTime? SlideshowLastChangedUtc { get; set; }
     public string? OnlineVideoUrl { get; set; }
     public int OnlineVideoMaxHeight { get; set; } = 1080;
+    public double OnlineVideoVolume { get; set; } = 1.0;
     public bool ShowMediaControlOverlay { get; set; } = true;
     public List<OnlineVideoHistoryItem> OnlineVideoHistory { get; set; } = new();
     public DateTime? YtDlpLastUpdatedUtc { get; set; }

@@ -296,8 +296,11 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         AddHandler(TileControl.TileModifiedEvent, new RoutedEventHandler(OnTileModified));
 
         SetupSidebarTimers();
-        SetupMediaOverlayTimers();
-        SyncMediaOverlayAvailability();
+        MediaControlOverlay?.Attach(
+            BackdropManager,
+            () => Settings,
+            () => IsDialogOpen,
+            () => MetroHub.Presentation.Dialogs.OnlineVideoDialog.Show(this));
 
         SidebarRail.InitializeSettings(Settings);
         SidebarRail.ShortcutsChanged += OnSidebarShortcutsChanged;
@@ -1168,7 +1171,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
 
     protected override void OnClosed(EventArgs e)
     {
-        StopMediaOverlayTimers();
+        MediaControlOverlay?.Dispose();
         CancelWorkspaceTransition();
         _runningAppTracker?.Dispose();
         _runningAppTracker = null;
@@ -1374,7 +1377,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         {
             HideSidebarRail(immediate: true);
         }
-        HideMediaControlOverlayPill(immediate: true);
+        MediaControlOverlay?.Hide(immediate: true);
 
         // Halt background services that are pointless when hidden
         InstalledAppsService.PauseWatchers();

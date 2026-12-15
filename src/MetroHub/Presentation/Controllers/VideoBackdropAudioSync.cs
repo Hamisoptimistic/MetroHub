@@ -30,6 +30,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private string? _loadedAudioUrl;
     private bool _isLive;
     private bool _isMuted;
+    private double _volume = 1.0;
     private bool _isVideoPaused;
     private bool _isVideoBuffering;
     private bool _isAudioOpening;
@@ -121,6 +122,34 @@ internal sealed class VideoBackdropAudioSync : IDisposable
 
         _pendingSeekToVideoPosition = true;
         OpenCurrentAudioUrl();
+    }
+
+    public void SetVolume(double volume)
+    {
+        if (_isDisposed) return;
+        _volume = Math.Clamp(volume, 0.0, 1.0);
+        if (_audioPlayer != null && !_isMuted)
+        {
+            _audioPlayer.Volume = _volume;
+        }
+    }
+
+    public void NotifyVideoSeeked(TimeSpan position)
+    {
+        if (_isDisposed || _audioUrl == null || _isMuted || _isLive || _audioPlayer == null || !_isAudioOpened)
+        {
+            return;
+        }
+
+        ResetPlaybackRate();
+        _lastDriftCorrectionUtc = DateTime.MinValue;
+        if (_audioPlayer.PlaybackSession.CanSeek)
+        {
+            TimeSpan clamped = position < TimeSpan.Zero ? TimeSpan.Zero : position;
+            Safe.TryIgnore(() => _audioPlayer.PlaybackSession.Position = clamped, "VideoBackdropAudioSync.Seek");
+        }
+
+        SyncPlaybackState();
     }
 
     public void SetVideoPaused(bool isPaused)
@@ -295,7 +324,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         {
             IsLoopingEnabled = false,
             IsMuted = false,
-            Volume = 1.0,
+            Volume = _volume,
             AutoPlay = false
         };
         _audioPlayer.CommandManager.IsEnabled = false;
@@ -328,7 +357,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _currentAudioSource = nextSource;
             _loadedAudioUrl = _audioUrl;
             _audioPlayer!.IsMuted = false;
-            _audioPlayer.Volume = 1.0;
+            _audioPlayer.Volume = _volume;
             _audioPlayer.Source = nextSource;
 
             previousSource?.Dispose();

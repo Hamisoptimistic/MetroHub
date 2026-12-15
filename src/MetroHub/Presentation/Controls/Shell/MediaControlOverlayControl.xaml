@@ -1,0 +1,208 @@
+<UserControl x:Class="MetroHub.Presentation.Controls.MediaControlOverlayControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             mc:Ignorable="d"
+             Height="46"
+             Focusable="False"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True"
+             TextOptions.TextFormattingMode="Ideal"
+             TextOptions.TextRenderingMode="Grayscale"
+             TextOptions.TextHintingMode="Animated">
+
+    <Border x:Name="OverlayBar"
+            Background="{DynamicResource DialogPanelBackground}"
+            BorderThickness="0"
+            Padding="12,0"
+            SnapsToDevicePixels="True"
+            UseLayoutRounding="True">
+        <Grid VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 1. Transport Controls: Prev | Play/Pause | Next -->
+            <StackPanel Grid.Column="0"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <Button x:Name="PrevButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        ToolTip="Previous Video"
+                        AutomationProperties.Name="Previous Video"
+                        Click="OnPrevClick">
+                    <ui:SymbolIcon Symbol="Previous24"
+                                   FontSize="15"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                </Button>
+
+                <Button x:Name="PlayPauseButton"
+                        Style="{StaticResource WidgetMediumButtonStyle}"
+                        Margin="4,0"
+                        ToolTip="Play / Pause"
+                        AutomationProperties.Name="Pause Video"
+                        Click="OnPlayPauseClick">
+                    <ui:SymbolIcon x:Name="PlayPauseIcon"
+                                   Symbol="Pause24"
+                                   FontSize="17"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                </Button>
+
+                <Button x:Name="NextButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        ToolTip="Next Video"
+                        AutomationProperties.Name="Next Video"
+                        Click="OnNextClick">
+                    <ui:SymbolIcon Symbol="Next24"
+                                   FontSize="15"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                </Button>
+            </StackPanel>
+
+            <!-- 2. Seekbar (VOD) or LIVE Badge -->
+            <Grid Grid.Column="1"
+                  Margin="16,0"
+                  VerticalAlignment="Center">
+                <Grid x:Name="SeekbarPanel"
+                      VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Name="PositionText"
+                               Grid.Column="0"
+                               Text="00:00"
+                               MinWidth="38"
+                               TextAlignment="Right"
+                               Margin="0,0,12,0"
+                               Typography.NumeralAlignment="Tabular"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+
+                    <controls:WidgetVolumeSlider x:Name="SeekSlider"
+                                                 Grid.Column="1"
+                                                 VerticalAlignment="Center"
+                                                 Minimum="0"
+                                                 Maximum="100"
+                                                 Value="0"
+                                                 IsMouseWheelEnabled="False"
+                                                 ProgressBrush="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                 ProgressPointerOverBrush="{DynamicResource SystemAccentColorSecondaryBrush}"
+                                                 AutomationProperties.Name="Seek Video"
+                                                 DragStarted="OnSeekDragStarted"
+                                                 DragCompleted="OnSeekDragCompleted"
+                                                 ValueChanged="OnSeekValueChanged" />
+
+                    <TextBlock x:Name="DurationText"
+                               Grid.Column="2"
+                               Text="00:00"
+                               MinWidth="38"
+                               TextAlignment="Left"
+                               Margin="12,0,0,0"
+                               Typography.NumeralAlignment="Tabular"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </Grid>
+
+                <Border x:Name="LiveBadge"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Padding="10,4"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Background="#24FFFFFF"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="6"
+                                 Height="6"
+                                 Margin="0,0,6,0"
+                                 Fill="{DynamicResource StatusDangerBrush}"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Text="LIVE"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 3. Audio Mute + Volume Slider -->
+            <StackPanel Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <Button x:Name="MuteButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        ToolTip="Mute / Unmute"
+                        AutomationProperties.Name="Mute Online Video"
+                        Click="OnMuteClick">
+                    <ui:SymbolIcon x:Name="MuteIcon"
+                                   Symbol="Speaker224"
+                                   FontSize="15"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                </Button>
+
+                <controls:WidgetVolumeSlider x:Name="VolumeSlider"
+                                             Width="105"
+                                             Margin="8,0,0,0"
+                                             VerticalAlignment="Center"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="100"
+                                             ProgressBrush="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                             ProgressPointerOverBrush="{DynamicResource SystemAccentColorSecondaryBrush}"
+                                             ToolTip="Volume"
+                                             AutomationProperties.Name="Video Volume"
+                                             DragStarted="OnVolumeDragStarted"
+                                             DragCompleted="OnVolumeDragCompleted"
+                                             ValueChanged="OnVolumeValueChanged" />
+            </StackPanel>
+
+            <!-- 4. Divider + Open Online Video Dialog -->
+            <StackPanel Grid.Column="3"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="12,0,0,0">
+                <Border Width="1"
+                        Height="18"
+                        Margin="0,0,12,0"
+                        Background="{DynamicResource WidgetDividerBrush}"
+                        VerticalAlignment="Center" />
+
+                <Button x:Name="OpenDialogButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        ToolTip="Online Video"
+                        AutomationProperties.Name="Open Online Video Dialog"
+                        Click="OnOpenDialogClick">
+                    <ui:SymbolIcon Symbol="Video24"
+                                   FontSize="15"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>
