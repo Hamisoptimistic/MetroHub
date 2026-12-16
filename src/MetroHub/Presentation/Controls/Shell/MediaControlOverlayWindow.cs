@@ -19,7 +19,6 @@ internal sealed class MediaControlOverlayWindow : Window
     private const int WM_NCACTIVATE = 0x0086;
     private const int MA_NOACTIVATE = 3;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const uint AcrylicGradientAbgr = 0x181E1A18;
 
     private HwndSource? _hwndSource;
     private bool _allowClose;
@@ -67,7 +66,8 @@ internal sealed class MediaControlOverlayWindow : Window
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
         {
-            NativeMethods.ApplyAcrylicBlurBehind(hwnd, AcrylicGradientAbgr, NativeMethods.DWMWCP_ROUND);
+            NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW, NativeMethods.DWMWCP_ROUND);
+            _ = NativeMethods.DefWindowProc(hwnd, WM_NCACTIVATE, new IntPtr(1), IntPtr.Zero);
         }
     }
 
@@ -107,7 +107,7 @@ internal sealed class MediaControlOverlayWindow : Window
         }
         _hwndSource?.AddHook(OnOverlayWndProc);
 
-        NativeMethods.ApplyAcrylicBlurBehind(hwnd, AcrylicGradientAbgr, NativeMethods.DWMWCP_ROUND);
+        NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW, NativeMethods.DWMWCP_ROUND);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
