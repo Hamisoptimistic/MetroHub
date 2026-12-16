@@ -108,7 +108,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("4K", resolved1080.Qualities[0].Label);
         Assert.True(resolved1080.Qualities[0].UsesSplitAudio);
         Assert.Equal(1440, resolved1080.Qualities[1].Height);
-        Assert.Equal("1440p", resolved1080.Qualities[1].Label);
+        Assert.Equal("2K", resolved1080.Qualities[1].Label);
         Assert.Equal(1080, resolved1080.Qualities[2].Height);
         Assert.Equal("1080p", resolved1080.Qualities[2].Label);
         Assert.Equal(720, resolved1080.Qualities[3].Height);
@@ -499,7 +499,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal(4, BackdropCatalog.OnlineVideoQualities.Count);
         Assert.Equal(new OnlineVideoQualityOption(720, "720p"), BackdropCatalog.OnlineVideoQualities[0]);
         Assert.Equal(new OnlineVideoQualityOption(1080, "1080p"), BackdropCatalog.OnlineVideoQualities[1]);
-        Assert.Equal(new OnlineVideoQualityOption(1440, "1440p"), BackdropCatalog.OnlineVideoQualities[2]);
+        Assert.Equal(new OnlineVideoQualityOption(1440, "2K"), BackdropCatalog.OnlineVideoQualities[2]);
         Assert.Equal(new OnlineVideoQualityOption(2160, "4K"), BackdropCatalog.OnlineVideoQualities[3]);
 
         Assert.Equal(720, BackdropCatalog.NormalizeOnlineVideoHeight(720));

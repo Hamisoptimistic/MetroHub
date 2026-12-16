@@ -90,7 +90,7 @@ public class OnlineVideoDialogViewModelTests
             vm.InputUrl = "https://cdn.example.com/loop.mp4";
             await vm.SearchAsync();
             Assert.True(vm.HasPreview);
-            Assert.Equal("1440p", vm.Preview!.QualityLabel);
+            Assert.Equal("2K", vm.Preview!.QualityLabel);
         }
         finally
         {

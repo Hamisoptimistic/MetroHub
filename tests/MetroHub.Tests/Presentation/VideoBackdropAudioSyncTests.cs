@@ -1,5 +1,6 @@
 using System;
 using MetroHub.Presentation.Controllers;
+using Windows.Media.Playback;
 using Xunit;
 
 namespace MetroHub.Tests;
@@ -113,5 +114,21 @@ public class VideoBackdropAudioSyncTests
         Assert.Equal(1.0, result.PlaybackRate);
         Assert.False(result.ShouldSeek);
         Assert.False(result.UpdateCooldown);
+    }
+
+    [Fact]
+    public void FormatMediaFailedMessage_IncludesHResultWhenErrorMessageEmpty()
+    {
+        var ext = new InvalidOperationException("HTTP 403 Forbidden") { HResult = unchecked((int)0x80190193) };
+
+        Assert.Equal(
+            "SourceNotSupported (hr=0x80190193): HTTP 403 Forbidden",
+            VideoBackdropAudioSync.FormatMediaFailedMessage(MediaPlayerError.SourceNotSupported, string.Empty, ext));
+        Assert.Equal(
+            "NetworkError (hr=0x80190193): Socket closed",
+            VideoBackdropAudioSync.FormatMediaFailedMessage(MediaPlayerError.NetworkError, "Socket closed", ext));
+        Assert.Equal(
+            "Unknown: Audio failed",
+            VideoBackdropAudioSync.FormatMediaFailedMessage(MediaPlayerError.Unknown, "", null));
     }
 }

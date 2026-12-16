@@ -473,7 +473,7 @@ public class PersonalizeSettingsViewModelTests
             current.OnlineVideoMaxHeight = 1440;
             var vm = new PersonalizeSettingsViewModel();
             Assert.Equal(1440, vm.SelectedOnlineVideoQuality.MaxHeight);
-            Assert.Equal("1440p", vm.SelectedOnlineVideoQuality.Label);
+            Assert.Equal("2K", vm.SelectedOnlineVideoQuality.Label);
 
             vm.SelectedOnlineVideoQuality = new OnlineVideoQualityOption(2160, "4K");
             Assert.Equal(2160, current.OnlineVideoMaxHeight);

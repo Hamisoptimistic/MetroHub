@@ -390,7 +390,7 @@ public class MediaControlOverlayTests
             IReadOnlyList<ResolvedVideoQuality> multiVariants =
             [
                 new(2160, "4K", "https://cdn.example/2160.mp4", true),
-                new(1440, "1440p", "https://cdn.example/1440.mp4", true),
+                new(1440, "2K", "https://cdn.example/1440.mp4", true),
                 new(1080, "1080p", "https://cdn.example/1080.mp4", true),
                 new(720, "720p", "https://cdn.example/720.mp4", true)
             ];
@@ -398,6 +398,8 @@ public class MediaControlOverlayTests
                 false, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
                 true, false, false, false, multiVariants, 2160));
             Assert.Equal(Visibility.Collapsed, qualityButton.Visibility);
+            Assert.Equal(54.0, qualityButton.Width);
+            Assert.Equal(14.0, qualityText.FontSize);
 
             // Active playback with fallback 1080p despite settings.OnlineVideoMaxHeight == 2160 -> shows "1080p"
             overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(

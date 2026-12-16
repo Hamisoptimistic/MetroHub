@@ -242,26 +242,22 @@
 
                 <Button x:Name="QualityButton"
                         Style="{StaticResource WidgetMicroButtonStyle}"
-                        Width="Auto"
-                        Padding="8,0"
+                        Width="54"
+                        Padding="0"
                         Margin="0,0,4,0"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
                         Visibility="Collapsed"
                         ToolTip="Video Quality"
                         AutomationProperties.Name="Video Quality"
                         PreviewMouseLeftButtonDown="OnQualityButtonPreviewMouseLeftButtonDown"
                         Click="OnQualityButtonClick">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="&#xE713;"
-                                   FontFamily="{DynamicResource AppIconFontFamily}"
-                                   FontSize="12"
-                                   Margin="0,0,5,0"
-                                   VerticalAlignment="Center" />
-                        <TextBlock x:Name="QualityButtonText"
-                                   FontFamily="{DynamicResource AppFontFamily}"
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <TextBlock x:Name="QualityButtonText"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
                 </Button>
 
                 <Popup x:Name="QualityPopup"

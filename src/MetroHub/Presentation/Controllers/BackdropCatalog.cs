@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using MetroHub.Core.Models;
 
 namespace MetroHub.Presentation.Controllers;
@@ -33,9 +34,17 @@ public static class BackdropCatalog
     [
         new(720, "720p"),
         new(1080, "1080p"),
-        new(1440, "1440p"),
+        new(1440, "2K"),
         new(2160, "4K")
     ];
+
+    public static string FormatOnlineVideoQualityLabel(int height) => height switch
+    {
+        >= 2160 => "4K",
+        1440 => "2K",
+        > 0 => string.Create(CultureInfo.InvariantCulture, $"{height}p"),
+        _ => "Auto"
+    };
 
     public static int NormalizeOnlineVideoHeight(int height) => height switch
     {

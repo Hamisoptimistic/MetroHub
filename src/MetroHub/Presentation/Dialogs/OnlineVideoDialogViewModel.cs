@@ -331,9 +331,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         int height = OnlineVideoResolver.TryParseResolvedHeight(resolved.StreamMeta)
             ?? BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
-        return height >= 2160
-            ? "4K"
-            : string.Create(CultureInfo.InvariantCulture, $"{height}p");
+        return BackdropCatalog.FormatOnlineVideoQualityLabel(height);
     }
 
     private void LoadHistoryFromSettings()

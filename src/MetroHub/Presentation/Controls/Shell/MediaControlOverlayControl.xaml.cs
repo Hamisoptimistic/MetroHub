@@ -145,9 +145,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     }
 
     internal static string FormatQualityLabel(int height) =>
-        height >= 2160
-            ? "4K"
-            : (height > 0 ? string.Create(CultureInfo.InvariantCulture, $"{height}p") : "Auto");
+        BackdropCatalog.FormatOnlineVideoQualityLabel(height);
 
     private void Detach()
     {

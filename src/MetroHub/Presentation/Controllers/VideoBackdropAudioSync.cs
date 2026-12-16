@@ -38,6 +38,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private bool _isAudioBuffering;
     private bool _isAudioOpened;
     private bool _pendingSeekToVideoPosition;
+    private bool _hasRetriedCurrentAudioUrl;
     private bool _isHoldingVideo;
     private bool _isDisposed;
     private int _generation;
@@ -95,6 +96,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _audioUrl = trimmedUrl;
         _isMuted = isMuted;
         _isQualitySwapHold = false;
+        _hasRetriedCurrentAudioUrl = false;
         _pendingSeekToVideoPosition = false;
         _lastDriftCorrectionUtc = DateTime.MinValue;
 
@@ -302,6 +304,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _isVideoPaused = false;
         _isVideoBuffering = false;
         _isQualitySwapHold = false;
+        _hasRetriedCurrentAudioUrl = false;
         ResetAudioState(clearUrl: true);
         _getVideoPosition = null;
         _isVideoBusy = null;
@@ -490,6 +493,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _isAudioOpened = true;
             _isAudioOpening = false;
             _isAudioBuffering = sender.PlaybackSession.PlaybackState == MediaPlaybackState.Buffering;
+            _hasRetriedCurrentAudioUrl = false;
 
             bool forceSeek = _pendingSeekToVideoPosition;
             _pendingSeekToVideoPosition = false;
@@ -519,16 +523,55 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private void OnAudioMediaEnded(MediaPlayer sender, object args) =>
         VideoWallpaperLog.Info("AudioSync", "Ended", $"a{Volatile.Read(ref _generation)}");
 
+    internal static string FormatMediaFailedMessage(MediaPlayerError error, string? errorMessage, Exception? extendedError)
+    {
+        string? detail = !string.IsNullOrWhiteSpace(errorMessage)
+            ? errorMessage.Trim()
+            : (!string.IsNullOrWhiteSpace(extendedError?.Message) ? extendedError.Message.Trim() : null);
+        if (extendedError is not null)
+        {
+            return detail is not null
+                ? $"{error} (hr=0x{extendedError.HResult:X8}): {detail}"
+                : $"{error} (hr=0x{extendedError.HResult:X8})";
+        }
+
+        return $"{error}: {detail ?? "Audio failed"}";
+    }
+
     private void OnAudioMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
     {
         int gen = Volatile.Read(ref _generation);
-        string msg = $"{args.Error}: {args.ErrorMessage ?? args.ExtendedErrorCode?.Message ?? "Audio failed"}";
+        string msg = FormatMediaFailedMessage(args.Error, args.ErrorMessage, args.ExtendedErrorCode);
         _dispatcher.InvokeAsync(() =>
         {
             if (_isDisposed || gen != Volatile.Read(ref _generation)) return;
 
             string failedUrl = _audioUrl ?? string.Empty;
             VideoWallpaperLog.Warn("AudioSync", "Failed", $"a{gen}  {msg}");
+
+            if (!_hasRetriedCurrentAudioUrl && !_isMuted && !string.IsNullOrWhiteSpace(_audioUrl))
+            {
+                _hasRetriedCurrentAudioUrl = true;
+                ResetAudioState(clearUrl: false);
+                int retryGen = Volatile.Read(ref _generation);
+                VideoWallpaperLog.Info("AudioSync", "Retry", $"a{gen} retrying cached audio once");
+                System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await System.Threading.Tasks.Task.Delay(300).ConfigureAwait(false);
+                    if (_isDisposed || retryGen != Volatile.Read(ref _generation)) return;
+                    _dispatcher.InvokeAsync(() =>
+                    {
+                        if (_isDisposed || retryGen != Volatile.Read(ref _generation) || _isMuted || string.IsNullOrWhiteSpace(_audioUrl))
+                        {
+                            return;
+                        }
+                        _pendingSeekToVideoPosition = true;
+                        OpenCurrentAudioUrl();
+                    }).FireAndForget("VideoBackdropAudioSync.RetryCachedAudio");
+                }).FireAndForget("VideoBackdropAudioSync.DelayRetryCachedAudio");
+                return;
+            }
+
             ResetAudioState(clearUrl: true);
             _onAudioFailed?.Invoke(failedUrl, msg);
         }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaFailed");

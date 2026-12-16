@@ -43,7 +43,7 @@ public sealed class OnlineVideoResolver
 {
     private const string YtDlpReleaseBaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(4);
-    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(35);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(14);
     private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
@@ -574,9 +574,7 @@ public sealed class OnlineVideoResolver
             var qualities = new List<ResolvedVideoQuality>(selectedTiers.Count);
             foreach (VideoCandidate c in selectedTiers)
             {
-                string label = c.Height >= 2160
-                    ? "4K"
-                    : (c.Height > 0 ? string.Create(CultureInfo.InvariantCulture, $"{c.Height}p") : "Auto");
+                string label = BackdropCatalog.FormatOnlineVideoQualityLabel(c.Height);
                 qualities.Add(new ResolvedVideoQuality(
                     c.Height,
                     label,
@@ -992,7 +990,7 @@ public sealed class OnlineVideoResolver
             return string.Empty;
         }
 
-        string actualLabel = actualHeight == 2160 ? "4K" : $"{actualHeight}p";
+        string actualLabel = BackdropCatalog.FormatOnlineVideoQualityLabel(actualHeight);
         return !caps.CanHardwareDecodeAv1 && actualHeight >= 1080
             ? $"Playing {actualLabel} (highest GPU-supported stream)"
             : $"Playing {actualLabel} (highest available)";
