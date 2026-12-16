@@ -918,6 +918,33 @@ public sealed class BackdropShaderEffectTests
         });
     }
 
+    [Fact]
+    public void VideoLoading_BytecodeLoads_AndDriverPopulatesDotRegisters()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var effect = MetroShaderEffect.TryCreate("VideoLoading");
+            Assert.NotNull(effect);
+            Assert.NotNull(effect.PixelShader);
+            Assert.True(effect.PixelShader.IsFrozen);
+
+            var window = new Window();
+            using var driver = new BackdropShaderDriver(window) { BypassHardwareTierCheck = true };
+            driver.Attach(effect);
+            driver.Tick();
+
+            var firstDot = (Point4D)effect.GetValue(MetroShaderEffect.DropProperties[0]);
+            Assert.InRange(firstDot.X, -1.0, 1.0);
+            Assert.InRange(firstDot.Y, -1.0, 1.0);
+            Assert.InRange(firstDot.Z, 0.0, 1.0);
+            Assert.InRange(firstDot.W, 0.25, 1.0);
+
+            var accentPack = (Point4D)effect.GetValue(MetroShaderEffect.DropProperties[16]);
+            Assert.InRange(accentPack.X, 0.0, 1.0);
+            Assert.InRange(accentPack.W, 0.0, 1.0);
+        });
+    }
+
     private static string WriteTempTinyPng()
     {
         string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"metrohub_wp_test_{Guid.NewGuid():N}.png");

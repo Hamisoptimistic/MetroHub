@@ -541,6 +541,31 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
+    internal void PrepareDeferredOnlineVideoBackdrop()
+    {
+        IntPtr hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        PrepareTransparentWindowSurface(hwnd);
+        NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_NONE);
+        if (_rootGrid != null)
+        {
+            _rootGrid.Background = FallbackDarkBrush;
+        }
+        _updateMenuChecksAction?.Invoke();
+        _isBackdropConfigured = true;
+    }
+
+    private void PrepareTransparentWindowSurface(IntPtr hwnd)
+    {
+        _window.Background = System.Windows.Media.Brushes.Transparent;
+        var hs = HwndSource.FromHwnd(hwnd);
+        if (hs?.CompositionTarget != null)
+        {
+            hs.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+        }
+    }
+
     public void ApplyConfiguredBackdrop(bool force = true)
     {
         var settings = _settingsProvider();
@@ -582,12 +607,7 @@ public sealed class BackdropManager : IDisposable
         IntPtr hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero) return;
 
-        _window.Background = System.Windows.Media.Brushes.Transparent;
-        var hs = HwndSource.FromHwnd(hwnd);
-        if (hs?.CompositionTarget != null)
-        {
-            hs.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
-        }
+        PrepareTransparentWindowSurface(hwnd);
 
         bool isLiveShader = IsLiveShader(settings.BackdropType);
         bool isStaticWallpaper = IsStaticWallpaper(settings.BackdropType);
@@ -1014,6 +1034,7 @@ public sealed class BackdropManager : IDisposable
                 _dailyWallpaperUpToDate = false;
                 if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
                 {
+                    StartOnlineVideoLoadingShader();
                     int requestedHeight = _forceOnlineVideo1080Fallback ? 1080 : settings.OnlineVideoMaxHeight;
                     VideoWallpaperLog.Section($"Backdrop Load (g{currentGen} · OnlineVideo)");
                     VideoWallpaperLog.Info("Backdrop", "Start", $"url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  quality={requestedHeight}p  overlay={settings.WallpaperOverlayEffect}");
@@ -1167,6 +1188,11 @@ public sealed class BackdropManager : IDisposable
         }
         _currentLoadedWallpaperPath = null;
         DetachShader();
+        if (_shaderHost != null)
+        {
+            _shaderHost.Effect = null;
+            _shaderHost.Visibility = Visibility.Collapsed;
+        }
         ClearStaticWallpaperImage();
         TeardownWallpaperVideo();
         ResetCustomWallpaperHost();
@@ -1530,7 +1556,19 @@ public sealed class BackdropManager : IDisposable
         {
             _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, null);
             _customWallpaperHost.Opacity = 1.0;
+            if (_customWallpaperHost is Panel hostPanel) hostPanel.Background = null;
             ResetHostParallax();
+        }
+        if (_shaderHost != null)
+        {
+            _shaderHost.BeginAnimation(UIElement.OpacityProperty, null);
+            _shaderHost.Opacity = 1.0;
+            _shaderHost.Width = double.NaN;
+            _shaderHost.Height = double.NaN;
+            _shaderHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _shaderHost.VerticalAlignment = VerticalAlignment.Stretch;
+            Panel.SetZIndex(_shaderHost, 0);
+            if (_shaderHost is System.Windows.Shapes.Shape shape) shape.Fill = Brushes.Black;
         }
         if (_wallpaperTranslateTransform != null) _wallpaperTranslateTransform.Y = 0;
         if (resetVideoTransform && _wallpaperVideoTranslateTransform != null) _wallpaperVideoTranslateTransform.Y = 0;
@@ -1657,7 +1695,7 @@ public sealed class BackdropManager : IDisposable
         if (_window.IsVisible) AdvanceSlideshow();
     }
 
-    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings, bool muteVideoPlayer, bool holdForAudio, bool startPaused = false)
+    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings, bool muteVideoPlayer, bool holdForAudio, bool startPaused = false, bool keepLoadingShader = false)
     {
         // Overlay shader effects (e.g. RainyGlass) run on the WPF MediaElement visual tree.
         if (MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect))
@@ -1682,12 +1720,15 @@ public sealed class BackdropManager : IDisposable
         }
 
         _currentLoadedWallpaperPath = imagePath;
-        ClearStaticWallpaperImage();
         StopWpfWallpaperVideoElement();
-        ResetCustomWallpaperHost();
-        if (_customWallpaperHost != null)
+        if (!keepLoadingShader)
         {
-            _customWallpaperHost.Visibility = Visibility.Collapsed;
+            ClearStaticWallpaperImage();
+            ResetCustomWallpaperHost();
+            if (_customWallpaperHost != null)
+            {
+                _customWallpaperHost.Visibility = Visibility.Collapsed;
+            }
         }
         if (_rootGrid != null)
         {
@@ -1741,8 +1782,12 @@ public sealed class BackdropManager : IDisposable
             VideoWallpaperLog.Info("Backdrop", "Local", $"file={VideoWallpaperLog.SummarizeUrl(videoSource)}{fileMeta}");
         }
 
-        DetachShader();
-        if (TryActivateVideoWallpaper(videoSource, settings, muteVideoPlayer, holdForAudio, startPaused))
+        bool keepLoadingShader = isOnlineVideo && _shaderDriver.ActiveEffect is { ShaderName: "VideoLoading" };
+        if (!keepLoadingShader)
+        {
+            DetachShader();
+        }
+        if (TryActivateVideoWallpaper(videoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader))
         {
             SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
@@ -1762,6 +1807,15 @@ public sealed class BackdropManager : IDisposable
             OnlineVideoStateChanged?.Invoke();
             VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
+        }
+        if (keepLoadingShader)
+        {
+            DetachShader();
+            if (_shaderHost != null)
+            {
+                _shaderHost.Effect = null;
+                _shaderHost.Visibility = Visibility.Collapsed;
+            }
         }
         if (_wallpaperVideo == null || _customWallpaperHost == null)
         {
@@ -1936,7 +1990,57 @@ public sealed class BackdropManager : IDisposable
     {
         ApplyPendingOnlineVideoRestore(isComposition: true);
         _audioSync?.NotifyVideoOpened();
+        FadeOutVideoLoadingShader();
         OnlineVideoStateChanged?.Invoke();
+    }
+
+    private void StartOnlineVideoLoadingShader()
+    {
+        if (_customWallpaperHost == null || _shaderHost == null) return;
+        if (!BackdropShaderDriver.IsHardwareAccelerated && !_shaderDriver.BypassHardwareTierCheck) return;
+        if (MetroShaderEffect.TryCreate("VideoLoading") is not { } shader) return;
+
+        TeardownWallpaperVideo();
+        ClearStaticWallpaperImage();
+        ResetCustomWallpaperHost();
+
+        var accent = SystemAccentColorService.CurrentAccentColor;
+        shader.AtmosphereColor = new System.Windows.Media.Media3D.Point4D(
+            accent.R / 255.0, accent.G / 255.0, accent.B / 255.0, 1.0);
+
+        if (_customWallpaperHost is Panel hostPanel) hostPanel.Background = FallbackDarkBrush;
+        _customWallpaperHost.Visibility = Visibility.Visible;
+
+        _shaderHost.Width = 180;
+        _shaderHost.Height = 180;
+        _shaderHost.HorizontalAlignment = HorizontalAlignment.Center;
+        _shaderHost.VerticalAlignment = VerticalAlignment.Center;
+        Panel.SetZIndex(_shaderHost, 10);
+        if (_shaderHost is System.Windows.Shapes.Shape shape) shape.Fill = Brushes.Transparent;
+        _shaderHost.Visibility = Visibility.Visible;
+        _shaderHost.Effect = shader;
+        AttachShader(shader);
+    }
+
+    private void FadeOutVideoLoadingShader()
+    {
+        if (_shaderDriver.ActiveEffect is not { ShaderName: "VideoLoading" } || _customWallpaperHost == null) return;
+
+        int gen = _wallpaperLoadGeneration;
+        var anim = new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(250));
+        anim.Completed += (_, _) =>
+        {
+            if (_isDisposed || gen != _wallpaperLoadGeneration) return;
+            DetachShader();
+            if (_shaderHost != null)
+            {
+                _shaderHost.Effect = null;
+                _shaderHost.Visibility = Visibility.Collapsed;
+            }
+            ResetCustomWallpaperHost();
+            _customWallpaperHost.Visibility = Visibility.Collapsed;
+        };
+        _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, anim);
     }
 
     private bool HasActiveVideoPlayback =>
@@ -2328,6 +2432,14 @@ public sealed class BackdropManager : IDisposable
         }
 
         _currentLoadedWallpaperPath = null;
+        DetachShader();
+        if (_shaderHost != null)
+        {
+            _shaderHost.Effect = null;
+            _shaderHost.Visibility = Visibility.Collapsed;
+        }
+        ResetCustomWallpaperHost();
+        if (_customWallpaperHost != null) _customWallpaperHost.Visibility = Visibility.Collapsed;
         TeardownWallpaperVideo();
 
         if (isOnlineVideo)

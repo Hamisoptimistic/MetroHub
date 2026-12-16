@@ -340,7 +340,7 @@ public sealed class OnlineVideoResolver
         TimeSpan timeout,
         CancellationToken ct)
     {
-        using Process process = Process.Start(psi)
+        using Process process = await Task.Run(() => Process.Start(psi), ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Failed to start yt-dlp process.");
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);

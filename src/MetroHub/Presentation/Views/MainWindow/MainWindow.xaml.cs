@@ -759,7 +759,17 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
     {
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
 
-        ApplyConfiguredBackdrop();
+        SnapToWorkArea();
+        if (BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType))
+        {
+            BackdropManager.PrepareDeferredOnlineVideoBackdrop();
+            ContentRendered -= OnInitialContentRenderedForOnlineVideo;
+            ContentRendered += OnInitialContentRenderedForOnlineVideo;
+        }
+        else
+        {
+            ApplyConfiguredBackdrop();
+        }
 
         var hwndSource = HwndSource.FromHwnd(hwnd);
         hwndSource?.AddHook(WndProc);
@@ -793,8 +803,15 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         {
             Safe.Log(ex, "MainWindow.SHChangeNotifyRegister");
         }
+    }
 
-        SnapToWorkArea();
+    private void OnInitialContentRenderedForOnlineVideo(object? sender, EventArgs e)
+    {
+        ContentRendered -= OnInitialContentRenderedForOnlineVideo;
+        if (BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType))
+        {
+            ApplyConfiguredBackdrop(force: true);
+        }
     }
 
     private void OnSystemForegroundChanged(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)

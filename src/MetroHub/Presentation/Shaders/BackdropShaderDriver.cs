@@ -59,6 +59,8 @@ public sealed class BackdropShaderDriver : IDisposable
     private double _smoothedMouseX = 0.5;
     private double _smoothedMouseY = 0.5;
     private TimeSpan _lastRenderingTime = TimeSpan.MinValue;
+    private double _loadingElapsedSeconds;
+    private double _loadingLastClockSeconds = -1.0;
 
     /// <summary>
     /// Indicates whether Direct3D Tier 2 (full hardware acceleration) is available.
@@ -124,6 +126,8 @@ public sealed class BackdropShaderDriver : IDisposable
         _smoothedMouseX = 0.5;
         _smoothedMouseY = 0.5;
         _lastRenderingTime = TimeSpan.MinValue;
+        _loadingElapsedSeconds = 0.0;
+        _loadingLastClockSeconds = -1.0;
         UpdateAspectRatio();
 
         if (effect.HasFeature(ShaderFeatures.PaletteCycle | ShaderFeatures.DragYaw))
@@ -301,6 +305,7 @@ public sealed class BackdropShaderDriver : IDisposable
         WeakReferenceMessenger.Default.Send(new ShaderActiveChangedMessage(false));
         _lastRenderTimeSeconds = -1.0;
         _lastRenderingTime = TimeSpan.MinValue;
+        _loadingLastClockSeconds = -1.0;
     }
 
     private void OnRendering(object? sender, EventArgs e)
@@ -335,6 +340,16 @@ public sealed class BackdropShaderDriver : IDisposable
         if (_activeEffect.HasFeature(ShaderFeatures.DropArray))
         {
             UpdateInkTrail(elapsedSeconds, _aspectRatio);
+        }
+
+        if (_activeEffect.HasFeature(ShaderFeatures.LoadingDots))
+        {
+            double dt = _loadingLastClockSeconds >= 0.0
+                ? Math.Clamp(elapsedSeconds - _loadingLastClockSeconds, 0.0, 0.05)
+                : 0.0;
+            _loadingLastClockSeconds = elapsedSeconds;
+            _loadingElapsedSeconds += dt;
+            UpdateLoadingDots(_loadingElapsedSeconds);
         }
     }
 
@@ -512,6 +527,142 @@ public sealed class BackdropShaderDriver : IDisposable
             }
             _activeEffect.SetDrop(i, new Point4D(_inkDrops[i].X, _inkDrops[i].Y, _inkDrops[i].Age, _inkDrops[i].Alive));
         }
+    }
+
+    private static readonly (double X, double Y, int Q)[] LoadingMetroGrid =
+    [
+        ( 0.13, -0.30, 0), ( 0.30, -0.30, 0), ( 0.30, -0.13, 0), ( 0.13, -0.13, 0),
+        ( 0.13,  0.13, 1), ( 0.30,  0.13, 1), ( 0.30,  0.30, 1), ( 0.13,  0.30, 1),
+        (-0.13,  0.30, 2), (-0.30,  0.30, 2), (-0.30,  0.13, 2), (-0.13,  0.13, 2),
+        (-0.13, -0.13, 3), (-0.30, -0.13, 3), (-0.30, -0.30, 3), (-0.13, -0.30, 3)
+    ];
+
+    private static readonly (double X, double Y, int Col)[] LoadingPlayTriangle =
+    [
+        (-0.09, -0.26, 1), ( 0.09, -0.17, 2), ( 0.27, -0.08, 3), ( 0.09,  0.00, 2),
+        ( 0.45,  0.00, 4), ( 0.27,  0.08, 3), ( 0.09,  0.17, 2), (-0.09,  0.26, 1),
+        (-0.27,  0.35, 0), (-0.27,  0.17, 0), (-0.09,  0.09, 1), (-0.27,  0.00, 0),
+        (-0.09, -0.09, 1), (-0.27, -0.17, 0), (-0.27, -0.35, 0), (-0.27, -0.35, 0)
+    ];
+
+    private void UpdateLoadingDots(double elapsedSec)
+    {
+        if (_activeEffect == null) return;
+
+        const double cycle = 4.8;
+        const double spinRate = (Math.PI * 4.0) / cycle;
+        const double rBase = 0.40;
+        double t = elapsedSec % cycle;
+        double squeeze = t is > 0.70 and < 0.95
+            ? 1.0 - 0.10 * Math.Sin(((t - 0.70) / 0.25) * Math.PI)
+            : 1.0;
+        double wavePhase = (t * (Math.PI * 2.0) * 3.0) / cycle;
+        double entryFade = Math.Clamp(elapsedSec / 0.18, 0.0, 1.0);
+        Span<double> accents = stackalloc double[16];
+
+        for (int i = 0; i < 16; i++)
+        {
+            double baseAng = (i / 16.0) * Math.PI * 2.0 - Math.PI / 2.0;
+            double ringAng = baseAng + spinRate * t;
+            double rx = Math.Cos(ringAng) * rBase * squeeze;
+            double ry = Math.Sin(ringAng) * rBase * squeeze;
+
+            double orbitalPulse = 0.5 + 0.5 * Math.Cos(baseAng - wavePhase);
+            double ringAlpha = 0.68 + 0.28 * orbitalPulse;
+            double ringAccent = 0.28 * orbitalPulse * orbitalPulse;
+
+            double x = rx;
+            double y = ry;
+            double alpha = ringAlpha;
+            double radius = 1.0;
+            double accentMix = ringAccent;
+
+            if (t is >= 0.90 and < 1.85)
+            {
+                var g = LoadingMetroGrid[i];
+                double kMetro = EaseSnap(Math.Clamp((t - (0.90 + g.Q * 0.035)) / 0.36, 0.0, 1.0));
+                (x, y) = SwirlLerp(rx, ry, g.X, g.Y, kMetro, 0.20);
+                alpha = ringAlpha + (0.92 - ringAlpha) * kMetro;
+                accentMix = ringAccent * (1.0 - kMetro);
+
+                if (t >= 1.32)
+                {
+                    double p = (t - 1.32) / 0.53;
+                    double qCenter = g.Q / 4.0 + 0.12;
+                    double diff = (p - qCenter) / 0.16;
+                    double qPulse = Math.Exp(-(diff * diff));
+                    double breath = 1.0 + 0.06 * Math.Sin(p * Math.PI);
+                    x *= breath;
+                    y *= breath;
+                    alpha = 0.74 + 0.26 * qPulse;
+                    radius = 0.95 + 0.15 * qPulse;
+                    accentMix = 0.40 * qPulse;
+                }
+            }
+            else if (t is >= 1.85 and < 2.95)
+            {
+                var g = LoadingMetroGrid[i];
+                var pt = LoadingPlayTriangle[i];
+                double kPlay = EaseSnap(Math.Clamp((t - (1.85 + pt.Col * 0.035)) / 0.36, 0.0, 1.0));
+                (x, y) = SwirlLerp(g.X, g.Y, pt.X, pt.Y, kPlay, -0.18);
+                alpha = 0.92;
+
+                if (i == 15)
+                {
+                    double hide = 1.0 - Math.Clamp((t - 1.90) / 0.18, 0.0, 1.0);
+                    alpha *= hide;
+                    radius *= hide;
+                }
+                else if (t >= 2.28)
+                {
+                    double sweep = (t - 2.28) / 0.67;
+                    double colNorm = pt.Col / 4.0;
+                    double diff = (sweep - colNorm) / 0.22;
+                    double pulse = Math.Exp(-(diff * diff));
+                    alpha = 0.72 + 0.28 * pulse;
+                    radius = 0.95 + 0.15 * pulse;
+                    accentMix = (i == 4 ? 0.55 : 0.24) * pulse;
+                }
+            }
+            else if (t is >= 2.95 and < 3.60)
+            {
+                var pt = LoadingPlayTriangle[i];
+                double kExit = EaseInOutCubic(Math.Clamp((t - (2.95 + (i / 16.0) * 0.10)) / 0.45, 0.0, 1.0));
+                (x, y) = SwirlLerp(pt.X, pt.Y, rx, ry, kExit, 0.22);
+                double startAlpha = i == 15 ? 0.0 : 0.90;
+                alpha = startAlpha + (ringAlpha - startAlpha) * kExit;
+                radius = i == 15 ? kExit : 1.0;
+                accentMix = ringAccent * kExit;
+            }
+
+            alpha *= entryFade;
+            _activeEffect.SetDrop(i, new Point4D(x, y, Math.Clamp(alpha, 0.0, 1.0), Math.Clamp(radius, 0.0, 1.0)));
+            accents[i] = Math.Clamp(accentMix, 0.0, 1.0);
+        }
+
+        for (int g = 0; g < 4; g++)
+        {
+            int b = g * 4;
+            _activeEffect.SetDrop(16 + g, new Point4D(accents[b], accents[b + 1], accents[b + 2], accents[b + 3]));
+        }
+    }
+
+    private static (double X, double Y) SwirlLerp(double x0, double y0, double x1, double y1, double t, double arc)
+    {
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double c = Math.Sin(t * Math.PI) * arc;
+        return (x0 + dx * t - dy * c, y0 + dy * t + dx * c);
+    }
+
+    private static double EaseInOutCubic(double t) =>
+        t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0;
+
+    private static double EaseSnap(double t)
+    {
+        const double c1 = 0.72;
+        double u = t - 1.0;
+        return 1.0 + (c1 + 1.0) * u * u * u + c1 * u * u;
     }
 
     private static bool IsPointerOverInteractive()

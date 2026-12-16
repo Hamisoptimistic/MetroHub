@@ -19,7 +19,8 @@ public enum ShaderFeatures
     MouseState = 1 << 0,
     PaletteCycle = 1 << 1,
     DragYaw = 1 << 2,
-    DropArray = 1 << 3
+    DropArray = 1 << 3,
+    LoadingDots = 1 << 4
 }
 
 /// <summary>
@@ -224,7 +225,7 @@ public class MetroShaderEffect : ShaderEffect
         UpdateShaderValue(AtmosphereColorProperty);
         UpdateShaderValue(DimScaleProperty);
 
-        if (HasFeature(ShaderFeatures.DropArray))
+        if (HasFeature(ShaderFeatures.DropArray) || HasFeature(ShaderFeatures.LoadingDots))
         {
             for (int i = 0; i < 24; i++)
             {
@@ -412,6 +413,8 @@ public class MetroShaderEffect : ShaderEffect
                     SpecularInput = BlackBrush.Value,
                     AtmosphereColor = new Point4D(1.0, 1.0, 1.0, 4.0)
                 },
+            _ when string.Equals(effectName, "VideoLoading", StringComparison.OrdinalIgnoreCase) =>
+                new MetroShaderEffect("VideoLoading", new Point4D(0, 0, 0, 0), ShaderFeatures.LoadingDots),
             _ => null
         };
 
