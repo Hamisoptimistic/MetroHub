@@ -867,4 +867,25 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.False(resolved.HttpHeaders.ContainsKey("Proxy-Connection"));
         Assert.False(resolved.HttpHeaders.ContainsKey("Content-Length"));
     }
+
+    [Fact]
+    public void ParseYtDlpJson_RumbleStyleHlsWithoutVcodec_SelectsMuxedVideoAndSkipsTimeline()
+    {
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        const string rumbleJson = """
+            {
+              "title": "Rumble Video",
+              "formats": [
+                { "url": "https://cdn.example.com/audio.aac", "vcodec": "none", "acodec": "aac", "protocol": "https", "ext": "aac", "abr": 192 },
+                { "url": "https://cdn.example.com/timeline.mp4", "format_note": "Timeline", "vcodec": null, "acodec": "none", "video_ext": "mp4", "width": 320, "height": 180, "protocol": "https", "ext": "mp4", "tbr": 11 },
+                { "url": "https://cdn.example.com/clip.tar?r_file=chunklist.m3u8", "vcodec": null, "acodec": null, "video_ext": "mp4", "width": 1280, "height": 720, "protocol": "m3u8_native", "ext": "mp4", "tbr": 2080 }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(rumbleJson, "rumble.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("https://cdn.example.com/clip.tar?r_file=chunklist.m3u8", resolved.StreamUrl);
+        Assert.Null(resolved.AudioStreamUrl);
+    }
 }

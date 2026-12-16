@@ -244,10 +244,12 @@ public sealed class LocalMediaHeaderProxyTests
         Assert.Equal([null, null], seenCookies);
     }
 
-    [Fact]
-    public async Task Upstream403OnOpenEndedRange_FallsBackToBoundedChunksAndStreamsFullBody()
+    [Theory]
+    [InlineData(403, "Forbidden")]
+    [InlineData(567, "Bilibili Mirror Rejected")]
+    public async Task UpstreamUnboundedRejection_FallsBackToBoundedChunksAndStreamsFullBody(int rejectStatus, string rejectReason)
     {
-        byte[] payload = new byte[(2 * 1024 * 1024) + 512];
+        byte[] payload = new byte[(5 * 1024 * 1024) + 512];
         for (int i = 0; i < payload.Length; i++)
         {
             payload[i] = (byte)(i % 251);
@@ -258,9 +260,9 @@ public sealed class LocalMediaHeaderProxyTests
             if (!req.Headers.TryGetValue("Range", out string? range) ||
                 !range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
             {
-                byte[] forbidden = Encoding.ASCII.GetBytes(
-                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(forbidden, ct);
+                byte[] rejected = Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 {rejectStatus} {rejectReason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(rejected, ct);
                 return;
             }
 
@@ -268,11 +270,11 @@ public sealed class LocalMediaHeaderProxyTests
             if (!long.TryParse(parts[0], out long start) ||
                 parts.Length < 2 ||
                 !long.TryParse(parts[1], out long end) ||
-                end - start + 1 > 2 * 1024 * 1024)
+                end - start + 1 > 4 * 1024 * 1024)
             {
-                byte[] forbidden = Encoding.ASCII.GetBytes(
-                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(forbidden, ct);
+                byte[] rejected = Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 {rejectStatus} {rejectReason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(rejected, ct);
                 return;
             }
 

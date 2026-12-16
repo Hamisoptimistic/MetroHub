@@ -796,6 +796,8 @@ public sealed class OnlineVideoResolver
 
         string? vcodec = GetJsonString(el, "vcodec");
         string? acodec = GetJsonString(el, "acodec");
+        string? videoExt = GetJsonString(el, "video_ext");
+        string? formatNote = GetJsonString(el, "format_note");
 
         if (topLevelFallback &&
             (!TopLevelMediaExtensions.Contains(ext) ||
@@ -823,13 +825,20 @@ public sealed class OnlineVideoResolver
             return;
         }
 
-        if ((vcodec is null && !topLevelFallback) ||
+        bool isHls = protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase);
+        int height = GetJsonInt(el, "height");
+        bool allowMissingVcodec = topLevelFallback ||
+                                  (height > 0 &&
+                                   !string.Equals(videoExt, "none", StringComparison.OrdinalIgnoreCase) &&
+                                   !string.Equals(formatNote, "Timeline", StringComparison.OrdinalIgnoreCase) &&
+                                   (isHls || string.Equals(videoExt, "mp4", StringComparison.OrdinalIgnoreCase) || string.Equals(videoExt, "webm", StringComparison.OrdinalIgnoreCase)));
+
+        if ((vcodec is null && !allowMissingVcodec) ||
             string.Equals(vcodec, "images", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        bool isHls = protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase);
         if (!IsPlayableVideoCodec(vcodec, ext, isHls, caps))
         {
             return;
@@ -841,7 +850,6 @@ public sealed class OnlineVideoResolver
                                              vcodec.StartsWith("vp9.2", StringComparison.OrdinalIgnoreCase)));
 
         int width = GetJsonInt(el, "width");
-        int height = GetJsonInt(el, "height");
         double fps = GetJsonDouble(el, "fps");
         double tbr = GetJsonDouble(el, "tbr");
         double bitrate = tbr > 0 ? tbr : GetJsonDouble(el, "vbr");

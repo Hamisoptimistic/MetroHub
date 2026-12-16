@@ -23,7 +23,8 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 {
     private const int StreamChunkSize = 64 * 1024;
     private const int MaxRequestHeaderBytes = 64 * 1024;
-    private const long BoundedChunkBytes = 2L * 1024 * 1024;
+    private const long FirstBoundedChunkBytes = 1L * 1024 * 1024;
+    private const long BoundedChunkBytes = 4L * 1024 * 1024;
 
     private static readonly Lazy<LocalMediaHeaderProxy> _instance = new(() => new LocalMediaHeaderProxy());
     public static LocalMediaHeaderProxy Instance => _instance.Value;
@@ -346,6 +347,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 
             if (!TryExtractToken(path, out string token) || !_routes.TryGetValue(token, out ProxyRoute? route))
             {
+                VideoWallpaperLog.Warn("Proxy", "NotFound", $"{method} {path}");
                 await TryWriteFixedResponseAsync(clientStream, NotFoundResponse, shutdownToken).ConfigureAwait(false);
                 return;
             }
@@ -353,6 +355,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             using CancellationTokenSource? requestCts = route.TryCreateLinkedCts();
             if (requestCts is null)
             {
+                VideoWallpaperLog.Warn("Proxy", "NotFound", $"{method} {path} (route disposed)");
                 await TryWriteFixedResponseAsync(clientStream, NotFoundResponse, shutdownToken).ConfigureAwait(false);
                 return;
             }
@@ -397,9 +400,9 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
                 clientIfRange,
                 requestCts.Token).ConfigureAwait(false);
 
-            if (upstreamResp.StatusCode == HttpStatusCode.Forbidden &&
+            if (ShouldFallbackToBoundedRanges(upstreamResp.StatusCode, isHead) &&
                 TryParseSingleByteRange(clientRange, out boundedHasRange, out boundedStart, out boundedEnd) &&
-                (!boundedHasRange || boundedEnd is null || boundedEnd.Value - boundedStart + 1 > BoundedChunkBytes))
+                (!boundedHasRange || boundedEnd is null || boundedEnd.Value - boundedStart + 1 > FirstBoundedChunkBytes))
             {
                 await RelayBoundedChunksAsync(
                     route, isHead, boundedHasRange, boundedStart, boundedEnd, clientIfRange, clientStream,
@@ -466,6 +469,11 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         }
     }
 
+    private static bool ShouldFallbackToBoundedRanges(HttpStatusCode statusCode, bool isHead) =>
+        statusCode == HttpStatusCode.Forbidden ||
+        (isHead && statusCode == HttpStatusCode.MethodNotAllowed) ||
+        (int)statusCode == 567;
+
     private static async Task RelaySingleResponseAsync(
         HttpResponseMessage upstreamResp,
         string fallbackMimeType,
@@ -474,6 +482,14 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         Action onHeadersSent,
         CancellationToken ct)
     {
+        if (!upstreamResp.IsSuccessStatusCode)
+        {
+            VideoWallpaperLog.Warn(
+                "Proxy",
+                "Upstream",
+                $"status={(int)upstreamResp.StatusCode} method={upstreamResp.RequestMessage?.Method.Method} host={upstreamResp.RequestMessage?.RequestUri?.Host}");
+        }
+
         byte[] responseHeaders = BuildResponseHeaders(upstreamResp, fallbackMimeType);
         await clientStream.WriteAsync(responseHeaders, ct).ConfigureAwait(false);
         onHeadersSent();
@@ -501,7 +517,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
     {
         long firstEnd = isHead
             ? start
-            : (end.HasValue ? Math.Min(end.Value, start + BoundedChunkBytes - 1) : start + BoundedChunkBytes - 1);
+            : (end.HasValue ? Math.Min(end.Value, start + FirstBoundedChunkBytes - 1) : start + FirstBoundedChunkBytes - 1);
 
         using HttpResponseMessage firstResp = await SendUpstreamRequestAsync(
             route, HttpMethod.Get, $"bytes={start}-{firstEnd}", clientIfRange, ct).ConfigureAwait(false);
@@ -547,24 +563,62 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             return;
         }
 
-        await CopyResponseBodyAsync(firstResp, clientStream, ct).ConfigureAwait(false);
-
         long cursor = (firstResp.Content.Headers.ContentRange?.To ?? firstEnd) + 1;
-        while (cursor <= targetEnd)
+        Task<HttpResponseMessage>? nextChunkTask = cursor <= targetEnd
+            ? SendUpstreamRequestAsync(route, HttpMethod.Get, $"bytes={cursor}-{Math.Min(cursor + BoundedChunkBytes - 1, targetEnd)}", null, ct)
+            : null;
+        try
         {
-            long chunkEnd = Math.Min(cursor + BoundedChunkBytes - 1, targetEnd);
-            using HttpResponseMessage chunkResp = await SendUpstreamRequestAsync(
-                route, HttpMethod.Get, $"bytes={cursor}-{chunkEnd}", null, ct).ConfigureAwait(false);
-            if (!chunkResp.IsSuccessStatusCode)
-            {
-                break;
-            }
+            await CopyResponseBodyAsync(firstResp, clientStream, ct).ConfigureAwait(false);
 
-            await CopyResponseBodyAsync(chunkResp, clientStream, ct).ConfigureAwait(false);
-            cursor = (chunkResp.Content.Headers.ContentRange?.To ?? chunkEnd) + 1;
+            while (nextChunkTask is not null)
+            {
+                using HttpResponseMessage chunkResp = await nextChunkTask.ConfigureAwait(false);
+                nextChunkTask = null;
+
+                if (!chunkResp.IsSuccessStatusCode)
+                {
+                    VideoWallpaperLog.Warn("Proxy", "Chunk", $"status={(int)chunkResp.StatusCode} offset={cursor} host={route.UpstreamUri.Host}");
+                    break;
+                }
+
+                long nextCursor = (chunkResp.Content.Headers.ContentRange?.To ?? Math.Min(cursor + BoundedChunkBytes - 1, targetEnd)) + 1;
+                nextChunkTask = nextCursor <= targetEnd
+                    ? SendUpstreamRequestAsync(route, HttpMethod.Get, $"bytes={nextCursor}-{Math.Min(nextCursor + BoundedChunkBytes - 1, targetEnd)}", null, ct)
+                    : null;
+
+                await CopyResponseBodyAsync(chunkResp, clientStream, ct).ConfigureAwait(false);
+                cursor = nextCursor;
+            }
+        }
+        finally
+        {
+            if (nextChunkTask is not null)
+            {
+                DisposePrefetchedResponseQuietly(nextChunkTask);
+            }
         }
 
         await clientStream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static void DisposePrefetchedResponseQuietly(Task<HttpResponseMessage> task)
+    {
+        _ = task.ContinueWith(
+            static t =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    Safe.TryIgnore(t.Result.Dispose, "LocalMediaHeaderProxy.DisposePrefetched");
+                }
+                else
+                {
+                    _ = t.Exception;
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static async Task CopyResponseBodyAsync(HttpResponseMessage upstreamResp, NetworkStream clientStream, CancellationToken ct)
