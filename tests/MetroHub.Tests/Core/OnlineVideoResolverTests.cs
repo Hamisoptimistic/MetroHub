@@ -603,6 +603,16 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Theory]
+    [InlineData("http://127.0.0.1:12345/s/abc.mp4", null)]
+    [InlineData("http://localhost:8080/s/abc.mp4", null)]
+    [InlineData("https://cdn.example.com/video.mp4", "mms://cdn.example.com:443/video.mp4")]
+    [InlineData("http://cdn.example.com/clip.webm?v=2", "mms://cdn.example.com:80/clip.webm?v=2")]
+    public void WinInetVideoCacheCleaner_TryBuildWinInetMmsUrl_IgnoresLoopbackUrlsAndNormalizesRemoteHttpUrls(string? input, string? expected)
+    {
+        Assert.Equal(expected, MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.TryBuildWinInetMmsUrl(input));
+    }
+
+    [Theory]
     [InlineData("mms://rr1---sn-cvh.googlevideo.com:443/videoplayback?itag=315&id=1", true)]
     [InlineData("https://rr1---sn-cvh.googlevideo.com/videoplayback?itag=140&id=1", true)]
     [InlineData("https://example.com/assets/app.js", false)]
@@ -681,5 +691,155 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    [Theory]
+    [InlineData("https://www.bilibili.com/en/video/BV1NBNJ62ED5/?p=2", "https://www.bilibili.com/video/BV1NBNJ62ED5/?p=2")]
+    [InlineData("https://www.bilibili.com/zh-hans/video/BV1NBNJ62ED5/?p=3", "https://www.bilibili.com/video/BV1NBNJ62ED5/?p=3")]
+    [InlineData("https://m.bilibili.com/video/BV1NBNJ62ED5/?p=2", "https://www.bilibili.com/video/BV1NBNJ62ED5/?p=2")]
+    [InlineData("https://www.bilibili.com/festival/video/BV1NBNJ62ED5/", "https://www.bilibili.com/festival/video/BV1NBNJ62ED5/")]
+    [InlineData("https://www.bilibili.com/cheese/video/BV1NBNJ62ED5/", "https://www.bilibili.com/cheese/video/BV1NBNJ62ED5/")]
+    [InlineData("https://www.bilibili.tv/en/video/BV1NBNJ62ED5/?p=2", "https://www.bilibili.tv/en/video/BV1NBNJ62ED5/?p=2")]
+    [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")]
+    public void CanonicalizeInputUrl_NormalizesBilibiliCnAndPreservesQueryAndOtherHosts(string input, string expected)
+    {
+        Assert.Equal(expected, OnlineVideoResolver.CanonicalizeInputUrl(input));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_UsesCanonicalBilibiliUrlForProcessAndCache()
+    {
+        var invokedUrls = new List<string>();
+        const string jsonPayload = """
+            {
+              "title": "Bili Cache Test",
+              "formats": [
+                { "url": "https://cdn.bilivideo.com/v.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        var resolver = new OnlineVideoResolver(
+            (psi, _) =>
+            {
+                invokedUrls.Add(psi.ArgumentList[^1]);
+                return Task.FromResult((0, jsonPayload, string.Empty));
+            },
+            (_, _) => Task.CompletedTask);
+
+        await resolver.ResolveAsync("https://m.bilibili.com/en/video/BV1NBNJ62ED5/?p=2");
+        await resolver.ResolveAsync("https://www.bilibili.com/video/BV1NBNJ62ED5/?p=2");
+
+        string invoked = Assert.Single(invokedUrls);
+        Assert.Equal("https://www.bilibili.com/video/BV1NBNJ62ED5/?p=2", invoked);
+    }
+
+    [Theory]
+    [InlineData("""{ "url": "https://player.bilibili.com/player.html?bvid=BV1NBNJ62ED5", "ext": "html" }""")]
+    [InlineData("""{ "url": "https://player.bilibili.com/player.html?bvid=BV1NBNJ62ED5", "ext": "mp4" }""")]
+    [InlineData("""{ "url": "https://cdn.example.com/thumb.jpg", "ext": "jpg" }""")]
+    [InlineData("""{ "url": "https://cdn.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a" }""")]
+    [InlineData("""{ "url": "https://cdn.example.com/audio.m4a", "ext": "m4a" }""")]
+    [InlineData("""{ "formats": [ { "url": "https://player.bilibili.com/player.htm", "vcodec": "avc1", "ext": "mp4", "height": 1080 }, { "url": "https://cdn.example.com/page", "vcodec": "avc1", "ext": "html", "height": 1080 } ] }""")]
+    public void ParseYtDlpJson_RejectsNonMediaHtmlAndInvalidTopLevelFallbacks(string json)
+    {
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        Assert.Null(OnlineVideoResolver.ParseYtDlpJson(json, "bilibili.com", maxHeight: 1080, caps));
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_BilibiliDash_PicksAvc1AndM4a_MergesSanitizesHeaders_AndDetectsHeaderProxy()
+    {
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+
+        const string bilibiliDashJson = """
+            {
+              "title": "Bilibili 1080p",
+              "http_headers": {
+                "User-Agent": "Mozilla/5.0",
+                "Referer": "https://www.bilibili.com/en/video/BV1NBNJ62ED5/",
+                "Accept-Encoding": "gzip, deflate",
+                "Host": "www.bilibili.com"
+              },
+              "formats": [
+                {
+                  "url": "https://cdn.bilivideo.com/1080_av01.mp4",
+                  "vcodec": "av01.0.08M.08",
+                  "acodec": "none",
+                  "width": 1920,
+                  "height": 1080,
+                  "fps": 60,
+                  "protocol": "https",
+                  "ext": "mp4",
+                  "tbr": 5500
+                },
+                {
+                  "url": "https://cdn.bilivideo.com/1080_hev1.mp4",
+                  "vcodec": "hev1.1.6.L120.90",
+                  "acodec": "none",
+                  "width": 1920,
+                  "height": 1080,
+                  "fps": 60,
+                  "protocol": "https",
+                  "ext": "mp4",
+                  "tbr": 4500
+                },
+                {
+                  "url": "https://cdn.bilivideo.com/1080_avc1.mp4",
+                  "vcodec": "avc1.640032",
+                  "acodec": "none",
+                  "width": 1920,
+                  "height": 1080,
+                  "fps": 60,
+                  "protocol": "https",
+                  "ext": "MP4",
+                  "tbr": 3200,
+                  "http_headers": {
+                    "referer": "https://www.bilibili.com/video/BV1NBNJ62ED5/",
+                    "Connection": "keep-alive",
+                    "Host": "cdn.bilivideo.com"
+                  }
+                },
+                {
+                  "url": "https://cdn.bilivideo.com/audio.m4s",
+                  "vcodec": "none",
+                  "acodec": "mp4a.40.2",
+                  "protocol": "https",
+                  "ext": "M4A",
+                  "abr": 192,
+                  "http_headers": {
+                    "Accept-Encoding": "identity",
+                    "Host": "cdn.bilivideo.com"
+                  }
+                }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(bilibiliDashJson, "bilibili.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("https://cdn.bilivideo.com/1080_avc1.mp4", resolved.StreamUrl);
+        Assert.Equal("mp4", resolved.FileExtension);
+        Assert.Equal("https://cdn.bilivideo.com/audio.m4s", resolved.AudioStreamUrl);
+        Assert.Equal("m4a", resolved.AudioFileExtension);
+
+        Assert.NotNull(resolved.HttpHeaders);
+        Assert.Equal("Mozilla/5.0", resolved.HttpHeaders["User-Agent"]);
+        Assert.Equal("https://www.bilibili.com/video/BV1NBNJ62ED5/", resolved.HttpHeaders["Referer"]);
+        Assert.False(resolved.HttpHeaders.ContainsKey("Accept-Encoding"));
+        Assert.False(resolved.HttpHeaders.ContainsKey("Host"));
+        Assert.False(resolved.HttpHeaders.ContainsKey("Connection"));
+
+        Assert.NotNull(resolved.AudioHttpHeaders);
+        Assert.Equal("Mozilla/5.0", resolved.AudioHttpHeaders["User-Agent"]);
+        Assert.Equal("https://www.bilibili.com/en/video/BV1NBNJ62ED5/", resolved.AudioHttpHeaders["Referer"]);
+        Assert.False(resolved.AudioHttpHeaders.ContainsKey("Accept-Encoding"));
+        Assert.False(resolved.AudioHttpHeaders.ContainsKey("Host"));
+
+        Assert.True(OnlineVideoResolver.NeedsHeaderProxy(resolved.HttpHeaders));
+        Assert.True(OnlineVideoResolver.NeedsHeaderProxy(resolved.AudioHttpHeaders));
+        Assert.True(OnlineVideoResolver.NeedsHeaderProxy(new Dictionary<string, string> { ["X-Custom"] = "1" }));
+        Assert.False(OnlineVideoResolver.NeedsHeaderProxy(new Dictionary<string, string> { ["User-Agent"] = "Mozilla/5.0" }));
+        Assert.False(OnlineVideoResolver.NeedsHeaderProxy(null));
     }
 }

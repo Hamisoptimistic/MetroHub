@@ -94,7 +94,17 @@ public sealed class BackdropManager : IDisposable
     private VideoBackdropAudioSync? _audioSync;
     private bool _isOnlineVideoMuted;
     private double _onlineVideoVolume = 1.0;
+    private sealed record ProxyLeaseState(
+        string RemoteUrl,
+        IReadOnlyDictionary<string, string>? Headers,
+        LocalMediaHeaderProxy.ProxyStreamLease Lease)
+    {
+        public string LocalUrl => Lease.LocalUri.AbsoluteUri;
+    }
+
     private string? _currentAudioStreamUrl;
+    private ProxyLeaseState? _videoProxyLease;
+    private ProxyLeaseState? _audioProxyLease;
     private bool _currentVideoIsLive;
     private bool _isVideoPaused;
     private bool _isVideoPausedByUser;
@@ -757,6 +767,7 @@ public sealed class BackdropManager : IDisposable
         SyncDriftHeartbeatSubscription();
         _compositionVideoHost?.StopAndHide();
         StopWpfWallpaperVideoElement();
+        DisposeActiveProxyLeases();
         SyncContentScrollViewerCache();
         OnlineVideoStateChanged?.Invoke();
     }
@@ -980,6 +991,10 @@ public sealed class BackdropManager : IDisposable
             string? imagePath = null;
             string? videoSource = null;
             string? audioSource = null;
+            IReadOnlyDictionary<string, string>? videoHeaders = null;
+            string? videoFileExtension = null;
+            IReadOnlyDictionary<string, string>? audioHeaders = null;
+            string? audioFileExtension = null;
             bool videoIsLive = false;
 
             if (string.Equals(backdropType, "DesktopWallpaper", StringComparison.OrdinalIgnoreCase))
@@ -1066,6 +1081,10 @@ public sealed class BackdropManager : IDisposable
                     videoSource = resolved.StreamUrl;
                     videoIsLive = resolved.IsLive;
                     audioSource = resolved.AudioStreamUrl;
+                    videoHeaders = resolved.HttpHeaders;
+                    videoFileExtension = resolved.FileExtension;
+                    audioHeaders = resolved.AudioHttpHeaders;
+                    audioFileExtension = resolved.AudioFileExtension;
                 }
                 else
                 {
@@ -1085,7 +1104,17 @@ public sealed class BackdropManager : IDisposable
             {
                 bool hasPendingRestore = !string.IsNullOrEmpty(_pendingRestoreUrl) &&
                                          string.Equals(_pendingRestoreUrl, settings.OnlineVideoUrl?.Trim(), StringComparison.OrdinalIgnoreCase);
-                if (ActivateVideoWallpaper(videoSource, settings, showToastOnError: false, audioSource, videoIsLive, preservePlaybackState: hasPendingRestore))
+                if (ActivateVideoWallpaper(
+                    videoSource,
+                    settings,
+                    showToastOnError: false,
+                    audioSource,
+                    videoIsLive,
+                    preservePlaybackState: hasPendingRestore,
+                    videoHeaders,
+                    videoFileExtension,
+                    audioHeaders,
+                    audioFileExtension))
                 {
                     return;
                 }
@@ -1738,14 +1767,139 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
+    private static void DisposeProxyLease(LocalMediaHeaderProxy.ProxyStreamLease? lease)
+    {
+        if (lease is null) return;
+        Safe.TryIgnore(lease.Dispose, "BackdropManager.DisposeProxyLease");
+    }
+
+    private void DisposeActiveProxyLeases()
+    {
+        LocalMediaHeaderProxy.ProxyStreamLease? videoLease = _videoProxyLease?.Lease;
+        LocalMediaHeaderProxy.ProxyStreamLease? audioLease = _audioProxyLease?.Lease;
+        _videoProxyLease = null;
+        _audioProxyLease = null;
+        DisposeProxyLease(videoLease);
+        DisposeProxyLease(audioLease);
+    }
+
+    private void DisposeAudioProxyLease()
+    {
+        LocalMediaHeaderProxy.ProxyStreamLease? audioLease = _audioProxyLease?.Lease;
+        _audioProxyLease = null;
+        DisposeProxyLease(audioLease);
+    }
+
+    private static void DisposeUncommittedLeases(
+        ProxyLeaseState? nextVideoLease,
+        ProxyLeaseState? previousVideoLease,
+        ProxyLeaseState? nextAudioLease,
+        ProxyLeaseState? previousAudioLease)
+    {
+        if (nextVideoLease is not null && !ReferenceEquals(nextVideoLease, previousVideoLease))
+        {
+            DisposeProxyLease(nextVideoLease.Lease);
+        }
+
+        if (nextAudioLease is not null && !ReferenceEquals(nextAudioLease, previousAudioLease))
+        {
+            DisposeProxyLease(nextAudioLease.Lease);
+        }
+    }
+
+    private static bool AreHeadersEqual(
+        IReadOnlyDictionary<string, string>? a,
+        IReadOnlyDictionary<string, string>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        int countA = a?.Count ?? 0;
+        int countB = b?.Count ?? 0;
+        if (countA != countB) return false;
+        if (countA == 0) return true;
+
+        foreach (KeyValuePair<string, string> kv in a!)
+        {
+            if (!b!.TryGetValue(kv.Key, out string? otherValue) ||
+                !string.Equals(kv.Value, otherValue, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsSameStreamTarget(
+        string? activeLoadedUrl,
+        ProxyLeaseState? activeLease,
+        string? targetRemoteUrl,
+        IReadOnlyDictionary<string, string>? targetHeaders)
+    {
+        if (string.IsNullOrEmpty(targetRemoteUrl))
+        {
+            return string.IsNullOrEmpty(activeLoadedUrl) && activeLease is null;
+        }
+
+        if (OnlineVideoResolver.NeedsHeaderProxy(targetHeaders))
+        {
+            return activeLease is { } lease &&
+                   string.Equals(lease.RemoteUrl, targetRemoteUrl, StringComparison.Ordinal) &&
+                   AreHeadersEqual(lease.Headers, targetHeaders);
+        }
+
+        return activeLease is null &&
+               string.Equals(activeLoadedUrl, targetRemoteUrl, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (string? PlaybackUrl, ProxyLeaseState? NextLease, LocalMediaHeaderProxy.ProxyStreamLease? ObsoleteLease) PrepareProxyTarget(
+        string? remoteUrl,
+        IReadOnlyDictionary<string, string>? headers,
+        string? fileExtension,
+        ProxyLeaseState? existingLease)
+    {
+        if (string.IsNullOrWhiteSpace(remoteUrl))
+        {
+            return (null, null, existingLease?.Lease);
+        }
+
+        string trimmed = remoteUrl.Trim();
+        if (!OnlineVideoResolver.NeedsHeaderProxy(headers) ||
+            !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) ||
+            (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return (trimmed, null, existingLease?.Lease);
+        }
+
+        if (existingLease is not null &&
+            string.Equals(existingLease.RemoteUrl, trimmed, StringComparison.Ordinal) &&
+            AreHeadersEqual(existingLease.Headers, headers))
+        {
+            return (existingLease.LocalUrl, existingLease, null);
+        }
+
+        LocalMediaHeaderProxy.ProxyStreamLease lease = LocalMediaHeaderProxy.Instance.Register(uri, headers, fileExtension);
+        var nextState = new ProxyLeaseState(trimmed, headers, lease);
+        return (nextState.LocalUrl, nextState, existingLease?.Lease);
+    }
+
     private bool ActivateVideoWallpaper(
         string videoSource,
         AppSettings settings,
         bool showToastOnError,
         string? audioUrl = null,
         bool isLive = false,
-        bool preservePlaybackState = false)
+        bool preservePlaybackState = false,
+        IReadOnlyDictionary<string, string>? videoHeaders = null,
+        string? videoFileExtension = null,
+        IReadOnlyDictionary<string, string>? audioHeaders = null,
+        string? audioFileExtension = null)
     {
+        if (_isDisposed)
+        {
+            return false;
+        }
+
         bool isOnlineVideo = IsOnlineVideoBackdrop(settings.BackdropType);
         if (!isOnlineVideo)
         {
@@ -1753,8 +1907,35 @@ public sealed class BackdropManager : IDisposable
             ClearOnlineVideoQualityState();
         }
 
-        bool hasSplitAudio = !string.IsNullOrWhiteSpace(audioUrl);
-        string? trimmedAudioUrl = hasSplitAudio ? audioUrl!.Trim() : null;
+        ProxyLeaseState? previousVideoLease = _videoProxyLease;
+        ProxyLeaseState? previousAudioLease = _audioProxyLease;
+        ProxyLeaseState? nextVideoLease = null;
+        ProxyLeaseState? nextAudioLease = null;
+        LocalMediaHeaderProxy.ProxyStreamLease? obsoleteVideoLease = null;
+        LocalMediaHeaderProxy.ProxyStreamLease? obsoleteAudioLease = null;
+        string? effectiveVideoSource;
+        string? effectiveAudioUrl;
+
+        try
+        {
+            (effectiveVideoSource, nextVideoLease, obsoleteVideoLease) =
+                PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, previousVideoLease);
+            if (string.IsNullOrEmpty(effectiveVideoSource))
+            {
+                return false;
+            }
+
+            (effectiveAudioUrl, nextAudioLease, obsoleteAudioLease) =
+                PrepareProxyTarget(audioUrl, audioHeaders, audioFileExtension, previousAudioLease);
+        }
+        catch
+        {
+            DisposeUncommittedLeases(nextVideoLease, previousVideoLease, nextAudioLease, previousAudioLease);
+            throw;
+        }
+
+        bool hasSplitAudio = !string.IsNullOrWhiteSpace(effectiveAudioUrl);
+        string? trimmedAudioUrl = hasSplitAudio ? effectiveAudioUrl!.Trim() : null;
         bool effectiveMuted = isOnlineVideo && _isOnlineVideoMuted;
         bool muteVideoPlayer = hasSplitAudio || effectiveMuted;
         bool sameSplitAudio = hasSplitAudio &&
@@ -1771,6 +1952,12 @@ public sealed class BackdropManager : IDisposable
         {
             _audioSync?.Stop();
             SyncDriftHeartbeatSubscription();
+            if (ReferenceEquals(_audioProxyLease, previousAudioLease))
+            {
+                _audioProxyLease = null;
+            }
+            DisposeProxyLease(obsoleteAudioLease);
+            obsoleteAudioLease = null;
         }
 
         if (!isOnlineVideo)
@@ -1787,7 +1974,7 @@ public sealed class BackdropManager : IDisposable
         {
             DetachShader();
         }
-        if (TryActivateVideoWallpaper(videoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader))
+        if (TryActivateVideoWallpaper(effectiveVideoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader))
         {
             SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
@@ -1803,6 +1990,10 @@ public sealed class BackdropManager : IDisposable
                     () => _compositionVideoHost.IsOpeningOrBuffering,
                     _compositionVideoHost.SetAudioBufferingHold);
             }
+            _videoProxyLease = nextVideoLease;
+            _audioProxyLease = nextAudioLease;
+            DisposeProxyLease(obsoleteVideoLease);
+            DisposeProxyLease(obsoleteAudioLease);
             SyncDriftHeartbeatSubscription();
             OnlineVideoStateChanged?.Invoke();
             VideoWallpaperLog.Info("Route", "Active", "host=Composition");
@@ -1822,6 +2013,9 @@ public sealed class BackdropManager : IDisposable
             _currentAudioStreamUrl = null;
             _audioSync?.Stop();
             SyncDriftHeartbeatSubscription();
+            _compositionVideoHost?.StopAndHide();
+            DisposeUncommittedLeases(nextVideoLease, previousVideoLease, nextAudioLease, previousAudioLease);
+            DisposeActiveProxyLeases();
             VideoWallpaperLog.Warn("Route", "NoHost", $"source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             return false;
         }
@@ -1841,7 +2035,7 @@ public sealed class BackdropManager : IDisposable
         _wallpaperVideo.Volume = muteVideoPlayer ? 0.0 : _onlineVideoVolume;
         _isWpfVideoPausedByHost = startPaused;
 
-        if (string.Equals(_currentLoadedWallpaperPath, videoSource, StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(_currentLoadedWallpaperPath, effectiveVideoSource, StringComparison.OrdinalIgnoreCase) &&
             _wallpaperVideo.Source != null && _wallpaperVideo.Visibility == Visibility.Visible)
         {
             ClearStaticWallpaperImage();
@@ -1853,6 +2047,10 @@ public sealed class BackdropManager : IDisposable
             {
                 ConfigureWpfAudioSync(trimmedAudioUrl, isLive, effectiveMuted);
             }
+            _videoProxyLease = nextVideoLease;
+            _audioProxyLease = nextAudioLease;
+            DisposeProxyLease(obsoleteVideoLease);
+            DisposeProxyLease(obsoleteAudioLease);
             if (startPaused || _audioSync?.IsHoldingVideo == true)
             {
                 Safe.TryIgnore(() => _wallpaperVideo.Pause(), "BackdropManager.WpfVideoReusePaused");
@@ -1866,16 +2064,16 @@ public sealed class BackdropManager : IDisposable
 
         try
         {
-            _currentLoadedWallpaperPath = videoSource;
+            _currentLoadedWallpaperPath = effectiveVideoSource;
             _isWpfVideoOpened = false;
             _isWpfVideoBuffering = false;
             string? previousUrl = _wallpaperVideo.Source?.OriginalString;
-            var uri = new Uri(videoSource, UriKind.Absolute);
+            var uri = new Uri(effectiveVideoSource, UriKind.Absolute);
             if (!Equals(_wallpaperVideo.Source, uri))
             {
-                WinInetVideoCacheCleaner.Acquire(videoSource);
+                WinInetVideoCacheCleaner.Acquire(effectiveVideoSource);
                 _wallpaperVideo.Source = uri;
-                if (!string.Equals(previousUrl, videoSource, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(previousUrl, effectiveVideoSource, StringComparison.OrdinalIgnoreCase))
                 {
                     WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
                 }
@@ -1889,6 +2087,10 @@ public sealed class BackdropManager : IDisposable
             {
                 ConfigureWpfAudioSync(trimmedAudioUrl, isLive, effectiveMuted);
             }
+            _videoProxyLease = nextVideoLease;
+            _audioProxyLease = nextAudioLease;
+            DisposeProxyLease(obsoleteVideoLease);
+            DisposeProxyLease(obsoleteAudioLease);
             if (startPaused || _audioSync?.IsHoldingVideo == true)
             {
                 Safe.TryIgnore(() => _wallpaperVideo.Pause(), "BackdropManager.WpfVideoStartPaused");
@@ -1903,6 +2105,7 @@ public sealed class BackdropManager : IDisposable
             VideoWallpaperLog.Error(ex, "BackdropManager.LoadWallpaperVideo", "Route", "Failed", $"WpfMediaElement failed  source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
             _currentLoadedWallpaperPath = null;
             TeardownWallpaperVideo();
+            DisposeUncommittedLeases(nextVideoLease, previousVideoLease, nextAudioLease, previousAudioLease);
             if (showToastOnError)
             {
                 _toastAction(GetMissingCodecMessage(videoSource), true);
@@ -2125,8 +2328,8 @@ public sealed class BackdropManager : IDisposable
                 : resolved.AudioStreamUrl.Trim();
 
             if (HasActiveVideoPlayback &&
-                string.Equals(_currentLoadedWallpaperPath, resolved.StreamUrl, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(_currentAudioStreamUrl, resolvedAudioUrl, StringComparison.OrdinalIgnoreCase))
+                IsSameStreamTarget(_currentLoadedWallpaperPath, _videoProxyLease, resolved.StreamUrl, resolved.HttpHeaders) &&
+                IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders))
             {
                 _activeQualityHeight = nextHeight;
                 OnlineVideoStateChanged?.Invoke();
@@ -2148,7 +2351,7 @@ public sealed class BackdropManager : IDisposable
             _activeQualityHeight = nextHeight;
 
             bool sameSplitAudio = resolvedAudioUrl is not null &&
-                                  string.Equals(_currentAudioStreamUrl, resolvedAudioUrl, StringComparison.OrdinalIgnoreCase);
+                                  IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders);
             if (sameSplitAudio && _audioSync is { HasSource: true })
             {
                 _audioSync.SetQualitySwapHold(true);
@@ -2160,7 +2363,11 @@ public sealed class BackdropManager : IDisposable
                 showToastOnError: false,
                 resolvedAudioUrl,
                 resolved.IsLive,
-                preservePlaybackState: true))
+                preservePlaybackState: true,
+                resolved.HttpHeaders,
+                resolved.FileExtension,
+                resolved.AudioHttpHeaders,
+                resolved.AudioFileExtension))
             {
                 _audioSync?.SetQualitySwapHold(false);
                 ClearPendingOnlineVideoRestore();
@@ -2261,6 +2468,7 @@ public sealed class BackdropManager : IDisposable
         if (_isDisposed) return;
 
         _currentAudioStreamUrl = null;
+        DisposeAudioProxyLease();
         SyncDriftHeartbeatSubscription();
 
         var settings = _settingsProvider();

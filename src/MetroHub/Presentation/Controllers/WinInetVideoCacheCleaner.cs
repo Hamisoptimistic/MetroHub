@@ -53,6 +53,7 @@ internal static class WinInetVideoCacheCleaner
 
     internal static string? TryBuildWinInetMmsUrl(string? url) =>
         !string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
+        !uri.IsLoopback &&
         (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
          uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
         !uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)

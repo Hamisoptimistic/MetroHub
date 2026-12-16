@@ -21,7 +21,9 @@ public sealed record ResolvedVideoQuality(
     string Label,
     string StreamUrl,
     bool UsesSplitAudio,
-    string? StreamMeta = null);
+    string? StreamMeta = null,
+    IReadOnlyDictionary<string, string>? HttpHeaders = null,
+    string? FileExtension = null);
 
 public sealed record OnlineVideoResolution(
     string StreamUrl,
@@ -33,7 +35,11 @@ public sealed record OnlineVideoResolution(
     string? Channel = null,
     bool IsLive = false,
     string? AudioStreamUrl = null,
-    IReadOnlyList<ResolvedVideoQuality>? Qualities = null);
+    IReadOnlyList<ResolvedVideoQuality>? Qualities = null,
+    IReadOnlyDictionary<string, string>? HttpHeaders = null,
+    string? FileExtension = null,
+    IReadOnlyDictionary<string, string>? AudioHttpHeaders = null,
+    string? AudioFileExtension = null);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -47,6 +53,20 @@ public sealed class OnlineVideoResolver
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(14);
     private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
+    private static readonly HashSet<string> NonMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mhtml", "mpd", "html", "htm", "xhtml", "php", "aspx", "json", "txt",
+        "jpg", "jpeg", "png", "webp", "gif", "svg", "vtt", "srt", "ass"
+    };
+    private static readonly HashSet<string> TopLevelMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp4", "m4v", "webm", "mkv", "mov", "m3u8"
+    };
+    private static readonly HashSet<string> StrippedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+        "TE", "Trailers", "Transfer-Encoding", "Upgrade", "Accept-Encoding"
+    };
 
     private static readonly SocketsHttpHandler _downloadHandler = new()
     {
@@ -97,6 +117,12 @@ public sealed class OnlineVideoResolver
         {
             VideoWallpaperLog.Info("Resolve", "Direct", $"r{rid}  stream={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
             return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true, Qualities: []);
+        }
+
+        trimmedUrl = CanonicalizeInputUrl(trimmedUrl);
+        if (!TryParseHttpUri(trimmedUrl, out trimmedUrl, out uri))
+        {
+            throw new ArgumentException("Enter a valid HTTP or HTTPS video URL.", nameof(url));
         }
 
         int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
@@ -171,7 +197,101 @@ public sealed class OnlineVideoResolver
             return;
         }
 
-        _cache.TryRemove(url.Trim(), out _);
+        _cache.TryRemove(CanonicalizeInputUrl(url.Trim()), out _);
+    }
+
+    public static bool NeedsHeaderProxy(IReadOnlyDictionary<string, string>? headers)
+    {
+        if (headers is null || headers.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (string key in headers.Keys)
+        {
+            if (string.Equals(key, "Referer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "Origin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "Cookie", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "Authorization", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("X-", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string CanonicalizeInputUrl(string url)
+    {
+        if (!TryParseHttpUri(url, out _, out Uri? uri))
+        {
+            return url;
+        }
+
+        string host = uri!.Host;
+        bool isBilibiliCn =
+            string.Equals(host, "bilibili.com", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(host, "www.bilibili.com", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(host, "m.bilibili.com", StringComparison.OrdinalIgnoreCase);
+
+        if (!isBilibiliCn)
+        {
+            return url;
+        }
+
+        bool hostChanged = !string.Equals(host, "www.bilibili.com", StringComparison.Ordinal);
+        string path = uri.AbsolutePath;
+        string newPath = path;
+
+        int videoIdx = path.IndexOf("/video/", StringComparison.OrdinalIgnoreCase);
+        if (videoIdx > 1 &&
+            path.IndexOf('/', 1, videoIdx - 1) < 0 &&
+            IsLocaleSegment(path.AsSpan(1, videoIdx - 1)))
+        {
+            newPath = path[videoIdx..];
+        }
+
+        if (!hostChanged && string.Equals(newPath, path, StringComparison.Ordinal))
+        {
+            return url;
+        }
+
+        var builder = new UriBuilder(uri)
+        {
+            Host = "www.bilibili.com",
+            Path = newPath
+        };
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private static bool IsLocaleSegment(ReadOnlySpan<char> segment)
+    {
+        int dashIndex = segment.IndexOf('-');
+        if (dashIndex < 0)
+        {
+            return segment.Length == 2 && IsAsciiLetters(segment);
+        }
+
+        ReadOnlySpan<char> primary = segment[..dashIndex];
+        ReadOnlySpan<char> subtag = segment[(dashIndex + 1)..];
+        return primary.Length == 2 &&
+               subtag.Length is >= 2 and <= 4 &&
+               IsAsciiLetters(primary) &&
+               IsAsciiLetters(subtag);
+    }
+
+    private static bool IsAsciiLetters(ReadOnlySpan<char> span)
+    {
+        foreach (char c in span)
+        {
+            if (!char.IsAsciiLetter(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public void TryScheduleSelfUpdateIfDue(AppSettings settings, Action? onUpdated = null)
@@ -425,6 +545,8 @@ public sealed class OnlineVideoResolver
         string? Channel,
         bool IsLive,
         string? AudioStreamUrl,
+        IReadOnlyDictionary<string, string>? AudioHttpHeaders,
+        string? AudioFileExtension,
         IReadOnlyList<ResolvedVideoQuality> Qualities)
     {
         public OnlineVideoResolution ToResolution(int normalizedMaxHeight)
@@ -449,7 +571,11 @@ public sealed class OnlineVideoResolver
                 Channel,
                 IsLive,
                 selected.UsesSplitAudio ? AudioStreamUrl : null,
-                Qualities);
+                Qualities,
+                selected.HttpHeaders,
+                selected.FileExtension,
+                selected.UsesSplitAudio ? AudioHttpHeaders : null,
+                selected.UsesSplitAudio ? AudioFileExtension : null);
         }
     }
 
@@ -466,7 +592,8 @@ public sealed class OnlineVideoResolver
         bool IsHdr,
         bool IsVideoOnly,
         bool IsHls,
-        bool IsMp4OrM3u8)
+        bool IsMp4OrM3u8,
+        IReadOnlyDictionary<string, string>? HttpHeaders)
     {
         public bool IsMuxed => !IsVideoOnly;
     }
@@ -503,8 +630,12 @@ public sealed class OnlineVideoResolver
             string? channel = GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true);
             bool isLive = GetJsonBool(root, "is_live");
 
+            IReadOnlyDictionary<string, string>? rootHeaders = ReadSanitizedHeaders(root, baseHeaders: null);
+
             var videoCandidates = new List<VideoCandidate>();
             string? bestAudioUrl = null;
+            string? bestAudioExt = null;
+            IReadOnlyDictionary<string, string>? bestAudioHeaders = null;
             int bestAudioRank = -1;
             double bestAudioBitrate = -1;
 
@@ -518,13 +649,33 @@ public sealed class OnlineVideoResolver
                 {
                     if (el.ValueKind == JsonValueKind.Object)
                     {
-                        CollectFormat(el, topLevelFallback: false, caps, videoCandidates, ref bestAudioUrl, ref bestAudioRank, ref bestAudioBitrate);
+                        CollectFormat(
+                            el,
+                            topLevelFallback: false,
+                            rootHeaders,
+                            caps,
+                            videoCandidates,
+                            ref bestAudioUrl,
+                            ref bestAudioExt,
+                            ref bestAudioHeaders,
+                            ref bestAudioRank,
+                            ref bestAudioBitrate);
                     }
                 }
             }
             else
             {
-                CollectFormat(root, topLevelFallback: true, caps, videoCandidates, ref bestAudioUrl, ref bestAudioRank, ref bestAudioBitrate);
+                CollectFormat(
+                    root,
+                    topLevelFallback: true,
+                    rootHeaders,
+                    caps,
+                    videoCandidates,
+                    ref bestAudioUrl,
+                    ref bestAudioExt,
+                    ref bestAudioHeaders,
+                    ref bestAudioRank,
+                    ref bestAudioBitrate);
             }
 
             if (videoCandidates.Count == 0)
@@ -539,6 +690,8 @@ public sealed class OnlineVideoResolver
 
             bool usesSplitAudio = false;
             string? effectiveAudioUrl = null;
+            string? effectiveAudioExt = null;
+            IReadOnlyDictionary<string, string>? effectiveAudioHeaders = null;
 
             if (isLive)
             {
@@ -558,6 +711,8 @@ public sealed class OnlineVideoResolver
                     videoCandidates.RemoveAll(static c => !c.IsVideoOnly);
                     usesSplitAudio = true;
                     effectiveAudioUrl = bestAudioUrl;
+                    effectiveAudioExt = bestAudioExt;
+                    effectiveAudioHeaders = bestAudioHeaders;
                 }
                 else if (Exists(videoCandidates, static c => c.IsMuxed))
                 {
@@ -580,23 +735,37 @@ public sealed class OnlineVideoResolver
                     label,
                     c.Url,
                     usesSplitAudio,
-                    FormatStreamMeta(c, isLive)));
+                    FormatStreamMeta(c, isLive),
+                    c.HttpHeaders,
+                    string.IsNullOrEmpty(c.Ext) ? null : c.Ext));
             }
 
-            return new ParsedVideoPackage(title, thumbnailUrl, duration, channel, isLive, effectiveAudioUrl, qualities);
+            return new ParsedVideoPackage(
+                title,
+                thumbnailUrl,
+                duration,
+                channel,
+                isLive,
+                effectiveAudioUrl,
+                effectiveAudioHeaders,
+                effectiveAudioExt,
+                qualities);
         }
     }
 
     private static void CollectFormat(
         JsonElement el,
         bool topLevelFallback,
+        IReadOnlyDictionary<string, string>? rootHeaders,
         HardwareVideoCapabilities caps,
         List<VideoCandidate> videoCandidates,
         ref string? bestAudioUrl,
+        ref string? bestAudioExt,
+        ref IReadOnlyDictionary<string, string>? bestAudioHeaders,
         ref int bestAudioRank,
         ref double bestAudioBitrate)
     {
-        if (!TryParseHttpUri(GetJsonString(el, "url"), out string validUrl, out _))
+        if (!TryParseHttpUri(GetJsonString(el, "url"), out string validUrl, out Uri? formatUri))
         {
             return;
         }
@@ -606,9 +775,15 @@ public sealed class OnlineVideoResolver
             return;
         }
 
-        string ext = GetJsonString(el, "ext") ?? string.Empty;
-        if (string.Equals(ext, "mhtml", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(ext, "mpd", StringComparison.OrdinalIgnoreCase))
+        string path = formatUri!.AbsolutePath;
+        if (path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string ext = (GetJsonString(el, "ext") ?? string.Empty).ToLowerInvariant();
+        if (NonMediaExtensions.Contains(ext))
         {
             return;
         }
@@ -622,6 +797,13 @@ public sealed class OnlineVideoResolver
         string? vcodec = GetJsonString(el, "vcodec");
         string? acodec = GetJsonString(el, "acodec");
 
+        if (topLevelFallback &&
+            (!TopLevelMediaExtensions.Contains(ext) ||
+             string.Equals(vcodec, "none", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
         if (string.Equals(vcodec, "none", StringComparison.OrdinalIgnoreCase))
         {
             if (acodec is not null && !string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase))
@@ -634,6 +816,8 @@ public sealed class OnlineVideoResolver
                     bestAudioRank = audioRank;
                     bestAudioBitrate = audioBitrate;
                     bestAudioUrl = validUrl;
+                    bestAudioExt = string.IsNullOrEmpty(ext) ? null : ext;
+                    bestAudioHeaders = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
                 }
             }
             return;
@@ -663,6 +847,7 @@ public sealed class OnlineVideoResolver
         double bitrate = tbr > 0 ? tbr : GetJsonDouble(el, "vbr");
         bool isVideoOnly = string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase);
         bool isMp4OrM3u8 = isHls || string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase);
+        IReadOnlyDictionary<string, string>? headers = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
 
         videoCandidates.Add(new VideoCandidate(
             validUrl,
@@ -677,7 +862,42 @@ public sealed class OnlineVideoResolver
             isHdr,
             isVideoOnly,
             isHls,
-            isMp4OrM3u8));
+            isMp4OrM3u8,
+            headers));
+    }
+
+    private static IReadOnlyDictionary<string, string>? ReadSanitizedHeaders(
+        JsonElement obj,
+        IReadOnlyDictionary<string, string>? baseHeaders)
+    {
+        bool hasOwnHeaders = obj.TryGetProperty("http_headers", out JsonElement headersEl) &&
+                             headersEl.ValueKind == JsonValueKind.Object;
+        if (!hasOwnHeaders)
+        {
+            return baseHeaders;
+        }
+
+        var merged = baseHeaders is not null
+            ? new Dictionary<string, string>(baseHeaders, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (JsonProperty prop in headersEl.EnumerateObject())
+        {
+            if (string.IsNullOrWhiteSpace(prop.Name) ||
+                StrippedHeaders.Contains(prop.Name) ||
+                prop.Value.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            string? val = prop.Value.GetString();
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                merged[prop.Name] = val.Trim();
+            }
+        }
+
+        return merged.Count > 0 ? merged.AsReadOnly() : null;
     }
 
     private static bool IsSupportedProtocol(string protocol) =>
@@ -804,7 +1024,24 @@ public sealed class OnlineVideoResolver
 
         if (a.IsMp4OrM3u8 != b.IsMp4OrM3u8) return a.IsMp4OrM3u8;
 
+        int codecCmp = GetCodecRank(a.Vcodec).CompareTo(GetCodecRank(b.Vcodec));
+        if (codecCmp != 0) return codecCmp > 0;
+
         return a.Bitrate > b.Bitrate;
+    }
+
+    private static int GetCodecRank(string? vcodec)
+    {
+        if (string.IsNullOrEmpty(vcodec)) return 0;
+        if (vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return 4;
+        if (vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("hevc", StringComparison.OrdinalIgnoreCase)) return 3;
+        if (vcodec.StartsWith("vp9", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("vp09", StringComparison.OrdinalIgnoreCase)) return 2;
+        if (vcodec.StartsWith("av01", StringComparison.OrdinalIgnoreCase)) return 1;
+        return 0;
     }
 
     private static bool HasAnySdr(List<VideoCandidate> candidates)
