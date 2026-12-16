@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MetroHub.Core.Models;
@@ -14,7 +16,24 @@ using MetroHub.Presentation.Controllers;
 
 namespace MetroHub.Core.Services;
 
-public sealed record OnlineVideoResolution(string StreamUrl, string Title, bool IsDirect, string? StreamMeta = null, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false, string? AudioStreamUrl = null);
+public sealed record ResolvedVideoQuality(
+    int Height,
+    string Label,
+    string StreamUrl,
+    bool UsesSplitAudio,
+    string? StreamMeta = null);
+
+public sealed record OnlineVideoResolution(
+    string StreamUrl,
+    string Title,
+    bool IsDirect,
+    string? StreamMeta = null,
+    string? ThumbnailUrl = null,
+    string? Duration = null,
+    string? Channel = null,
+    bool IsLive = false,
+    string? AudioStreamUrl = null,
+    IReadOnlyList<ResolvedVideoQuality>? Qualities = null);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -44,11 +63,10 @@ public sealed class OnlineVideoResolver
     private static readonly Lazy<OnlineVideoResolver> _instance = new(() => new OnlineVideoResolver());
     public static OnlineVideoResolver Instance => _instance.Value;
 
-    private readonly record struct CacheKey(string Url, int Height);
-    private readonly record struct CacheEntry(OnlineVideoResolution Resolution, DateTime ExpiresAtUtc);
+    private readonly record struct CacheEntry(ParsedVideoPackage Package, DateTime ExpiresAtUtc);
 
     private static readonly SemaphoreSlim _helperGate = new(1, 1);
-    private readonly ConcurrentDictionary<CacheKey, CacheEntry> _cache = new();
+    private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? _processRunner;
     private readonly Func<Action<string>?, CancellationToken, Task>? _ensureHelper;
     private int _selfUpdateInFlight;
@@ -78,24 +96,23 @@ public sealed class OnlineVideoResolver
         if (IsDirectMediaUrl(trimmedUrl))
         {
             VideoWallpaperLog.Info("Resolve", "Direct", $"r{rid}  stream={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
-            return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true);
+            return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true, Qualities: []);
         }
 
         int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
-        var key = new CacheKey(trimmedUrl, normalizedHeight);
-        if (_cache.TryGetValue(key, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
+        if (_cache.TryGetValue(trimmedUrl, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
         {
             VideoWallpaperLog.Info("Resolve", "Cache", $"r{rid}  HIT ({normalizedHeight}p)  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
-            return cached.Resolution;
+            return cached.Package.ToResolution(normalizedHeight);
         }
 
-        _cache.TryRemove(key, out _);
+        _cache.TryRemove(trimmedUrl, out _);
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke("Loading...");
 
         VideoWallpaperLog.Info("Resolve", "yt-dlp", $"r{rid}  started (height={normalizedHeight})  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
         var sw = Stopwatch.StartNew();
-        ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl, normalizedHeight);
+        ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl);
         int exitCode;
         string stdout;
         string stderr;
@@ -126,20 +143,23 @@ public sealed class OnlineVideoResolver
                 : detail);
         }
 
-        OnlineVideoResolution? resolved = ParseYtDlpOutput(stdout, uri!.Host);
-        if (resolved is null)
+        HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
+        ParsedVideoPackage? package = ParseYtDlpPackage(stdout, uri!.Host, caps);
+        if (package is null)
         {
             VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  parse failed  exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stdout={stdout.Trim()}", $"stderr={stderr.Trim()}");
             throw new InvalidOperationException("No playable video stream was found for this URL.");
         }
 
+        OnlineVideoResolution resolved = package.ToResolution(normalizedHeight);
         VideoWallpaperLog.Info(
             "Resolve",
             "OK",
             $"r{rid}  {sw.ElapsedMilliseconds}ms  title=\"{resolved.Title}\"",
             $"stream={VideoWallpaperLog.SummarizeUrl(resolved.StreamUrl)}",
+            $"tiers={package.Qualities.Count}",
             resolved.StreamMeta is not null ? $"meta={resolved.StreamMeta}" : null);
-        _cache[key] = new CacheEntry(resolved, DateTime.UtcNow.Add(CacheTtl));
+        _cache[trimmedUrl] = new CacheEntry(package, DateTime.UtcNow.Add(CacheTtl));
         return resolved;
     }
 
@@ -151,14 +171,7 @@ public sealed class OnlineVideoResolver
             return;
         }
 
-        string trimmed = url.Trim();
-        foreach (CacheKey key in _cache.Keys)
-        {
-            if (string.Equals(key.Url, trimmed, StringComparison.Ordinal))
-            {
-                _cache.TryRemove(key, out _);
-            }
-        }
+        _cache.TryRemove(url.Trim(), out _);
     }
 
     public void TryScheduleSelfUpdateIfDue(AppSettings settings, Action? onUpdated = null)
@@ -299,7 +312,7 @@ public sealed class OnlineVideoResolver
         await responseStream.CopyToAsync(fileStream, ct).ConfigureAwait(false);
     }
 
-    private static ProcessStartInfo BuildResolveStartInfo(string url, int normalizedHeight)
+    private static ProcessStartInfo BuildResolveStartInfo(string url)
     {
         var psi = new ProcessStartInfo
         {
@@ -317,25 +330,7 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--no-playlist");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("%(title)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("META:vcodec=%(vcodec)s acodec=%(acodec)s %(width)sx%(height)s@%(fps)s proto=%(protocol)s ext=%(ext)s live=%(is_live)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("THUMB:%(thumbnail)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("REQ0:%(requested_formats.0.vcodec)s|%(requested_formats.0.acodec)s|%(requested_formats.0.url)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("REQ1:%(requested_formats.1.vcodec)s|%(requested_formats.1.acodec)s|%(requested_formats.1.url)s");
-        psi.ArgumentList.Add("--print");
-        psi.ArgumentList.Add("URL:%(url)s");
-        HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
-        psi.ArgumentList.Add("-S");
-        psi.ArgumentList.Add(BuildFormatSort(normalizedHeight, caps));
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add(BuildFormatSelector(caps, normalizedHeight));
+        psi.ArgumentList.Add("--dump-single-json");
         psi.ArgumentList.Add(url);
         return psi;
     }
@@ -410,65 +405,514 @@ public sealed class OnlineVideoResolver
         return "Online Video";
     }
 
-    internal static string BuildFormatSelector(HardwareVideoCapabilities caps) =>
-        BuildFormatSelector(caps, maxHeight: 1080);
-
-    internal static string BuildFormatSelector(HardwareVideoCapabilities caps, int maxHeight)
+    internal static OnlineVideoResolution? ParseYtDlpJson(
+        string? json,
+        string fallbackTitle,
+        int maxHeight = 1080,
+        HardwareVideoCapabilities? caps = null)
     {
-        int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
-        string codecExclusions = string.Empty;
-        if (!caps.CanHardwareDecodeAv1)
-        {
-            codecExclusions += "[vcodec!^=av01]";
-        }
-        if (!caps.CanHardwareDecodeHevc)
-        {
-            codecExclusions += "[vcodec!^=hev1][vcodec!^=hvc1]";
-        }
-
-        string noVpExclusions = "[vcodec!^=vp]" + codecExclusions;
-        const string audioSelector = "bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio";
-        string videoBase = $"bestvideo[protocol^=m3u8]{noVpExclusions}/bestvideo{noVpExclusions}";
-        string baseSelector =
-            $"best[protocol^=m3u8][acodec!=none][height>=720]{noVpExclusions}" +
-            $"/({videoBase})+({audioSelector})" +
-            $"/{videoBase}" +
-            $"/best{noVpExclusions}" +
-            "/best";
-
-        if (normalizedHeight <= 1080 || !caps.CanPlayWebmVp9)
-        {
-            return baseSelector;
-        }
-
-        string h = normalizedHeight.ToString(CultureInfo.InvariantCulture);
-        string av1Hi = caps.CanHardwareDecodeAv1
-            ? $"bestvideo[height>1080][height<={h}][ext=mp4][vcodec^=av01]/"
-            : string.Empty;
-        string videoHi =
-            $"bestvideo[height>1080][height<={h}][protocol^=m3u8]{noVpExclusions}" +
-            $"/{av1Hi}bestvideo[height>1080][height<={h}][ext=webm][vcodec^=vp]";
-        return
-            $"best[protocol^=m3u8][acodec!=none][height>1080][height<={h}]{noVpExclusions}" +
-            $"/({videoHi})+({audioSelector})" +
-            $"/{baseSelector}";
+        ParsedVideoPackage? package = ParseYtDlpPackage(
+            json,
+            fallbackTitle,
+            caps ?? HardwareVideoCapabilities.GetEffectiveCurrent());
+        return package?.ToResolution(BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight));
     }
 
-    internal static string BuildFormatSort(int maxHeight) =>
-        BuildFormatSort(maxHeight, HardwareVideoCapabilities.GetEffectiveCurrent());
-
-    internal static string BuildFormatSort(int maxHeight, HardwareVideoCapabilities caps)
+    private sealed record ParsedVideoPackage(
+        string Title,
+        string? ThumbnailUrl,
+        string? Duration,
+        string? Channel,
+        bool IsLive,
+        string? AudioStreamUrl,
+        IReadOnlyList<ResolvedVideoQuality> Qualities)
     {
-        int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
-        string h = normalizedHeight.ToString(CultureInfo.InvariantCulture);
-        if (normalizedHeight > 1080 && caps.CanPlayWebmVp9)
+        public OnlineVideoResolution ToResolution(int normalizedMaxHeight)
         {
-            return $"res:{h},hdr:sdr,fps:60";
+            ResolvedVideoQuality selected = Qualities[^1];
+            foreach (ResolvedVideoQuality q in Qualities)
+            {
+                if (q.Height <= normalizedMaxHeight)
+                {
+                    selected = q;
+                    break;
+                }
+            }
+
+            return new OnlineVideoResolution(
+                selected.StreamUrl,
+                Title,
+                IsDirect: false,
+                selected.StreamMeta,
+                ThumbnailUrl,
+                Duration,
+                Channel,
+                IsLive,
+                selected.UsesSplitAudio ? AudioStreamUrl : null,
+                Qualities);
+        }
+    }
+
+    private readonly record struct VideoCandidate(
+        string Url,
+        string? Vcodec,
+        string? Acodec,
+        int Width,
+        int Height,
+        double Fps,
+        string Protocol,
+        string Ext,
+        double Bitrate,
+        bool IsHdr,
+        bool IsVideoOnly,
+        bool IsHls,
+        bool IsMp4OrM3u8)
+    {
+        public bool IsMuxed => !IsVideoOnly;
+    }
+
+    private static ParsedVideoPackage? ParseYtDlpPackage(string? json, string fallbackTitle, HardwareVideoCapabilities caps)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
         }
 
-        return caps.CanHardwareDecodeAv1
-            ? $"res:{h},fps:60,proto:m3u8,ext:mp4"
-            : $"res:{h},vcodec:h264,proto:m3u8,fps:60,ext:mp4";
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        using (doc)
+        {
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            string title = GetJsonString(root, "title", normalizeNaNone: true)
+                ?? (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
+            string? thumbnailUrl = GetJsonString(root, "thumbnail", normalizeNaNone: true);
+            string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(root, "duration"));
+            string? channel = GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true);
+            bool isLive = GetJsonBool(root, "is_live");
+
+            var videoCandidates = new List<VideoCandidate>();
+            string? bestAudioUrl = null;
+            int bestAudioRank = -1;
+            double bestAudioBitrate = -1;
+
+            bool hasFormats = root.TryGetProperty("formats", out JsonElement formatsProp) &&
+                              formatsProp.ValueKind == JsonValueKind.Array &&
+                              formatsProp.GetArrayLength() > 0;
+
+            if (hasFormats)
+            {
+                foreach (JsonElement el in formatsProp.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Object)
+                    {
+                        CollectFormat(el, topLevelFallback: false, caps, videoCandidates, ref bestAudioUrl, ref bestAudioRank, ref bestAudioBitrate);
+                    }
+                }
+            }
+            else
+            {
+                CollectFormat(root, topLevelFallback: true, caps, videoCandidates, ref bestAudioUrl, ref bestAudioRank, ref bestAudioBitrate);
+            }
+
+            if (videoCandidates.Count == 0)
+            {
+                return null;
+            }
+
+            if (HasAnySdr(videoCandidates))
+            {
+                videoCandidates.RemoveAll(static c => c.IsHdr);
+            }
+
+            bool usesSplitAudio = false;
+            string? effectiveAudioUrl = null;
+
+            if (isLive)
+            {
+                if (Exists(videoCandidates, static c => c.IsMuxed && c.IsHls))
+                {
+                    videoCandidates.RemoveAll(static c => !(c.IsMuxed && c.IsHls));
+                }
+                else if (Exists(videoCandidates, static c => c.IsMuxed))
+                {
+                    videoCandidates.RemoveAll(static c => !c.IsMuxed);
+                }
+            }
+            else
+            {
+                if (bestAudioUrl is not null && Exists(videoCandidates, static c => c.IsVideoOnly))
+                {
+                    videoCandidates.RemoveAll(static c => !c.IsVideoOnly);
+                    usesSplitAudio = true;
+                    effectiveAudioUrl = bestAudioUrl;
+                }
+                else if (Exists(videoCandidates, static c => c.IsMuxed))
+                {
+                    videoCandidates.RemoveAll(static c => !c.IsMuxed);
+                }
+            }
+
+            List<VideoCandidate> selectedTiers = SelectHeightTiers(videoCandidates);
+            if (selectedTiers.Count == 0)
+            {
+                return null;
+            }
+
+            var qualities = new List<ResolvedVideoQuality>(selectedTiers.Count);
+            foreach (VideoCandidate c in selectedTiers)
+            {
+                string label = c.Height >= 2160
+                    ? "4K"
+                    : (c.Height > 0 ? string.Create(CultureInfo.InvariantCulture, $"{c.Height}p") : "Auto");
+                qualities.Add(new ResolvedVideoQuality(
+                    c.Height,
+                    label,
+                    c.Url,
+                    usesSplitAudio,
+                    FormatStreamMeta(c, isLive)));
+            }
+
+            return new ParsedVideoPackage(title, thumbnailUrl, duration, channel, isLive, effectiveAudioUrl, qualities);
+        }
+    }
+
+    private static void CollectFormat(
+        JsonElement el,
+        bool topLevelFallback,
+        HardwareVideoCapabilities caps,
+        List<VideoCandidate> videoCandidates,
+        ref string? bestAudioUrl,
+        ref int bestAudioRank,
+        ref double bestAudioBitrate)
+    {
+        if (!TryParseHttpUri(GetJsonString(el, "url"), out string validUrl, out _))
+        {
+            return;
+        }
+
+        if (GetJsonBool(el, "has_drm"))
+        {
+            return;
+        }
+
+        string ext = GetJsonString(el, "ext") ?? string.Empty;
+        if (string.Equals(ext, "mhtml", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(ext, "mpd", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string protocol = GetJsonString(el, "protocol") ?? string.Empty;
+        if (!IsSupportedProtocol(protocol))
+        {
+            return;
+        }
+
+        string? vcodec = GetJsonString(el, "vcodec");
+        string? acodec = GetJsonString(el, "acodec");
+
+        if (string.Equals(vcodec, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            if (acodec is not null && !string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                int audioRank = GetAudioRank(ext, protocol, acodec);
+                double abr = GetJsonDouble(el, "abr");
+                double audioBitrate = abr > 0 ? abr : GetJsonDouble(el, "tbr");
+                if (audioRank > bestAudioRank || (audioRank == bestAudioRank && audioBitrate > bestAudioBitrate))
+                {
+                    bestAudioRank = audioRank;
+                    bestAudioBitrate = audioBitrate;
+                    bestAudioUrl = validUrl;
+                }
+            }
+            return;
+        }
+
+        if ((vcodec is null && !topLevelFallback) ||
+            string.Equals(vcodec, "images", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        bool isHls = protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase);
+        if (!IsPlayableVideoCodec(vcodec, ext, isHls, caps))
+        {
+            return;
+        }
+
+        string? dynamicRange = GetJsonString(el, "dynamic_range", normalizeNaNone: true);
+        bool isHdr = (dynamicRange is not null && !string.Equals(dynamicRange, "SDR", StringComparison.OrdinalIgnoreCase)) ||
+                     (vcodec is not null && (vcodec.StartsWith("vp09.02", StringComparison.OrdinalIgnoreCase) ||
+                                             vcodec.StartsWith("vp9.2", StringComparison.OrdinalIgnoreCase)));
+
+        int width = GetJsonInt(el, "width");
+        int height = GetJsonInt(el, "height");
+        double fps = GetJsonDouble(el, "fps");
+        double tbr = GetJsonDouble(el, "tbr");
+        double bitrate = tbr > 0 ? tbr : GetJsonDouble(el, "vbr");
+        bool isVideoOnly = string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase);
+        bool isMp4OrM3u8 = isHls || string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase);
+
+        videoCandidates.Add(new VideoCandidate(
+            validUrl,
+            vcodec,
+            acodec,
+            width,
+            height,
+            fps,
+            protocol,
+            ext,
+            bitrate,
+            isHdr,
+            isVideoOnly,
+            isHls,
+            isMp4OrM3u8));
+    }
+
+    private static bool IsSupportedProtocol(string protocol) =>
+        string.IsNullOrEmpty(protocol) ||
+        string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(protocol, "http", StringComparison.OrdinalIgnoreCase) ||
+        protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPlayableVideoCodec(string? vcodec, string ext, bool isHls, HardwareVideoCapabilities caps)
+    {
+        if (vcodec is not null)
+        {
+            if (!caps.CanHardwareDecodeAv1 && vcodec.StartsWith("av01", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (!caps.CanHardwareDecodeHevc &&
+                (vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
+                 vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+            if (vcodec.StartsWith("vp", StringComparison.OrdinalIgnoreCase))
+            {
+                // Media Foundation HLS cannot decode VP9 inside fMP4 m3u8 playlists (0xC00D36CB); allow VP9 only in non-HLS WebM.
+                return caps.CanPlayWebmVp9 && !isHls && string.Equals(ext, "webm", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return caps.CanPlayWebmVp9 || !string.Equals(ext, "webm", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int GetAudioRank(string ext, string protocol, string acodec)
+    {
+        if (string.Equals(ext, "m4a", StringComparison.OrdinalIgnoreCase)) return 3;
+        if (protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase)) return 2;
+        if (acodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ||
+            acodec.StartsWith("aac", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(ext, "aac", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            return 1;
+        }
+        return 0;
+    }
+
+    private static List<VideoCandidate> SelectHeightTiers(List<VideoCandidate> candidates)
+    {
+        var bestByHeight = new Dictionary<int, VideoCandidate>();
+        foreach (VideoCandidate c in candidates)
+        {
+            if (c.Height is < 720 or > 2160)
+            {
+                continue;
+            }
+
+            if (!bestByHeight.TryGetValue(c.Height, out VideoCandidate current) || IsBetterCandidate(c, current))
+            {
+                bestByHeight[c.Height] = c;
+            }
+        }
+
+        if (bestByHeight.Count > 0)
+        {
+            var tiers = new List<VideoCandidate>(bestByHeight.Values);
+            tiers.Sort(static (a, b) => b.Height.CompareTo(a.Height));
+            return tiers;
+        }
+
+        VideoCandidate? bestLow = null;
+        foreach (VideoCandidate c in candidates)
+        {
+            if (c.Height is <= 0 or >= 720)
+            {
+                continue;
+            }
+
+            if (bestLow is null ||
+                c.Height > bestLow.Value.Height ||
+                (c.Height == bestLow.Value.Height && IsBetterCandidate(c, bestLow.Value)))
+            {
+                bestLow = c;
+            }
+        }
+
+        if (bestLow is not null)
+        {
+            return [bestLow.Value];
+        }
+
+        VideoCandidate? bestAny = null;
+        foreach (VideoCandidate c in candidates)
+        {
+            if (bestAny is null)
+            {
+                bestAny = c;
+                continue;
+            }
+
+            if (c.Height > 0 && bestAny.Value.Height > 0 && c.Height != bestAny.Value.Height)
+            {
+                if (c.Height < bestAny.Value.Height)
+                {
+                    bestAny = c;
+                }
+            }
+            else if (IsBetterCandidate(c, bestAny.Value))
+            {
+                bestAny = c;
+            }
+        }
+
+        return bestAny is not null ? [bestAny.Value] : [];
+    }
+
+    private static bool IsBetterCandidate(in VideoCandidate a, in VideoCandidate b)
+    {
+        bool aCap60 = a.Fps <= 60.0;
+        bool bCap60 = b.Fps <= 60.0;
+        if (aCap60 != bCap60) return aCap60;
+
+        int fpsCmp = a.Fps.CompareTo(b.Fps);
+        if (fpsCmp != 0) return fpsCmp > 0;
+
+        if (a.IsMp4OrM3u8 != b.IsMp4OrM3u8) return a.IsMp4OrM3u8;
+
+        return a.Bitrate > b.Bitrate;
+    }
+
+    private static bool HasAnySdr(List<VideoCandidate> candidates)
+    {
+        foreach (VideoCandidate c in candidates)
+        {
+            if (!c.IsHdr) return true;
+        }
+        return false;
+    }
+
+    private static bool Exists(List<VideoCandidate> candidates, Predicate<VideoCandidate> predicate)
+    {
+        foreach (VideoCandidate c in candidates)
+        {
+            if (predicate(c)) return true;
+        }
+        return false;
+    }
+
+    private static string FormatStreamMeta(in VideoCandidate c, bool isLive)
+    {
+        string vcodec = c.Vcodec ?? "none";
+        string acodec = c.Acodec ?? "none";
+        string proto = string.IsNullOrEmpty(c.Protocol) ? "none" : c.Protocol;
+        string ext = string.IsNullOrEmpty(c.Ext) ? "none" : c.Ext;
+
+        if (c.Height > 0)
+        {
+            int width = c.Width > 0 ? c.Width : (int)Math.Round(c.Height * 16.0 / 9.0);
+            int fps = c.Fps > 0 ? (int)Math.Round(c.Fps) : 0;
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"vcodec={vcodec} acodec={acodec} {width}x{c.Height}@{fps} proto={proto} ext={ext} live={isLive}");
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"vcodec={vcodec} acodec={acodec} proto={proto} ext={ext} live={isLive}");
+    }
+
+    private static string? FormatDuration(double seconds)
+    {
+        if (seconds <= 0 || !double.IsFinite(seconds))
+        {
+            return null;
+        }
+
+        TimeSpan ts = TimeSpan.FromSeconds(Math.Round(seconds));
+        return ts.TotalHours >= 1
+            ? string.Create(CultureInfo.InvariantCulture, $"{(int)ts.TotalHours}:{ts.Minutes:D2}:{ts.Seconds:D2}")
+            : string.Create(CultureInfo.InvariantCulture, $"{ts.Minutes}:{ts.Seconds:D2}");
+    }
+
+    private static string? GetJsonString(JsonElement obj, string propertyName, bool normalizeNaNone = false)
+    {
+        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        string? value = prop.GetString();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        string trimmed = value.Trim();
+        if (normalizeNaNone &&
+            (string.Equals(trimmed, "NA", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(trimmed, "None", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    private static bool GetJsonBool(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out JsonElement prop) && prop.ValueKind == JsonValueKind.True;
+
+    private static int GetJsonInt(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        if (prop.TryGetInt32(out int intVal))
+        {
+            return intVal;
+        }
+
+        return prop.TryGetDouble(out double dblVal) && double.IsFinite(dblVal)
+            ? (int)Math.Round(dblVal)
+            : 0;
+    }
+
+    private static double GetJsonDouble(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        return prop.TryGetDouble(out double val) && double.IsFinite(val) ? val : 0;
     }
 
     internal static bool VerifySha256Sums(string? sumsContent, string filePath, string expectedFileName = "yt-dlp.exe")
@@ -504,146 +948,6 @@ public sealed class OnlineVideoResolver
         byte[] hash = SHA256.HashData(stream);
         string actualHash = Convert.ToHexString(hash);
         return string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal static OnlineVideoResolution? ParseYtDlpOutput(string? stdout, string fallbackTitle)
-    {
-        if (string.IsNullOrWhiteSpace(stdout))
-        {
-            return null;
-        }
-
-        string? title = null;
-        string? reqVideoUrl = null;
-        string? reqAudioUrl = null;
-        string? taggedUrl = null;
-        string? bareStreamUrl = null;
-        string? bareAudioUrl = null;
-        string? streamMeta = null;
-        string? thumbnailUrl = null;
-        string? duration = null;
-        string? channel = null;
-        bool? infoIsLive = null;
-        foreach (string line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (line.StartsWith("META:", StringComparison.Ordinal))
-            {
-                streamMeta ??= line["META:".Length..].Trim();
-            }
-            else if (line.StartsWith("THUMB:", StringComparison.Ordinal))
-            {
-                thumbnailUrl ??= NormalizeYtDlpField(line["THUMB:".Length..]);
-            }
-            else if (line.StartsWith("INFO:", StringComparison.Ordinal))
-            {
-                string[] parts = line["INFO:".Length..].Split('\t');
-                if (parts.Length > 0)
-                {
-                    duration ??= NormalizeYtDlpField(parts[0]);
-                }
-                if (parts.Length > 1)
-                {
-                    channel ??= NormalizeYtDlpField(parts[1]);
-                }
-                if (parts.Length > 2 &&
-                    bool.TryParse(NormalizeYtDlpField(parts[2]), out bool parsedLive))
-                {
-                    infoIsLive ??= parsedLive;
-                }
-            }
-            else if (line.StartsWith("REQ0:", StringComparison.Ordinal) || line.StartsWith("REQ1:", StringComparison.Ordinal))
-            {
-                string[] parts = line["REQ0:".Length..].Split('|', 3);
-                if (parts.Length == 3 &&
-                    TryParseHttpUri(NormalizeYtDlpField(parts[2]), out string validReqUrl, out _))
-                {
-                    if (NormalizeYtDlpField(parts[0]) is not null)
-                    {
-                        reqVideoUrl ??= validReqUrl;
-                    }
-                    else if (NormalizeYtDlpField(parts[1]) is not null)
-                    {
-                        reqAudioUrl ??= validReqUrl;
-                    }
-                }
-            }
-            else if (line.StartsWith("URL:", StringComparison.Ordinal))
-            {
-                if (TryParseHttpUri(NormalizeYtDlpField(line["URL:".Length..]), out string validTaggedUrl, out _))
-                {
-                    taggedUrl ??= validTaggedUrl;
-                }
-            }
-            else if (TryParseHttpUri(line, out string validUrl, out _))
-            {
-                if (bareStreamUrl is null)
-                {
-                    bareStreamUrl = validUrl;
-                }
-                else
-                {
-                    bareAudioUrl ??= validUrl;
-                }
-            }
-            else
-            {
-                title ??= line;
-            }
-        }
-
-        string? streamUrl = reqVideoUrl ?? taggedUrl ?? bareStreamUrl;
-        if (streamUrl is null)
-        {
-            return null;
-        }
-
-        string? audioStreamUrl = reqAudioUrl ?? (reqVideoUrl is null && taggedUrl is null ? bareAudioUrl : null);
-        string effectiveTitle = !string.IsNullOrWhiteSpace(title)
-            ? title
-            : (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
-        bool isLive = infoIsLive ?? HasLiveTrueInMeta(streamMeta);
-        return new OnlineVideoResolution(
-            streamUrl,
-            effectiveTitle,
-            IsDirect: false,
-            streamMeta,
-            thumbnailUrl,
-            duration,
-            channel,
-            isLive,
-            audioStreamUrl);
-    }
-
-    private static string? NormalizeYtDlpField(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        string trimmed = value.Trim();
-        return string.Equals(trimmed, "NA", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(trimmed, "None", StringComparison.OrdinalIgnoreCase)
-            ? null
-            : trimmed;
-    }
-
-    private static bool HasLiveTrueInMeta(string? streamMeta)
-    {
-        if (string.IsNullOrWhiteSpace(streamMeta))
-        {
-            return false;
-        }
-
-        foreach (string token in streamMeta.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (string.Equals(token, "live=true", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     internal static int? TryParseResolvedHeight(string? streamMeta)

@@ -216,6 +216,29 @@ public class VideoWallpaperTests
             host.StopAndHide();
             Assert.False(host.IsActive);
             Assert.Null(host.CurrentVideoPath);
+            Assert.Equal(TimeSpan.Zero, host.LastPlaybackPosition);
+        });
+    }
+
+    [Fact]
+    public void CompositionVideoHost_TryShowVideo_StartPaused_RemainsPaused()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            using var host = new CompositionVideoBackdropHost(window);
+
+            bool shown = host.TryShowVideo(
+                @"C:\nonexistent\test.mp4",
+                dimOpacity: 0.5,
+                parallaxEnabled: false,
+                parallaxRatio: 0.0,
+                muted: true,
+                startPaused: true);
+
+            Assert.True(shown);
+            Assert.True(host.IsActive);
+            Assert.False(host.IsPlaying);
         });
     }
 

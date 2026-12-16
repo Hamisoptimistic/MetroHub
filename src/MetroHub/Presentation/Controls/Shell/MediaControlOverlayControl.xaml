@@ -32,6 +32,18 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+
+        <Style x:Key="QualityMenuItemStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+            <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
     </UserControl.Resources>
 
     <Border x:Name="OverlayBar"
@@ -217,7 +229,7 @@
                                              ValueChanged="OnVolumeValueChanged" />
             </StackPanel>
 
-            <!-- 4. Divider + Open Online Video Dialog -->
+            <!-- 4. Divider + Quality Pill + Open Online Video Dialog -->
             <StackPanel Grid.Column="3"
                         Orientation="Horizontal"
                         VerticalAlignment="Center"
@@ -227,6 +239,52 @@
                         Margin="0,0,12,0"
                         Background="{DynamicResource WidgetDividerBrush}"
                         VerticalAlignment="Center" />
+
+                <Button x:Name="QualityButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        Width="Auto"
+                        Padding="8,0"
+                        Margin="0,0,4,0"
+                        Visibility="Collapsed"
+                        ToolTip="Video Quality"
+                        AutomationProperties.Name="Video Quality"
+                        PreviewMouseLeftButtonDown="OnQualityButtonPreviewMouseLeftButtonDown"
+                        Click="OnQualityButtonClick">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE713;"
+                                   FontFamily="{DynamicResource AppIconFontFamily}"
+                                   FontSize="12"
+                                   Margin="0,0,5,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="QualityButtonText"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Popup x:Name="QualityPopup"
+                       PlacementTarget="{Binding ElementName=QualityButton}"
+                       Placement="Top"
+                       VerticalOffset="-8"
+                       AllowsTransparency="True"
+                       StaysOpen="False"
+                       Focusable="False"
+                       PopupAnimation="Fade"
+                       Opened="OnQualityPopupOpened"
+                       Closed="OnQualityPopupClosed">
+                    <Border Background="{DynamicResource ContextMenuBackground}"
+                            BorderBrush="{DynamicResource ContextMenuBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource ContextMenuCornerRadius}"
+                            Padding="4"
+                            MinWidth="112"
+                            SnapsToDevicePixels="True"
+                            UseLayoutRounding="True">
+                        <StackPanel x:Name="QualityMenuPanel" Orientation="Vertical" />
+                    </Border>
+                </Popup>
 
                 <Button x:Name="OpenDialogButton"
                         Style="{StaticResource WidgetMicroButtonStyle}"

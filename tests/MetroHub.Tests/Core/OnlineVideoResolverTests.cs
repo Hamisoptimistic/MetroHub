@@ -64,233 +64,268 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal(expectedTitle, OnlineVideoResolver.DeriveDirectTitle(url));
     }
 
-    [Theory]
-    [InlineData(1080, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(1440, true, "res:1440,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(2160, true, "res:2160,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(720, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(0, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(1080, false, "res:1080,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
-    [InlineData(2160, false, "res:2160,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
-    public void BuildFormatSort_NormalizesHeightAndBuildsExpectedSortOrder(int height, bool canHwAv1, string expectedSort)
-    {
-        var caps = new HardwareVideoCapabilities(
-            HwAv1: canHwAv1,
-            MfAv1: canHwAv1,
-            HwHevc: true,
-            MfHevc: true,
-            HwVp9: true);
-        Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height, caps));
-    }
-
-    [Theory]
-    [InlineData(false, false, false, false,
-        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/bestvideo[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best[vcodec!^=vp][vcodec!^=av01][vcodec!^=hev1][vcodec!^=hvc1]/best")]
-    [InlineData(false, false, true, true,
-        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
-    [InlineData(true, false, true, true,
-        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
-    [InlineData(true, true, true, true,
-        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp]/(bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
-    public void BuildFormatSelector_ExcludesUnsupportedCodecsAndPrioritizesChunkedHls(
-        bool hwAv1, bool mfAv1, bool hwHevc, bool mfHevc, string expectedSelector)
-    {
-        var caps = new HardwareVideoCapabilities(hwAv1, mfAv1, hwHevc, mfHevc, HwVp9: true);
-        string actual = OnlineVideoResolver.BuildFormatSelector(caps);
-
-        Assert.Equal(expectedSelector, actual);
-        Assert.Contains("[vcodec!^=vp]", actual, StringComparison.Ordinal);
-        Assert.True(
-            actual.IndexOf("bestvideo[protocol^=m3u8]", StringComparison.Ordinal) <
-            actual.IndexOf("bestvideo[vcodec", StringComparison.Ordinal));
-    }
-
     [Fact]
-    public void VerifySha256Sums_ValidatesMatchingAndRejectsMismatchOrMissingEntry()
+    public void ParseYtDlpJson_ExtractsMetadataFormatsDurationAndTopLevelFallback()
     {
-        string filePath = Path.Combine(_tempDir, "yt-dlp.exe");
-        byte[] content = Encoding.UTF8.GetBytes("sample-yt-dlp-binary-payload");
-        File.WriteAllBytes(filePath, content);
-        string actualHex = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
 
-        string validSums = $"""
-            0000000000000000000000000000000000000000000000000000000000000000  yt-dlp
-            {actualHex}  yt-dlp.exe
+        string vodJson = """
+            {
+              "title": "Tokyo Night — 雨 · Lo-Fi",
+              "thumbnail": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+              "duration": 225.4,
+              "uploader": "Channel 雨",
+              "is_live": false,
+              "formats": [
+                { "url": "https://v.example.com/360.mp4", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "width": 640, "height": 360, "fps": 30, "protocol": "https", "ext": "mp4", "tbr": 500 },
+                { "url": "https://v.example.com/720.mp4", "vcodec": "avc1.4d401f", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "protocol": "https", "ext": "mp4", "tbr": 2200 },
+                { "url": "https://v.example.com/1080_30.mp4", "vcodec": "avc1.640028", "acodec": "none", "width": 1920, "height": 1080, "fps": 30, "protocol": "https", "ext": "mp4", "tbr": 4500 },
+                { "url": "https://v.example.com/1080_60_webm.webm", "vcodec": "vp9", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "webm", "tbr": 4200 },
+                { "url": "https://v.example.com/1080_60.mp4", "vcodec": "avc1.64002a", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4", "tbr": 4000 },
+                { "url": "https://v.example.com/1440_60.webm", "vcodec": "vp9", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "protocol": "https", "ext": "webm", "tbr": 9000 },
+                { "url": "https://v.example.com/2160_60.webm", "vcodec": "vp9", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "protocol": "https", "ext": "webm", "tbr": 18000 },
+                { "url": "https://a.example.com/audio.webm", "vcodec": "none", "acodec": "opus", "ext": "webm", "protocol": "https", "abr": 160 },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+              ]
+            }
             """;
-        string binaryModeSums = $"{actualHex.ToUpperInvariant()} *yt-dlp.exe";
-        string wrongHashSums = $"{new string('a', 64)}  yt-dlp.exe";
-        string missingEntrySums = $"{actualHex}  yt-dlp_linux";
 
-        Assert.True(OnlineVideoResolver.VerifySha256Sums(validSums, filePath));
-        Assert.True(OnlineVideoResolver.VerifySha256Sums(binaryModeSums, filePath));
-        Assert.False(OnlineVideoResolver.VerifySha256Sums(wrongHashSums, filePath));
-        Assert.False(OnlineVideoResolver.VerifySha256Sums(missingEntrySums, filePath));
-        Assert.False(OnlineVideoResolver.VerifySha256Sums(string.Empty, filePath));
-        Assert.False(OnlineVideoResolver.VerifySha256Sums(validSums, Path.Combine(_tempDir, "missing.exe")));
+        OnlineVideoResolution? resolved1080 = OnlineVideoResolver.ParseYtDlpJson(vodJson, "youtube.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved1080);
+        Assert.Equal("Tokyo Night — 雨 · Lo-Fi", resolved1080.Title);
+        Assert.Equal("https://v.example.com/1080_60.mp4", resolved1080.StreamUrl);
+        Assert.Equal("https://a.example.com/audio.m4a", resolved1080.AudioStreamUrl);
+        Assert.Equal("https://i.ytimg.com/vi/abc/hqdefault.jpg", resolved1080.ThumbnailUrl);
+        Assert.Equal("3:45", resolved1080.Duration);
+        Assert.Equal("Channel 雨", resolved1080.Channel);
+        Assert.False(resolved1080.IsLive);
+        Assert.False(resolved1080.IsDirect);
+        Assert.Equal(1080, OnlineVideoResolver.TryParseResolvedHeight(resolved1080.StreamMeta));
+
+        Assert.NotNull(resolved1080.Qualities);
+        Assert.Equal(4, resolved1080.Qualities.Count);
+        Assert.Equal(2160, resolved1080.Qualities[0].Height);
+        Assert.Equal("4K", resolved1080.Qualities[0].Label);
+        Assert.True(resolved1080.Qualities[0].UsesSplitAudio);
+        Assert.Equal(1440, resolved1080.Qualities[1].Height);
+        Assert.Equal("1440p", resolved1080.Qualities[1].Label);
+        Assert.Equal(1080, resolved1080.Qualities[2].Height);
+        Assert.Equal("1080p", resolved1080.Qualities[2].Label);
+        Assert.Equal(720, resolved1080.Qualities[3].Height);
+        Assert.Equal("720p", resolved1080.Qualities[3].Label);
+
+        // Top-level live fallback when formats array is absent
+        string topLevelLiveJson = """
+            {
+              "title": "NA",
+              "duration_string": "None",
+              "channel": "Live Channel",
+              "is_live": true,
+              "url": "https://stream.example.com/live.m3u8",
+              "vcodec": "avc1.64002a",
+              "acodec": "mp4a.40.2",
+              "width": 1920,
+              "height": 1080,
+              "fps": 60,
+              "protocol": "m3u8_native",
+              "ext": "mp4"
+            }
+            """;
+
+        OnlineVideoResolution? live = OnlineVideoResolver.ParseYtDlpJson(topLevelLiveJson, "twitch.tv", maxHeight: 1080, caps);
+        Assert.NotNull(live);
+        Assert.Equal("twitch.tv", live.Title);
+        Assert.Equal("https://stream.example.com/live.m3u8", live.StreamUrl);
+        Assert.Null(live.AudioStreamUrl);
+        Assert.Null(live.Duration);
+        Assert.Equal("Live Channel", live.Channel);
+        Assert.True(live.IsLive);
+        Assert.Single(live.Qualities!);
+        Assert.False(live.Qualities![0].UsesSplitAudio);
+
+        Assert.Null(OnlineVideoResolver.ParseYtDlpJson("not json", "example.com", 1080, caps));
+        Assert.Null(OnlineVideoResolver.ParseYtDlpJson(string.Empty, "example.com", 1080, caps));
     }
 
     [Fact]
-    public void ParseYtDlpOutput_ParsesTitleAndStreamUrlCorrectly()
+    public void ParseYtDlpJson_RejectsJunkFormatsAndEnforcesSdrAndHardwareFilters()
     {
-        OnlineVideoResolution? normal = OnlineVideoResolver.ParseYtDlpOutput(
-            "Lofi Beats\nhttps://stream.example.com/video.mp4\n",
-            "youtube.com");
-        Assert.NotNull(normal);
-        Assert.Equal("https://stream.example.com/video.mp4", normal.StreamUrl);
-        Assert.Equal("Lofi Beats", normal.Title);
-        Assert.False(normal.IsDirect);
+        var allCaps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
 
-        OnlineVideoResolution? urlOnly = OnlineVideoResolver.ParseYtDlpOutput(
-            "\r\nhttps://stream.example.com/live.m3u8\r\n",
-            "example.com");
-        Assert.NotNull(urlOnly);
-        Assert.Equal("https://stream.example.com/live.m3u8", urlOnly.StreamUrl);
-        Assert.Equal("example.com", urlOnly.Title);
-        Assert.False(urlOnly.IsDirect);
+        string json = """
+            {
+              "title": "Filter Test",
+              "formats": [
+                { "url": "rtmp://bad.example.com/stream", "vcodec": "avc1", "acodec": "none", "height": 1080, "fps": 60, "protocol": "rtmp", "ext": "mp4" },
+                { "url": "https://drm.example.com/v.mp4", "vcodec": "avc1", "acodec": "none", "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4", "has_drm": true },
+                { "url": "https://sb.example.com/sb.mhtml", "vcodec": "images", "acodec": "none", "height": 1080, "protocol": "https", "ext": "mhtml" },
+                { "url": "https://dash.example.com/manifest.mpd", "vcodec": "avc1", "acodec": "none", "height": 1080, "fps": 60, "protocol": "http_dash_segments", "ext": "mp4" },
+                { "url": "https://hdr.example.com/2160_hdr.webm", "vcodec": "vp09.02.10.10", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "dynamic_range": "HDR10", "protocol": "https", "ext": "webm", "tbr": 25000 },
+                { "url": "https://av1.example.com/1440_av1.mp4", "vcodec": "av01.0.08M.08", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 8000 },
+                { "url": "https://hevc.example.com/1080_hevc.mp4", "vcodec": "hev1.1.6.L120.90", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 5000 },
+                { "url": "https://vp9.example.com/1080_vp9.webm", "vcodec": "vp9", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "webm", "tbr": 4500 },
+                { "url": "https://h264.example.com/720_h264.mp4", "vcodec": "avc1.4d401f", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 2500 },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+              ]
+            }
+            """;
 
-        OnlineVideoResolution? multiUrl = OnlineVideoResolver.ParseYtDlpOutput(
-            "Ambient Loop\nhttps://v.example.com/v.mp4\nhttps://a.example.com/a.m4a",
-            "example.com");
-        Assert.NotNull(multiUrl);
-        Assert.Equal("https://v.example.com/v.mp4", multiUrl.StreamUrl);
-        Assert.Equal("https://a.example.com/a.m4a", multiUrl.AudioStreamUrl);
-        Assert.Equal("Ambient Loop", multiUrl.Title);
+        // With full HW support: HDR 2160p is excluded because SDR exists; 1440p AV1, 1080p HEVC, 720p H264 remain
+        OnlineVideoResolution? full = OnlineVideoResolver.ParseYtDlpJson(json, "example.com", maxHeight: 2160, allCaps);
+        Assert.NotNull(full);
+        Assert.Equal("https://av1.example.com/1440_av1.mp4", full.StreamUrl);
+        Assert.Equal([1440, 1080, 720], [full.Qualities![0].Height, full.Qualities[1].Height, full.Qualities[2].Height]);
 
-        OnlineVideoResolution? withMeta = OnlineVideoResolver.ParseYtDlpOutput(
-            "Live Stream\nMETA:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True\nhttps://stream.example.com/live.m3u8\n",
-            "twitch.tv");
-        Assert.NotNull(withMeta);
-        Assert.Equal("Live Stream", withMeta.Title);
-        Assert.Equal("https://stream.example.com/live.m3u8", withMeta.StreamUrl);
-        Assert.Equal("vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True", withMeta.StreamMeta);
-        Assert.True(withMeta.IsLive);
+        // With no AV1/HEVC/WebM-VP9 support: only 720p H264 survives
+        var h264OnlyCaps = new HardwareVideoCapabilities(false, false, false, false, false, false, false);
+        OnlineVideoResolution? h264Only = OnlineVideoResolver.ParseYtDlpJson(json, "example.com", maxHeight: 2160, h264OnlyCaps);
+        Assert.NotNull(h264Only);
+        Assert.Equal("https://h264.example.com/720_h264.mp4", h264Only.StreamUrl);
+        Assert.Single(h264Only.Qualities!);
 
-        Assert.Null(OnlineVideoResolver.ParseYtDlpOutput("ERROR: Video unavailable", "example.com"));
-        Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(string.Empty, "example.com"));
+        // If zero SDR formats exist, HDR-only video still plays
+        string hdrOnlyJson = """
+            {
+              "title": "HDR Only",
+              "formats": [
+                { "url": "https://hdr.example.com/2160_hdr.webm", "vcodec": "vp09.02.10.10", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "dynamic_range": "HDR10", "protocol": "https", "ext": "webm" }
+              ]
+            }
+            """;
+        OnlineVideoResolution? hdrFallback = OnlineVideoResolver.ParseYtDlpJson(hdrOnlyJson, "example.com", maxHeight: 2160, allCaps);
+        Assert.NotNull(hdrFallback);
+        Assert.Equal("https://hdr.example.com/2160_hdr.webm", hdrFallback.StreamUrl);
+
+        // Real YouTube VOD layout: m3u8_native fMP4 carrying vp09 must never be chosen over avc1 HLS (<=1080p) or https WebM VP9 (>1080p)
+        string hlsVp9TrapJson = """
+            {
+              "title": "Bergen Norway",
+              "is_live": false,
+              "formats": [
+                { "url": "https://hls.example.com/720_avc.m3u8", "vcodec": "avc1.640020", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 4296 },
+                { "url": "https://hls.example.com/720_vp9.m3u8", "vcodec": "vp09.00.40.08", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 11516 },
+                { "url": "https://hls.example.com/1080_avc.m3u8", "vcodec": "avc1.64002A", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 6182 },
+                { "url": "https://hls.example.com/1080_vp9.m3u8", "vcodec": "vp09.00.41.08", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 18734 },
+                { "url": "https://v.example.com/1440.webm", "vcodec": "vp9", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "webm", "tbr": 10254 },
+                { "url": "https://hls.example.com/1440_vp9.m3u8", "vcodec": "vp09.00.50.08", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 50240 },
+                { "url": "https://v.example.com/2160.webm", "vcodec": "vp9", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "webm", "tbr": 18571 },
+                { "url": "https://hls.example.com/2160_vp9.m3u8", "vcodec": "vp09.00.51.08", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "dynamic_range": "SDR", "protocol": "m3u8_native", "ext": "mp4", "tbr": 70722 },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+              ]
+            }
+            """;
+        var vp9NoAv1Caps = new HardwareVideoCapabilities(false, true, true, true, true, true, true);
+        OnlineVideoResolution? yt4k = OnlineVideoResolver.ParseYtDlpJson(hlsVp9TrapJson, "youtube.com", maxHeight: 2160, vp9NoAv1Caps);
+        Assert.NotNull(yt4k);
+        Assert.Equal("https://v.example.com/2160.webm", yt4k.StreamUrl);
+        Assert.Equal(4, yt4k.Qualities!.Count);
+        Assert.Equal("https://v.example.com/2160.webm", yt4k.Qualities[0].StreamUrl);
+        Assert.Equal("https://v.example.com/1440.webm", yt4k.Qualities[1].StreamUrl);
+        Assert.Equal("https://hls.example.com/1080_avc.m3u8", yt4k.Qualities[2].StreamUrl);
+        Assert.Equal("https://hls.example.com/720_avc.m3u8", yt4k.Qualities[3].StreamUrl);
     }
 
     [Fact]
-    public void ParseYtDlpOutput_ParsesTaggedSplitAndMuxedStreams()
+    public void ParseYtDlpJson_VodAvoidsMuxedSplitFlip_LivePrefersMuxedHls_AndLowResFallsBack()
     {
-        OnlineVideoResolution? split = OnlineVideoResolver.ParseYtDlpOutput(
-            "Split 4K\n" +
-            "META:vcodec=vp9 acodec=mp4a.40.2 3840x2160@60 proto=https ext=webm live=False\n" +
-            "REQ0:vp9|none|https://v.example.com/video.webm\n" +
-            "REQ1:none|mp4a.40.2|https://a.example.com/audio.m4a\n" +
-            "URL:NA\n",
-            "youtube.com");
+        var caps = new HardwareVideoCapabilities(false, false, true, true, true, true, true);
 
-        Assert.NotNull(split);
-        Assert.Equal("https://v.example.com/video.webm", split.StreamUrl);
-        Assert.Equal("https://a.example.com/audio.m4a", split.AudioStreamUrl);
-        Assert.Equal("Split 4K", split.Title);
+        // VOD: even when 720p has a muxed MP4, split video-only stays selected across all tiers so switching never flips muxed <-> split
+        string vodMixedJson = """
+            {
+              "title": "VOD Consistency",
+              "is_live": false,
+              "formats": [
+                { "url": "https://v.example.com/720_muxed.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 1280, "height": 720, "fps": 60, "protocol": "https", "ext": "mp4", "tbr": 3000 },
+                { "url": "https://v.example.com/720_split.mp4", "vcodec": "avc1", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "protocol": "https", "ext": "mp4", "tbr": 2200 },
+                { "url": "https://v.example.com/1440_split.webm", "vcodec": "vp9", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "protocol": "https", "ext": "webm", "tbr": 9000 },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+              ]
+            }
+            """;
+        OnlineVideoResolution? vod = OnlineVideoResolver.ParseYtDlpJson(vodMixedJson, "youtube.com", maxHeight: 720, caps);
+        Assert.NotNull(vod);
+        Assert.Equal("https://v.example.com/720_split.mp4", vod.StreamUrl);
+        Assert.Equal("https://a.example.com/audio.m4a", vod.AudioStreamUrl);
+        Assert.All(vod.Qualities!, q => Assert.True(q.UsesSplitAudio));
 
-        OnlineVideoResolution? swapped = OnlineVideoResolver.ParseYtDlpOutput(
-            "Swapped Order\n" +
-            "REQ0:none|mp4a.40.2|https://a.example.com/first-audio.m4a\n" +
-            "REQ1:avc1.640028|none|https://v.example.com/second-video.mp4\n" +
-            "URL:None\n",
-            "youtube.com");
+        // Live: prefers muxed HLS with UsesSplitAudio = false and AudioStreamUrl = null
+        string liveJson = """
+            {
+              "title": "Live Stream",
+              "is_live": true,
+              "formats": [
+                { "url": "https://v.example.com/1080_split.mp4", "vcodec": "avc1", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" },
+                { "url": "https://v.example.com/1080_live.m3u8", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 60, "protocol": "m3u8_native", "ext": "mp4" },
+                { "url": "https://v.example.com/720_live.m3u8", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 1280, "height": 720, "fps": 60, "protocol": "m3u8_native", "ext": "mp4" },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "m3u8_native", "abr": 128 }
+              ]
+            }
+            """;
+        OnlineVideoResolution? live = OnlineVideoResolver.ParseYtDlpJson(liveJson, "twitch.tv", maxHeight: 1080, caps);
+        Assert.NotNull(live);
+        Assert.Equal("https://v.example.com/1080_live.m3u8", live.StreamUrl);
+        Assert.Null(live.AudioStreamUrl);
+        Assert.All(live.Qualities!, q => Assert.False(q.UsesSplitAudio));
 
-        Assert.NotNull(swapped);
-        Assert.Equal("https://v.example.com/second-video.mp4", swapped.StreamUrl);
-        Assert.Equal("https://a.example.com/first-audio.m4a", swapped.AudioStreamUrl);
+        // Low-res-only video (<720p) still resolves to best available tier
+        string lowResJson = """
+            {
+              "title": "Old Clip",
+              "formats": [
+                { "url": "https://v.example.com/360.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 640, "height": 360, "fps": 30, "protocol": "https", "ext": "mp4" },
+                { "url": "https://v.example.com/480.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 854, "height": 480, "fps": 30, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+        OnlineVideoResolution? lowRes = OnlineVideoResolver.ParseYtDlpJson(lowResJson, "example.com", maxHeight: 1080, caps);
+        Assert.NotNull(lowRes);
+        Assert.Equal("https://v.example.com/480.mp4", lowRes.StreamUrl);
+        Assert.Null(lowRes.AudioStreamUrl);
+        Assert.Single(lowRes.Qualities!);
+        Assert.Equal(480, lowRes.Qualities![0].Height);
 
-        OnlineVideoResolution? muxed = OnlineVideoResolver.ParseYtDlpOutput(
-            "Live Muxed\n" +
-            "META:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=True\n" +
-            "REQ0:NA|NA|NA\n" +
-            "REQ1:NA|NA|NA\n" +
-            "URL:https://stream.example.com/live.m3u8\n",
-            "twitch.tv");
-
-        Assert.NotNull(muxed);
-        Assert.Equal("https://stream.example.com/live.m3u8", muxed.StreamUrl);
-        Assert.Null(muxed.AudioStreamUrl);
-        Assert.True(muxed.IsLive);
-
-        OnlineVideoResolution? videoOnly = OnlineVideoResolver.ParseYtDlpOutput(
-            "Silent Clip\n" +
-            "REQ0:avc1.640028|none|https://v.example.com/silent.mp4\n" +
-            "REQ1:NA|NA|NA\n" +
-            "URL:NA\n",
-            "example.com");
-
-        Assert.NotNull(videoOnly);
-        Assert.Equal("https://v.example.com/silent.mp4", videoOnly.StreamUrl);
-        Assert.Null(videoOnly.AudioStreamUrl);
-
-        Assert.Null(OnlineVideoResolver.ParseYtDlpOutput(
-            "Audio Only\n" +
-            "REQ0:none|mp4a.40.2|https://a.example.com/audio-only.m4a\n" +
-            "REQ1:NA|NA|NA\n" +
-            "URL:NA\n",
-            "example.com"));
+        // When all tiers exceed requested maxHeight, falls back to lowest available tier; also 60fps beats 120fps and VOD muxed-only uses null audio
+        string highOnlyJson = """
+            {
+              "title": "HiRes Muxed",
+              "formats": [
+                { "url": "https://v.example.com/1080_120.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 120, "protocol": "https", "ext": "mp4" },
+                { "url": "https://v.example.com/1080_60.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" },
+                { "url": "https://v.example.com/1440_60.mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "width": 2560, "height": 1440, "fps": 60, "protocol": "https", "ext": "mp4" },
+                { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+              ]
+            }
+            """;
+        OnlineVideoResolution? highOnly = OnlineVideoResolver.ParseYtDlpJson(highOnlyJson, "example.com", maxHeight: 720, caps);
+        Assert.NotNull(highOnly);
+        Assert.Equal("https://v.example.com/1080_60.mp4", highOnly.StreamUrl);
+        Assert.Null(highOnly.AudioStreamUrl);
+        Assert.All(highOnly.Qualities!, q => Assert.False(q.UsesSplitAudio));
     }
 
     [Fact]
-    public void ParseYtDlpOutput_ParsesThumbAndInfoAndNormalizesNaNone()
-    {
-        OnlineVideoResolution? rich = OnlineVideoResolver.ParseYtDlpOutput(
-            "Tokyo Night — 雨 · Lo-Fi\n" +
-            "META:vcodec=avc1 acodec=mp4a 1920x1080@60 proto=m3u8_native ext=mp4 live=False\n" +
-            "THUMB:https://i.ytimg.com/vi/abc/hqdefault.jpg\n" +
-            "INFO:03:45\tChannel 雨\ttrue\n" +
-            "https://stream.example.com/rich.m3u8\n",
-            "youtube.com");
-
-        Assert.NotNull(rich);
-        Assert.Equal("Tokyo Night — 雨 · Lo-Fi", rich.Title);
-        Assert.Equal("https://stream.example.com/rich.m3u8", rich.StreamUrl);
-        Assert.Equal("https://i.ytimg.com/vi/abc/hqdefault.jpg", rich.ThumbnailUrl);
-        Assert.Equal("03:45", rich.Duration);
-        Assert.Equal("Channel 雨", rich.Channel);
-        Assert.True(rich.IsLive);
-
-        OnlineVideoResolution? normalized = OnlineVideoResolver.ParseYtDlpOutput(
-            "No Extras\n" +
-            "META:vcodec=avc1 live=True\n" +
-            "THUMB:NA\n" +
-            "INFO:None\tNA\tFALSE\n" +
-            "https://stream.example.com/plain.mp4\n",
-            "example.com");
-
-        Assert.NotNull(normalized);
-        Assert.Null(normalized.ThumbnailUrl);
-        Assert.Null(normalized.Duration);
-        Assert.Null(normalized.Channel);
-        Assert.False(normalized.IsLive);
-
-        OnlineVideoResolution? emptyThumb = OnlineVideoResolver.ParseYtDlpOutput(
-            "Empty Thumb\n" +
-            "THUMB:\n" +
-            "INFO:\tUploader\tNA\n" +
-            "https://stream.example.com/vod.mp4\n",
-            "example.com");
-
-        Assert.NotNull(emptyThumb);
-        Assert.Null(emptyThumb.ThumbnailUrl);
-        Assert.Null(emptyThumb.Duration);
-        Assert.Equal("Uploader", emptyThumb.Channel);
-        Assert.False(emptyThumb.IsLive);
-    }
-
-    [Fact]
-    public async Task ResolveAsync_ConfiguresUtf8ProcessEncodingAndPrintsThumbAndInfo()
+    public async Task ResolveAsync_ConfiguresUtf8AndDumpSingleJson()
     {
         ProcessStartInfo? capturedPsi = null;
+        const string jsonPayload = """
+            {
+              "title": "Café Del Mar — Chill",
+              "thumbnail": "https://i.ytimg.com/vi/cafe/maxresdefault.jpg",
+              "duration_string": "10:15",
+              "channel": "Chill Channel",
+              "is_live": false,
+              "formats": [
+                { "url": "https://stream.example.com/cafe.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
         var resolver = new OnlineVideoResolver(
             (psi, _) =>
             {
                 capturedPsi = psi;
-                return Task.FromResult((
-                    0,
-                    "Café Del Mar — Chill\n" +
-                    "META:vcodec=avc1 1920x1080@60 live=False\n" +
-                    "THUMB:https://i.ytimg.com/vi/cafe/maxresdefault.jpg\n" +
-                    "INFO:10:15\tChill Channel\tFalse\n" +
-                    "https://stream.example.com/cafe.mp4\n",
-                    string.Empty));
+                return Task.FromResult((0, jsonPayload, string.Empty));
             },
             (_, _) => Task.CompletedTask);
 
@@ -304,12 +339,12 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.True(encodingIdx >= 0 && encodingIdx + 1 < capturedPsi.ArgumentList.Count);
         Assert.Equal("utf-8", capturedPsi.ArgumentList[encodingIdx + 1]);
         Assert.Contains("--no-playlist", capturedPsi.ArgumentList);
-        Assert.DoesNotContain("--get-url", capturedPsi.ArgumentList);
-        Assert.Contains("THUMB:%(thumbnail)s", capturedPsi.ArgumentList);
-        Assert.Contains("INFO:%(duration_string)s\t%(channel,uploader)s\t%(is_live)s", capturedPsi.ArgumentList);
-        Assert.Contains("REQ0:%(requested_formats.0.vcodec)s|%(requested_formats.0.acodec)s|%(requested_formats.0.url)s", capturedPsi.ArgumentList);
-        Assert.Contains("REQ1:%(requested_formats.1.vcodec)s|%(requested_formats.1.acodec)s|%(requested_formats.1.url)s", capturedPsi.ArgumentList);
-        Assert.Contains("URL:%(url)s", capturedPsi.ArgumentList);
+        Assert.Contains("--no-warnings", capturedPsi.ArgumentList);
+        Assert.Contains("--ignore-config", capturedPsi.ArgumentList);
+        Assert.Contains("--dump-single-json", capturedPsi.ArgumentList);
+        Assert.DoesNotContain("--print", capturedPsi.ArgumentList);
+        Assert.DoesNotContain("-S", capturedPsi.ArgumentList);
+        Assert.DoesNotContain("-f", capturedPsi.ArgumentList);
 
         Assert.Equal("Café Del Mar — Chill", resolved.Title);
         Assert.Equal("https://i.ytimg.com/vi/cafe/maxresdefault.jpg", resolved.ThumbnailUrl);
@@ -394,10 +429,12 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("https://cdn.example.com/Neon%20City.mp4?v=1", result.StreamUrl);
         Assert.Equal("Neon City", result.Title);
         Assert.True(result.IsDirect);
+        Assert.NotNull(result.Qualities);
+        Assert.Empty(result.Qualities);
     }
 
     [Fact]
-    public async Task ResolveAsync_CachesByNormalizedHeightAndInvalidateClearsEntries()
+    public async Task ResolveAsync_CachesByUrlOnlyAcrossQualityTiersAndInvalidateClearsEntries()
     {
         int run = 0;
         var statuses = new List<string>();
@@ -405,30 +442,48 @@ public sealed class OnlineVideoResolverTests : IDisposable
             (_, _) =>
             {
                 run++;
-                return Task.FromResult((0, $"Title {run}\nhttps://stream.example.com/v{run}.mp4", string.Empty));
+                string json = $$"""
+                    {
+                      "title": "Title {{run}}",
+                      "formats": [
+                        { "url": "https://stream.example.com/v{{run}}_720.mp4", "vcodec": "avc1", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "protocol": "https", "ext": "mp4" },
+                        { "url": "https://stream.example.com/v{{run}}_1080.mp4", "vcodec": "avc1", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" },
+                        { "url": "https://stream.example.com/a{{run}}.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": "https", "ext": "m4a", "abr": 128 }
+                      ]
+                    }
+                    """;
+                return Task.FromResult((0, json, string.Empty));
             },
             (_, _) => Task.CompletedTask);
 
         string targetUrl = "https://www.youtube.com/watch?v=abc123";
         string otherUrl = "https://www.youtube.com/watch?v=xyz789";
 
-        OnlineVideoResolution first = await resolver.ResolveAsync(targetUrl, 1080, statuses.Add);
-        OnlineVideoResolution secondSameNormalized = await resolver.ResolveAsync(targetUrl, 720, statuses.Add);
+        OnlineVideoResolution first1080 = await resolver.ResolveAsync(targetUrl, 1080, statuses.Add);
+        OnlineVideoResolution cached720 = await resolver.ResolveAsync(targetUrl.ToUpperInvariant(), 720, statuses.Add);
+        OnlineVideoResolution cached1080Again = await resolver.ResolveAsync(targetUrl, 1080, statuses.Add);
         OnlineVideoResolution other = await resolver.ResolveAsync(otherUrl, 1080, statuses.Add);
 
-        Assert.Equal("Title 1", first.Title);
-        Assert.Equal("https://stream.example.com/v1.mp4", first.StreamUrl);
-        Assert.False(first.IsDirect);
-        Assert.Equal(first, secondSameNormalized);
+        Assert.Equal("Title 1", first1080.Title);
+        Assert.Equal("https://stream.example.com/v1_1080.mp4", first1080.StreamUrl);
+        Assert.Equal("https://stream.example.com/a1.m4a", first1080.AudioStreamUrl);
+        Assert.False(first1080.IsDirect);
+        Assert.Equal(2, first1080.Qualities!.Count);
+
+        Assert.Equal("https://stream.example.com/v1_720.mp4", cached720.StreamUrl);
+        Assert.Equal("https://stream.example.com/a1.m4a", cached720.AudioStreamUrl);
+        Assert.Same(first1080.Qualities, cached720.Qualities);
+        Assert.Equal(first1080, cached1080Again);
+
         Assert.Equal("Title 2", other.Title);
         Assert.Equal(["Loading...", "Loading..."], statuses);
 
-        resolver.Invalidate(targetUrl);
+        resolver.Invalidate(targetUrl.ToUpperInvariant());
         OnlineVideoResolution afterTargetedInvalidate = await resolver.ResolveAsync(targetUrl, 1080);
         OnlineVideoResolution otherStillCached = await resolver.ResolveAsync(otherUrl, 1080);
 
         Assert.Equal("Title 3", afterTargetedInvalidate.Title);
-        Assert.Equal("https://stream.example.com/v3.mp4", afterTargetedInvalidate.StreamUrl);
+        Assert.Equal("https://stream.example.com/v3_1080.mp4", afterTargetedInvalidate.StreamUrl);
         Assert.Equal("Title 2", otherStillCached.Title);
 
         resolver.Invalidate();
@@ -441,15 +496,17 @@ public sealed class OnlineVideoResolverTests : IDisposable
     {
         Assert.Contains(BackdropCatalog.Modes, m => m.BackdropType == "OnlineVideo" && m.Label == "Online Video");
 
-        Assert.Equal(3, BackdropCatalog.OnlineVideoQualities.Count);
-        Assert.Equal(new OnlineVideoQualityOption(1080, "1080p"), BackdropCatalog.OnlineVideoQualities[0]);
-        Assert.Equal(new OnlineVideoQualityOption(1440, "1440p"), BackdropCatalog.OnlineVideoQualities[1]);
-        Assert.Equal(new OnlineVideoQualityOption(2160, "4K"), BackdropCatalog.OnlineVideoQualities[2]);
+        Assert.Equal(4, BackdropCatalog.OnlineVideoQualities.Count);
+        Assert.Equal(new OnlineVideoQualityOption(720, "720p"), BackdropCatalog.OnlineVideoQualities[0]);
+        Assert.Equal(new OnlineVideoQualityOption(1080, "1080p"), BackdropCatalog.OnlineVideoQualities[1]);
+        Assert.Equal(new OnlineVideoQualityOption(1440, "1440p"), BackdropCatalog.OnlineVideoQualities[2]);
+        Assert.Equal(new OnlineVideoQualityOption(2160, "4K"), BackdropCatalog.OnlineVideoQualities[3]);
 
+        Assert.Equal(720, BackdropCatalog.NormalizeOnlineVideoHeight(720));
         Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(1080));
         Assert.Equal(1440, BackdropCatalog.NormalizeOnlineVideoHeight(1440));
         Assert.Equal(2160, BackdropCatalog.NormalizeOnlineVideoHeight(2160));
-        Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(720));
+        Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(480));
         Assert.Equal(1080, BackdropCatalog.NormalizeOnlineVideoHeight(0));
     }
 
@@ -482,51 +539,28 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal(expectedNotice, OnlineVideoResolver.FormatResolutionNotice(requestedMaxHeight, resolved, caps));
     }
 
-    [Theory]
-    [InlineData(1080, false, "res:1080,vcodec:h264,proto:m3u8,fps:60,ext:mp4")]
-    [InlineData(1440, false, "res:1440,hdr:sdr,fps:60")]
-    [InlineData(2160, false, "res:2160,hdr:sdr,fps:60")]
-    [InlineData(1080, true, "res:1080,fps:60,proto:m3u8,ext:mp4")]
-    [InlineData(2160, true, "res:2160,hdr:sdr,fps:60")]
-    public void BuildFormatSort_WithWebmVp9Ready_SwitchesToSdrResolutionSortAbove1080p(
-        int height,
-        bool canHwAv1,
-        string expectedSort)
+    [Fact]
+    public void VerifySha256Sums_ValidatesMatchingAndRejectsMismatchOrMissingEntry()
     {
-        var caps = new HardwareVideoCapabilities(
-            HwAv1: canHwAv1,
-            MfAv1: canHwAv1,
-            HwHevc: true,
-            MfHevc: true,
-            HwVp9: true,
-            MfVp9: true,
-            WebmHandlerReady: true);
-        Assert.Equal(expectedSort, OnlineVideoResolver.BuildFormatSort(height, caps));
-    }
+        string filePath = Path.Combine(_tempDir, "yt-dlp.exe");
+        byte[] content = Encoding.UTF8.GetBytes("sample-yt-dlp-binary-payload");
+        File.WriteAllBytes(filePath, content);
+        string actualHex = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
 
-    [Theory]
-    [InlineData(1080, false,
-        "best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
-    [InlineData(1440, false,
-        "best[protocol^=m3u8][acodec!=none][height>1080][height<=1440][vcodec!^=vp][vcodec!^=av01]/(bestvideo[height>1080][height<=1440][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=1440][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
-    [InlineData(2160, false,
-        "best[protocol^=m3u8][acodec!=none][height>1080][height<=2160][vcodec!^=vp][vcodec!^=av01]/(bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp][vcodec!^=av01]/(bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp][vcodec!^=av01]/bestvideo[vcodec!^=vp][vcodec!^=av01]/best[vcodec!^=vp][vcodec!^=av01]/best")]
-    [InlineData(2160, true,
-        "best[protocol^=m3u8][acodec!=none][height>1080][height<=2160][vcodec!^=vp]/(bestvideo[height>1080][height<=2160][protocol^=m3u8][vcodec!^=vp]/bestvideo[height>1080][height<=2160][ext=mp4][vcodec^=av01]/bestvideo[height>1080][height<=2160][ext=webm][vcodec^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/best[protocol^=m3u8][acodec!=none][height>=720][vcodec!^=vp]/(bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp])+(bestaudio[ext=m4a]/bestaudio[protocol^=m3u8]/bestaudio)/bestvideo[protocol^=m3u8][vcodec!^=vp]/bestvideo[vcodec!^=vp]/best[vcodec!^=vp]/best")]
-    public void BuildFormatSelector_WithWebmVp9Ready_AllowsWebmVp9Above1080pAndKeepsHlsFallback(
-        int maxHeight,
-        bool canHwAv1,
-        string expectedSelector)
-    {
-        var caps = new HardwareVideoCapabilities(
-            HwAv1: canHwAv1,
-            MfAv1: canHwAv1,
-            HwHevc: true,
-            MfHevc: true,
-            HwVp9: true,
-            MfVp9: true,
-            WebmHandlerReady: true);
-        Assert.Equal(expectedSelector, OnlineVideoResolver.BuildFormatSelector(caps, maxHeight));
+        string validSums = $"""
+            0000000000000000000000000000000000000000000000000000000000000000  yt-dlp
+            {actualHex}  yt-dlp.exe
+            """;
+        string binaryModeSums = $"{actualHex.ToUpperInvariant()} *yt-dlp.exe";
+        string wrongHashSums = $"{new string('a', 64)}  yt-dlp.exe";
+        string missingEntrySums = $"{actualHex}  yt-dlp_linux";
+
+        Assert.True(OnlineVideoResolver.VerifySha256Sums(validSums, filePath));
+        Assert.True(OnlineVideoResolver.VerifySha256Sums(binaryModeSums, filePath));
+        Assert.False(OnlineVideoResolver.VerifySha256Sums(wrongHashSums, filePath));
+        Assert.False(OnlineVideoResolver.VerifySha256Sums(missingEntrySums, filePath));
+        Assert.False(OnlineVideoResolver.VerifySha256Sums(string.Empty, filePath));
+        Assert.False(OnlineVideoResolver.VerifySha256Sums(validSums, Path.Combine(_tempDir, "missing.exe")));
     }
 
     [Fact]

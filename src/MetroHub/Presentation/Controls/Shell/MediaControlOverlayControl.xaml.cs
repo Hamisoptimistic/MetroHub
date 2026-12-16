@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using MetroHub.Core.Models;
@@ -16,6 +18,8 @@ namespace MetroHub.Presentation.Controls;
 /// </summary>
 public sealed partial class MediaControlOverlayControl : UserControl, IDisposable
 {
+    private const long QualityPopupReopenGuardMs = 250;
+
     private BackdropManager? _backdropManager;
     private Func<AppSettings>? _settingsProvider;
     private Action? _openDialogAction;
@@ -25,13 +29,19 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private bool _isHeartbeatSubscribed;
     private bool _isSeeking;
     private bool _isAdjustingVolume;
+    private bool _isQualityMenuOpen;
+    private bool _suppressClosedTimestamp;
+    private bool _closedEventObserved;
+    private long _lastPopupClosedTickMs;
     private bool _isSyncingUi;
     private bool _isDisposed;
     private Storyboard? _liveWaveStoryboard;
+    private IReadOnlyList<ResolvedVideoQuality> _renderedQualities = [];
+    private int _renderedActiveQualityHeight;
 
     public event Action? InteractionCompleted;
 
-    public bool IsInteracting => _isSeeking || _isAdjustingVolume;
+    public bool IsInteracting => _isSeeking || _isAdjustingVolume || _isQualityMenuOpen || QualityPopup.IsOpen;
 
     public MediaControlOverlayControl()
     {
@@ -71,10 +81,39 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         {
             _isSeeking = false;
             _isAdjustingVolume = false;
+            CloseMenus();
             SyncHeartbeatSubscription(false);
         }
 
         SyncLiveWaveAnimation();
+    }
+
+    public void CloseMenus()
+    {
+        bool wasOpen = _isQualityMenuOpen || QualityPopup.IsOpen;
+        _isQualityMenuOpen = false;
+        _lastPopupClosedTickMs = 0;
+        bool closedEventFired = false;
+
+        if (QualityPopup.IsOpen)
+        {
+            _suppressClosedTimestamp = true;
+            _closedEventObserved = false;
+            try
+            {
+                QualityPopup.IsOpen = false;
+                closedEventFired = _closedEventObserved;
+            }
+            finally
+            {
+                _suppressClosedTimestamp = false;
+            }
+        }
+
+        if (wasOpen && !closedEventFired && _isActive)
+        {
+            InteractionCompleted?.Invoke();
+        }
     }
 
     public void Dispose()
@@ -105,9 +144,15 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             : value.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
     }
 
+    internal static string FormatQualityLabel(int height) =>
+        height >= 2160
+            ? "4K"
+            : (height > 0 ? string.Create(CultureInfo.InvariantCulture, $"{height}p") : "Auto");
+
     private void Detach()
     {
         SetActive(false);
+        ClearQualityMenu();
 
         if (_backdropManager != null)
         {
@@ -155,8 +200,12 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private void RefreshPlaybackState()
     {
         if (_isDisposed || _backdropManager == null) return;
+        ApplyPlaybackState(_backdropManager.GetOnlineVideoPlaybackState());
+    }
 
-        OnlineVideoPlaybackState state = _backdropManager.GetOnlineVideoPlaybackState();
+    internal void ApplyPlaybackState(OnlineVideoPlaybackState state)
+    {
+        if (_isDisposed) return;
 
         _isSyncingUi = true;
         try
@@ -192,6 +241,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
                 VolumeSlider.IsMuted = state.IsMuted;
                 VolumeSlider.Value = Math.Round(state.Volume * 100.0);
             }
+
+            SyncQualityControls(state.IsActive, state.AvailableQualities, state.ActiveQualityHeight);
         }
         finally
         {
@@ -277,10 +328,182 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void OnOpenDialogClick(object sender, RoutedEventArgs e)
     {
+        CloseMenus();
         if (IsControlEnabled())
         {
             _openDialogAction?.Invoke();
         }
+    }
+
+    private void OnQualityButtonPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!QualityPopup.IsOpen) return;
+        e.Handled = true;
+        CloseMenus();
+    }
+
+    private void OnQualityButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (QualityPopup.IsOpen)
+        {
+            CloseMenus();
+            return;
+        }
+
+        // StaysOpen="False" closes on outside mouse-down before Click fires; suppress instant reopen flicker.
+        if (_lastPopupClosedTickMs > 0 &&
+            Environment.TickCount64 - _lastPopupClosedTickMs < QualityPopupReopenGuardMs)
+        {
+            _lastPopupClosedTickMs = 0;
+            return;
+        }
+
+        if (QualityMenuPanel.Children.Count > 0)
+        {
+            _isQualityMenuOpen = true;
+            QualityPopup.IsOpen = true;
+        }
+    }
+
+    private void OnQualityPopupOpened(object? sender, EventArgs e) => _isQualityMenuOpen = true;
+
+    private void OnQualityPopupClosed(object? sender, EventArgs e)
+    {
+        _isQualityMenuOpen = false;
+        _closedEventObserved = true;
+        if (!_suppressClosedTimestamp)
+        {
+            _lastPopupClosedTickMs = Environment.TickCount64;
+        }
+
+        if (_isActive)
+        {
+            InteractionCompleted?.Invoke();
+        }
+    }
+
+    private void OnQualityOptionClick(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        if (sender is Button { Tag: int height } && IsControlEnabled())
+        {
+            _backdropManager?.SelectOnlineVideoQuality(height);
+        }
+    }
+
+    private void SyncQualityControls(
+        bool isVideoActive,
+        IReadOnlyList<ResolvedVideoQuality>? qualities,
+        int activeHeight)
+    {
+        if (!isVideoActive || qualities is not { Count: > 1 })
+        {
+            QualityButton.Visibility = Visibility.Collapsed;
+            QualityButtonText.Text = string.Empty;
+            CloseMenus();
+            ClearQualityMenu();
+            return;
+        }
+
+        string activeLabel = FormatQualityLabel(activeHeight);
+        QualityButtonText.Text = activeLabel;
+        AutomationProperties.SetName(QualityButton, $"Video Quality: {activeLabel}");
+        QualityButton.Visibility = Visibility.Visible;
+
+        if (!AreQualitiesEqual(_renderedQualities, qualities) || _renderedActiveQualityHeight != activeHeight)
+        {
+            RebuildQualityMenu(qualities, activeHeight);
+        }
+    }
+
+    private void RebuildQualityMenu(IReadOnlyList<ResolvedVideoQuality> qualities, int activeHeight)
+    {
+        ClearQualityMenu();
+
+        var itemStyle = TryFindResource("QualityMenuItemStyle") as Style;
+        for (int i = 0; i < qualities.Count; i++)
+        {
+            ResolvedVideoQuality quality = qualities[i];
+            bool isSelected = activeHeight > 0 && quality.Height == activeHeight;
+            string label = string.IsNullOrWhiteSpace(quality.Label)
+                ? FormatQualityLabel(quality.Height)
+                : quality.Label;
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var labelBlock = new TextBlock
+            {
+                Text = label,
+                FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(labelBlock, 0);
+            rowGrid.Children.Add(labelBlock);
+
+            var checkBlock = new TextBlock
+            {
+                Text = "\uE73E",
+                FontSize = 12,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed
+            };
+            checkBlock.SetResourceReference(TextBlock.FontFamilyProperty, "AppIconFontFamily");
+            checkBlock.SetResourceReference(TextBlock.ForegroundProperty, "SystemAccentColorPrimaryBrush");
+            Grid.SetColumn(checkBlock, 1);
+            rowGrid.Children.Add(checkBlock);
+
+            var button = new Button
+            {
+                Tag = quality.Height,
+                Content = rowGrid
+            };
+            if (itemStyle != null)
+            {
+                button.Style = itemStyle;
+            }
+            AutomationProperties.SetName(button, label);
+            button.Click += OnQualityOptionClick;
+            QualityMenuPanel.Children.Add(button);
+        }
+
+        _renderedQualities = qualities;
+        _renderedActiveQualityHeight = activeHeight;
+    }
+
+    private void ClearQualityMenu()
+    {
+        foreach (UIElement child in QualityMenuPanel.Children)
+        {
+            if (child is Button button)
+            {
+                button.Click -= OnQualityOptionClick;
+            }
+        }
+        QualityMenuPanel.Children.Clear();
+        _renderedQualities = [];
+        _renderedActiveQualityHeight = 0;
+    }
+
+    private static bool AreQualitiesEqual(
+        IReadOnlyList<ResolvedVideoQuality> current,
+        IReadOnlyList<ResolvedVideoQuality> next)
+    {
+        if (ReferenceEquals(current, next)) return true;
+        if (current.Count != next.Count) return false;
+
+        for (int i = 0; i < current.Count; i++)
+        {
+            if (current[i].Height != next[i].Height ||
+                !string.Equals(current[i].Label, next[i].Label, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void SyncLiveWaveAnimation()

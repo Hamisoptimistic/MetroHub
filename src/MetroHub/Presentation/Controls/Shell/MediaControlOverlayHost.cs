@@ -210,6 +210,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         _ownerWindow.SizeChanged += OnOwnerGeometryChanged;
         _ownerWindow.DpiChanged += OnOwnerDpiChanged;
         _ownerWindow.IsVisibleChanged += OnOwnerIsVisibleChanged;
+        _ownerWindow.Deactivated += OnOwnerDeactivated;
     }
 
     private void UnhookOwnerWindow()
@@ -219,6 +220,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         _ownerWindow.SizeChanged -= OnOwnerGeometryChanged;
         _ownerWindow.DpiChanged -= OnOwnerDpiChanged;
         _ownerWindow.IsVisibleChanged -= OnOwnerIsVisibleChanged;
+        _ownerWindow.Deactivated -= OnOwnerDeactivated;
         _ownerWindow = null;
     }
 
@@ -315,6 +317,8 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
             Hide(immediate: true);
         }
     }
+
+    private void OnOwnerDeactivated(object? sender, EventArgs e) => _barControl.CloseMenus();
 
     private void OnSettingChanged(string propertyName)
     {

@@ -94,6 +94,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     public bool IsActive => _isActive && !_isDisposed;
     public string? CurrentVideoPath { get; private set; }
+    public TimeSpan LastPlaybackPosition { get; private set; }
     public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
     public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
     public TimeSpan NaturalDuration => _mediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
@@ -116,7 +117,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false)
+    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -125,6 +126,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             EnsureInitialized();
             EnsureOwnerHook();
 
+            LastPlaybackPosition = TimeSpan.Zero;
             _dimOpacity = dimOpacity;
             _parallaxEnabled = parallaxEnabled;
             _parallaxRatio = Math.Clamp(parallaxRatio, 0.0, 1.0);
@@ -133,7 +135,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             if (IsActive && string.Equals(CurrentVideoPath, path, StringComparison.OrdinalIgnoreCase))
             {
-                _isPausedByHost = false;
+                _isPausedByHost = startPaused;
                 UpdateVisualLayout(updateSurfaceSize: true);
                 SyncPlacementAndVisibility();
                 VideoWallpaperLog.Info("CompHost", "Reuse", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}");
@@ -148,7 +150,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _loadedSourcePath = path;
             CurrentVideoPath = path;
             _isActive = true;
-            _isPausedByHost = false;
+            _isPausedByHost = startPaused;
 
             if (_videoVisual != null)
             {
@@ -333,6 +335,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _isPausedByHost = false;
         _isPausedByAudioGate = false;
         _lastObservedPosition = TimeSpan.Zero;
+        LastPlaybackPosition = TimeSpan.Zero;
         CurrentVideoPath = null;
         CancelOpenWatchdog();
         HideBackdropWindow();
@@ -810,7 +813,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 return;
             }
             string failedPath = CurrentVideoPath ?? string.Empty;
+            TimeSpan failedPos = CanSeek ? Position : TimeSpan.Zero;
             StopAndHide();
+            LastPlaybackPosition = failedPos;
             _onPlaybackFailed?.Invoke(failedPath, errorMessage);
         }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerFailed");
     }

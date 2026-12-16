@@ -31,6 +31,7 @@ public static class BackdropCatalog
 
     public static IReadOnlyList<OnlineVideoQualityOption> OnlineVideoQualities { get; } =
     [
+        new(720, "720p"),
         new(1080, "1080p"),
         new(1440, "1440p"),
         new(2160, "4K")
@@ -38,6 +39,7 @@ public static class BackdropCatalog
 
     public static int NormalizeOnlineVideoHeight(int height) => height switch
     {
+        720 => 720,
         1440 => 1440,
         2160 => 2160,
         _ => 1080

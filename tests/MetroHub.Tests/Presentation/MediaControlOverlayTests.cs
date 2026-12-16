@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using MetroHub.Core.Models;
+using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 using MetroHub.Presentation.Controls;
 using Xunit;
@@ -217,6 +220,305 @@ public class MediaControlOverlayTests
             Assert.Equal("\uE995", ((System.Windows.Controls.TextBlock)mute!.Content).Text);
             Assert.Equal("\uE8F1", ((System.Windows.Controls.TextBlock)library!.Content).Text);
             Assert.Equal("Video Library", library.ToolTip);
+        });
+    }
+
+    [Fact]
+    public void OnlineVideoPlaybackState_TenArgConstructor_DefaultsQualityFields()
+    {
+        var state = new OnlineVideoPlaybackState(
+            true, false, false, 0.75,
+            TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(60),
+            true, false, true, false);
+
+        Assert.Empty(state.AvailableQualities);
+        Assert.Equal(0, state.ActiveQualityHeight);
+    }
+
+    [Fact]
+    public void BackdropManager_SelectOnlineVideoQuality_NormalizesUpdatesAndGuardsMode()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                OnlineVideoUrl = "https://example.com/watch?v=1",
+                OnlineVideoMaxHeight = 1080
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            Assert.True(mgr.SelectOnlineVideoQuality(2160));
+            Assert.Equal(2160, settings.OnlineVideoMaxHeight);
+
+            Assert.True(mgr.SelectOnlineVideoQuality(480));
+            Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+
+            settings.BackdropType = "Mica";
+            Assert.False(mgr.SelectOnlineVideoQuality(1440));
+            Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+        });
+    }
+
+    [Fact]
+    public void BackdropManager_ResolveOnlineVideoRetry_RetriesSameHeightOnceBefore1080pFallback()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                OnlineVideoUrl = "https://example.com/watch?v=4k",
+                OnlineVideoMaxHeight = 2160
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            DateTime t0 = new(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0, 2160));
+            Assert.Equal(OnlineVideoRetryAction.FallbackTo1080p, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddSeconds(1), 2160));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddSeconds(2), 2160));
+
+            // After 4-hour CDN expiry (well past 20s cooldown), retry is allowed again.
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddHours(4), 2160));
+        });
+    }
+
+    [Fact]
+    public void BackdropManager_ResolveOnlineVideoRetry_At1080p_DoesNotLoopImmediately()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => new AppSettings { BackdropType = "OnlineVideo", OnlineVideoMaxHeight = 1080 },
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            DateTime t0 = new(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=hd", t0, 1080));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=hd", t0.AddSeconds(2), 1080));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=other", t0.AddSeconds(5), 1080));
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=other", t0.AddSeconds(25), 1080));
+        });
+    }
+
+    [Fact]
+    public void BackdropManager_HandleVideoPlaybackFailed_UsesSameHeightFirstBefore1080pFallback()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                OnlineVideoUrl = "https://example.com/watch?v=4k",
+                OnlineVideoMaxHeight = 2160
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            mgr.HandleVideoPlaybackFailed("https://cdn.example/2160.mp4", "403 Forbidden");
+
+            // First failure consumed same-height retry only; next immediate failure falls back to 1080p.
+            Assert.Equal(
+                OnlineVideoRetryAction.FallbackTo1080p,
+                mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", DateTime.UtcNow.AddSeconds(1), 2160));
+        });
+    }
+
+    [Fact]
+    public void MediaControlOverlayControl_QualityButton_VisibilityAndLabelReflectActiveQuality()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                ShowMediaControlOverlay = true,
+                OnlineVideoUrl = "https://example.com/watch?v=4k",
+                OnlineVideoMaxHeight = 2160
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            overlay.Attach(mgr, () => settings, () => { });
+
+            var qualityButton = Assert.IsType<Button>(overlay.FindName("QualityButton"));
+            var qualityText = Assert.IsType<TextBlock>(overlay.FindName("QualityButtonText"));
+            var menuPanel = Assert.IsType<StackPanel>(overlay.FindName("QualityMenuPanel"));
+
+            // Direct URL / empty variants -> Collapsed
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                true, false, false, false, [], 0));
+            Assert.Equal(Visibility.Collapsed, qualityButton.Visibility);
+
+            // Single variant (e.g. Live with 1 stream) -> Collapsed
+            IReadOnlyList<ResolvedVideoQuality> singleVariant =
+            [
+                new(1080, "1080p", "https://cdn.example/1080.m3u8", false)
+            ];
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.Zero,
+                false, true, false, false, singleVariant, 1080));
+            Assert.Equal(Visibility.Collapsed, qualityButton.Visibility);
+
+            // Multiple variants while inactive -> Collapsed
+            IReadOnlyList<ResolvedVideoQuality> multiVariants =
+            [
+                new(2160, "4K", "https://cdn.example/2160.mp4", true),
+                new(1440, "1440p", "https://cdn.example/1440.mp4", true),
+                new(1080, "1080p", "https://cdn.example/1080.mp4", true),
+                new(720, "720p", "https://cdn.example/720.mp4", true)
+            ];
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                false, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                true, false, false, false, multiVariants, 2160));
+            Assert.Equal(Visibility.Collapsed, qualityButton.Visibility);
+
+            // Active playback with fallback 1080p despite settings.OnlineVideoMaxHeight == 2160 -> shows "1080p"
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                true, false, false, false, multiVariants, 1080));
+            Assert.Equal(Visibility.Visible, qualityButton.Visibility);
+            Assert.Equal("1080p", qualityText.Text);
+            Assert.Equal(4, menuPanel.Children.Count);
+
+            for (int i = 0; i < menuPanel.Children.Count; i++)
+            {
+                var rowButton = Assert.IsType<Button>(menuPanel.Children[i]);
+                var rowGrid = Assert.IsType<Grid>(rowButton.Content);
+                var check = Assert.IsType<TextBlock>(rowGrid.Children[1]);
+                Visibility expectedCheck = (int)rowButton.Tag == 1080 ? Visibility.Visible : Visibility.Collapsed;
+                Assert.Equal(expectedCheck, check.Visibility);
+            }
+
+            // Switching active height to 2160 -> shows "4K"
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                true, false, false, false, multiVariants, 2160));
+            Assert.Equal("4K", qualityText.Text);
+        });
+    }
+
+    [Fact]
+    public void MediaControlOverlayControl_QualityPopup_TracksIsInteractingAndClosesOnSetActiveFalseAndSelect()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                ShowMediaControlOverlay = true,
+                OnlineVideoUrl = "https://example.com/watch?v=4k",
+                OnlineVideoMaxHeight = 2160
+            };
+
+            var window = new Window
+            {
+                Width = 800,
+                Height = 60,
+                Left = -10000,
+                Top = -10000,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = WindowStyle.None
+            };
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            window.Content = overlay;
+            window.Show();
+            try
+            {
+                overlay.Attach(mgr, () => settings, () => { });
+                overlay.SetActive(true);
+
+                IReadOnlyList<ResolvedVideoQuality> variants =
+                [
+                    new(2160, "4K", "https://cdn.example/2160.mp4", true),
+                    new(1080, "1080p", "https://cdn.example/1080.mp4", true)
+                ];
+                overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                    true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                    true, false, false, false, variants, 2160));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                var qualityButton = Assert.IsType<Button>(overlay.FindName("QualityButton"));
+                var qualityPopup = Assert.IsType<Popup>(overlay.FindName("QualityPopup"));
+                var menuPanel = Assert.IsType<StackPanel>(overlay.FindName("QualityMenuPanel"));
+
+                int interactionCompletedCount = 0;
+                overlay.InteractionCompleted += () => interactionCompletedCount++;
+
+                qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.True(qualityPopup.IsOpen);
+                Assert.True(overlay.IsInteracting);
+
+                overlay.CloseMenus();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.False(qualityPopup.IsOpen);
+                Assert.False(overlay.IsInteracting);
+                Assert.Equal(1, interactionCompletedCount);
+
+                qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.True(qualityPopup.IsOpen);
+                Assert.True(overlay.IsInteracting);
+
+                overlay.SetActive(false);
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.False(qualityPopup.IsOpen);
+                Assert.False(overlay.IsInteracting);
+
+                overlay.SetActive(true);
+                overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                    true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                    true, false, false, false, variants, 2160));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.True(qualityPopup.IsOpen);
+
+                var row1080 = Assert.IsType<Button>(menuPanel.Children[1]);
+                row1080.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.False(qualityPopup.IsOpen);
+                Assert.False(overlay.IsInteracting);
+                Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 }

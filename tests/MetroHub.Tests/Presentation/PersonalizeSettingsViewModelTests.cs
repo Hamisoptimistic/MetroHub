@@ -459,11 +459,16 @@ public class PersonalizeSettingsViewModelTests
         SettingsService.Instance.SettingChanged += OnSettingChanged;
         try
         {
-            current.OnlineVideoMaxHeight = 720; // unsupported -> normalizes to 1080
+            current.OnlineVideoMaxHeight = 480; // unsupported -> normalizes to 1080
             var fallbackVm = new PersonalizeSettingsViewModel();
-            Assert.Equal(3, fallbackVm.OnlineVideoQualities.Count);
+            Assert.Equal(4, fallbackVm.OnlineVideoQualities.Count);
             Assert.Equal(1080, fallbackVm.SelectedOnlineVideoQuality.MaxHeight);
             Assert.Equal("1080p", fallbackVm.SelectedOnlineVideoQuality.Label);
+
+            current.OnlineVideoMaxHeight = 720;
+            var vm720 = new PersonalizeSettingsViewModel();
+            Assert.Equal(720, vm720.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("720p", vm720.SelectedOnlineVideoQuality.Label);
 
             current.OnlineVideoMaxHeight = 1440;
             var vm = new PersonalizeSettingsViewModel();

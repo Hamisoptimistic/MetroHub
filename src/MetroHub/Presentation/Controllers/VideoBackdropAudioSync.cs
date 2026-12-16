@@ -33,6 +33,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private double _volume = 1.0;
     private bool _isVideoPaused;
     private bool _isVideoBuffering;
+    private bool _isQualitySwapHold;
     private bool _isAudioOpening;
     private bool _isAudioBuffering;
     private bool _isAudioOpened;
@@ -93,6 +94,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         ReleaseSource();
         _audioUrl = trimmedUrl;
         _isMuted = isMuted;
+        _isQualitySwapHold = false;
         _pendingSeekToVideoPosition = false;
         _lastDriftCorrectionUtc = DateTime.MinValue;
 
@@ -156,6 +158,13 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     {
         if (_isDisposed || _isVideoPaused == isPaused) return;
         _isVideoPaused = isPaused;
+        SyncPlaybackState();
+    }
+
+    public void SetQualitySwapHold(bool hold)
+    {
+        if (_isDisposed || _isQualitySwapHold == hold) return;
+        _isQualitySwapHold = hold;
         SyncPlaybackState();
     }
 
@@ -237,6 +246,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _isAudioBuffering ||
             _isVideoPaused ||
             _isVideoBuffering ||
+            _isQualitySwapHold ||
             (_isVideoBusy?.Invoke() ?? false) ||
             _audioPlayer == null ||
             _getVideoPosition == null)
@@ -291,6 +301,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         Interlocked.Increment(ref _generation);
         _isVideoPaused = false;
         _isVideoBuffering = false;
+        _isQualitySwapHold = false;
         ResetAudioState(clearUrl: true);
         _getVideoPosition = null;
         _isVideoBusy = null;
@@ -407,7 +418,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         bool audioBusy = _isAudioOpening || _isAudioBuffering;
         SetVideoHold(audioBusy);
 
-        bool videoBusy = _isVideoBuffering || (_isVideoBusy?.Invoke() ?? false);
+        bool videoBusy = _isVideoBuffering || _isQualitySwapHold || (_isVideoBusy?.Invoke() ?? false);
         if (_isVideoPaused || videoBusy)
         {
             PauseAudioPlayer();
@@ -482,7 +493,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
 
             bool forceSeek = _pendingSeekToVideoPosition;
             _pendingSeekToVideoPosition = false;
-            if (!_isLive && _getVideoPosition != null)
+            if (!_isLive && !_isQualitySwapHold && _getVideoPosition != null)
             {
                 (TimeSpan videoPos, bool videoCanSeek) = _getVideoPosition();
                 if (videoCanSeek && _audioPlayer.PlaybackSession.CanSeek && videoPos >= TimeSpan.Zero)
