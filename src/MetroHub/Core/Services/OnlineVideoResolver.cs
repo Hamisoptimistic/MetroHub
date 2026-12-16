@@ -64,8 +64,8 @@ public sealed class OnlineVideoResolver
     };
     private static readonly HashSet<string> StrippedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Host", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
-        "TE", "Trailers", "Transfer-Encoding", "Upgrade", "Accept-Encoding"
+        "Host", "Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization",
+        "TE", "Trailers", "Transfer-Encoding", "Upgrade", "Accept-Encoding", "Content-Length", "Range", "If-Range"
     };
 
     private static readonly SocketsHttpHandler _downloadHandler = new()
@@ -932,14 +932,14 @@ public sealed class OnlineVideoResolver
 
     private static int GetAudioRank(string ext, string protocol, string acodec)
     {
+        if (protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase)) return 1;
         if (string.Equals(ext, "m4a", StringComparison.OrdinalIgnoreCase)) return 3;
-        if (protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase)) return 2;
         if (acodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ||
             acodec.StartsWith("aac", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ext, "aac", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase))
         {
-            return 1;
+            return 2;
         }
         return 0;
     }

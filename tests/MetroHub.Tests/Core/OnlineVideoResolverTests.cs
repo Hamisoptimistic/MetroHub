@@ -842,4 +842,29 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.False(OnlineVideoResolver.NeedsHeaderProxy(new Dictionary<string, string> { ["User-Agent"] = "Mozilla/5.0" }));
         Assert.False(OnlineVideoResolver.NeedsHeaderProxy(null));
     }
+
+    [Fact]
+    public void ParseYtDlpJson_PrefersDirectMp4aAudioOverM3u8Audio_AndStripsRangeHeaders()
+    {
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        const string json = """
+            {
+              "title": "Audio Rank Test",
+              "http_headers": { "Referer": "https://example.com/", "Range": "bytes=0-1", "Proxy-Connection": "keep-alive", "Content-Length": "99" },
+              "formats": [
+                { "url": "https://cdn.example.com/v.mp4", "vcodec": "avc1.64002a", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "protocol": "https", "ext": "mp4" },
+                { "url": "https://cdn.example.com/a.m3u8", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": "m3u8_native", "ext": "mp4", "abr": 256 },
+                { "url": "https://cdn.example.com/a.mp4", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": "https", "ext": "mp4", "abr": 128 }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(json, "example.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("https://cdn.example.com/a.mp4", resolved.AudioStreamUrl);
+        Assert.NotNull(resolved.HttpHeaders);
+        Assert.False(resolved.HttpHeaders.ContainsKey("Range"));
+        Assert.False(resolved.HttpHeaders.ContainsKey("Proxy-Connection"));
+        Assert.False(resolved.HttpHeaders.ContainsKey("Content-Length"));
+    }
 }

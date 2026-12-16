@@ -218,6 +218,90 @@ public sealed class LocalMediaHeaderProxyTests
         Assert.Throws<ObjectDisposedException>(() => proxy.Register(new Uri("http://127.0.0.1:9/other.mp4")));
     }
 
+    [Fact]
+    public async Task Proxy_DoesNotLeakSetCookieAcrossRequests()
+    {
+        var seenCookies = new List<string?>();
+        await using var upstream = new MockUpstreamServer(async (req, stream, ct) =>
+        {
+            seenCookies.Add(req.Headers.TryGetValue("Cookie", out string? c) ? c : null);
+            byte[] resp = Encoding.ASCII.GetBytes(
+                "HTTP/1.1 200 OK\r\n" +
+                "Set-Cookie: session=secret; Path=/\r\n" +
+                "Content-Length: 2\r\n" +
+                "Connection: close\r\n\r\nOK");
+            await stream.WriteAsync(resp, ct);
+        });
+
+        await using var proxy = new LocalMediaHeaderProxy();
+        using LocalMediaHeaderProxy.ProxyStreamLease lease1 = proxy.Register(upstream.BaseUri);
+        using LocalMediaHeaderProxy.ProxyStreamLease lease2 = proxy.Register(upstream.BaseUri);
+
+        using var client = new HttpClient();
+        Assert.Equal("OK", await client.GetStringAsync(lease1.LocalUri));
+        Assert.Equal("OK", await client.GetStringAsync(lease2.LocalUri));
+
+        Assert.Equal([null, null], seenCookies);
+    }
+
+    [Fact]
+    public async Task Upstream403OnOpenEndedRange_FallsBackToBoundedChunksAndStreamsFullBody()
+    {
+        byte[] payload = new byte[(2 * 1024 * 1024) + 512];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i % 251);
+        }
+
+        await using var upstream = new MockUpstreamServer(async (req, stream, ct) =>
+        {
+            if (!req.Headers.TryGetValue("Range", out string? range) ||
+                !range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] forbidden = Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(forbidden, ct);
+                return;
+            }
+
+            string[] parts = range[6..].Split('-');
+            if (!long.TryParse(parts[0], out long start) ||
+                parts.Length < 2 ||
+                !long.TryParse(parts[1], out long end) ||
+                end - start + 1 > 2 * 1024 * 1024)
+            {
+                byte[] forbidden = Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(forbidden, ct);
+                return;
+            }
+
+            end = Math.Min(end, payload.Length - 1);
+            int len = (int)(end - start + 1);
+            byte[] hdr = Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 206 Partial Content\r\n" +
+                $"Content-Type: video/mp4\r\n" +
+                $"Content-Length: {len}\r\n" +
+                $"Content-Range: bytes {start}-{end}/{payload.Length}\r\n" +
+                $"Connection: close\r\n\r\n");
+            await stream.WriteAsync(hdr, ct);
+            await stream.WriteAsync(payload.AsMemory((int)start, len), ct);
+        });
+
+        await using var proxy = new LocalMediaHeaderProxy();
+        using LocalMediaHeaderProxy.ProxyStreamLease lease = proxy.Register(upstream.BaseUri);
+
+        using var client = new HttpClient();
+        using var req = new HttpRequestMessage(HttpMethod.Get, lease.LocalUri);
+        req.Headers.TryAddWithoutValidation("Range", "bytes=100-");
+        using HttpResponseMessage resp = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.PartialContent, resp.StatusCode);
+        Assert.Equal($"bytes 100-{payload.Length - 1}/{payload.Length}", resp.Content.Headers.ContentRange?.ToString());
+        byte[] actual = await resp.Content.ReadAsByteArrayAsync();
+        Assert.Equal(payload.AsSpan(100).ToArray(), actual);
+    }
+
     private sealed record UpstreamRequest(string Method, string Target, Dictionary<string, string> Headers);
 
     private sealed class MockUpstreamServer : IAsyncDisposable

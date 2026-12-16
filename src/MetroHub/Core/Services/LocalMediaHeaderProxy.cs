@@ -23,6 +23,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 {
     private const int StreamChunkSize = 64 * 1024;
     private const int MaxRequestHeaderBytes = 64 * 1024;
+    private const long BoundedChunkBytes = 2L * 1024 * 1024;
 
     private static readonly Lazy<LocalMediaHeaderProxy> _instance = new(() => new LocalMediaHeaderProxy());
     public static LocalMediaHeaderProxy Instance => _instance.Value;
@@ -36,6 +37,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             "Host",
             "Connection",
             "Keep-Alive",
+            "Proxy-Connection",
             "Proxy-Authenticate",
             "Proxy-Authorization",
             "TE",
@@ -43,6 +45,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             "Transfer-Encoding",
             "Upgrade",
             "Accept-Encoding",
+            "Content-Length",
             "Range",
             "If-Range"
         ],
@@ -83,6 +86,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         {
             AutomaticDecompression = DecompressionMethods.None,
             AllowAutoRedirect = true,
+            UseCookies = false,
             ConnectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         };
@@ -266,7 +270,16 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             {
                 client = await listener.AcceptTcpClientAsync(shutdownToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                break;
+            }
+            catch (SocketException ex) when (!shutdownToken.IsCancellationRequested)
+            {
+                Safe.Log(ex, "LocalMediaHeaderProxy.AcceptLoopAsync");
+                continue;
+            }
+            catch (SocketException)
             {
                 break;
             }
@@ -368,57 +381,35 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 
         try
         {
-            using var upstreamReq = new HttpRequestMessage(isHead ? HttpMethod.Head : HttpMethod.Get, route.UpstreamUri);
-            foreach (KeyValuePair<string, string> header in route.Headers)
+            if (route.UseBoundedRanges &&
+                TryParseSingleByteRange(clientRange, out bool boundedHasRange, out long boundedStart, out long? boundedEnd))
             {
-                upstreamReq.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-
-            if (!string.IsNullOrEmpty(clientRange))
-            {
-                upstreamReq.Headers.TryAddWithoutValidation("Range", SanitizeHeaderValue(clientRange));
-            }
-
-            if (!string.IsNullOrEmpty(clientIfRange))
-            {
-                upstreamReq.Headers.TryAddWithoutValidation("If-Range", SanitizeHeaderValue(clientIfRange));
-            }
-
-            using HttpResponseMessage upstreamResp = await _httpClient
-                .SendAsync(upstreamReq, HttpCompletionOption.ResponseHeadersRead, requestCts.Token)
-                .ConfigureAwait(false);
-
-            byte[] responseHeaders = BuildResponseHeaders(upstreamResp, route.FallbackMimeType);
-            await clientStream.WriteAsync(responseHeaders, requestCts.Token).ConfigureAwait(false);
-            headersSent = true;
-
-            if (isHead)
-            {
-                await clientStream.FlushAsync(requestCts.Token).ConfigureAwait(false);
+                await RelayBoundedChunksAsync(
+                    route, isHead, boundedHasRange, boundedStart, boundedEnd, clientIfRange, clientStream,
+                    onHeadersSent: () => headersSent = true, requestCts.Token).ConfigureAwait(false);
                 return;
             }
 
-            await using Stream upstreamStream = await upstreamResp.Content.ReadAsStreamAsync(requestCts.Token).ConfigureAwait(false);
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamChunkSize);
-            try
-            {
-                while (true)
-                {
-                    int read = await upstreamStream.ReadAsync(buffer.AsMemory(0, buffer.Length), requestCts.Token).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        break;
-                    }
+            using HttpResponseMessage upstreamResp = await SendUpstreamRequestAsync(
+                route,
+                isHead ? HttpMethod.Head : HttpMethod.Get,
+                clientRange is not null ? SanitizeHeaderValue(clientRange) : null,
+                clientIfRange,
+                requestCts.Token).ConfigureAwait(false);
 
-                    await clientStream.WriteAsync(buffer.AsMemory(0, read), requestCts.Token).ConfigureAwait(false);
-                }
-
-                await clientStream.FlushAsync(requestCts.Token).ConfigureAwait(false);
-            }
-            finally
+            if (upstreamResp.StatusCode == HttpStatusCode.Forbidden &&
+                TryParseSingleByteRange(clientRange, out boundedHasRange, out boundedStart, out boundedEnd) &&
+                (!boundedHasRange || boundedEnd is null || boundedEnd.Value - boundedStart + 1 > BoundedChunkBytes))
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                await RelayBoundedChunksAsync(
+                    route, isHead, boundedHasRange, boundedStart, boundedEnd, clientIfRange, clientStream,
+                    onHeadersSent: () => headersSent = true, requestCts.Token).ConfigureAwait(false);
+                return;
             }
+
+            await RelaySingleResponseAsync(
+                upstreamResp, route.FallbackMimeType, isHead, clientStream,
+                onHeadersSent: () => headersSent = true, requestCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!requestCts.IsCancellationRequested)
         {
@@ -441,13 +432,226 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         }
     }
 
-    private static byte[] BuildResponseHeaders(HttpResponseMessage upstreamResp, string fallbackMimeType)
+    private Task<HttpResponseMessage> SendUpstreamRequestAsync(
+        ProxyRoute route,
+        HttpMethod method,
+        string? range,
+        string? ifRange,
+        CancellationToken ct)
     {
-        int statusCode = (int)upstreamResp.StatusCode;
-        string reason = SanitizeHeaderValue(upstreamResp.ReasonPhrase);
+        var upstreamReq = new HttpRequestMessage(method, route.UpstreamUri);
+        try
+        {
+            foreach (KeyValuePair<string, string> header in route.Headers)
+            {
+                upstreamReq.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+
+            if (!string.IsNullOrEmpty(range))
+            {
+                upstreamReq.Headers.TryAddWithoutValidation("Range", range);
+            }
+
+            if (!string.IsNullOrEmpty(ifRange))
+            {
+                upstreamReq.Headers.TryAddWithoutValidation("If-Range", SanitizeHeaderValue(ifRange));
+            }
+
+            return _httpClient.SendAsync(upstreamReq, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        catch
+        {
+            upstreamReq.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task RelaySingleResponseAsync(
+        HttpResponseMessage upstreamResp,
+        string fallbackMimeType,
+        bool isHead,
+        NetworkStream clientStream,
+        Action onHeadersSent,
+        CancellationToken ct)
+    {
+        byte[] responseHeaders = BuildResponseHeaders(upstreamResp, fallbackMimeType);
+        await clientStream.WriteAsync(responseHeaders, ct).ConfigureAwait(false);
+        onHeadersSent();
+
+        if (isHead)
+        {
+            await clientStream.FlushAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        await CopyResponseBodyAsync(upstreamResp, clientStream, ct).ConfigureAwait(false);
+        await clientStream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task RelayBoundedChunksAsync(
+        ProxyRoute route,
+        bool isHead,
+        bool hasRange,
+        long start,
+        long? end,
+        string? clientIfRange,
+        NetworkStream clientStream,
+        Action onHeadersSent,
+        CancellationToken ct)
+    {
+        long firstEnd = isHead
+            ? start
+            : (end.HasValue ? Math.Min(end.Value, start + BoundedChunkBytes - 1) : start + BoundedChunkBytes - 1);
+
+        using HttpResponseMessage firstResp = await SendUpstreamRequestAsync(
+            route, HttpMethod.Get, $"bytes={start}-{firstEnd}", clientIfRange, ct).ConfigureAwait(false);
+
+        if (firstResp.StatusCode != HttpStatusCode.PartialContent ||
+            firstResp.Content.Headers.ContentRange?.Length is not long totalLen ||
+            totalLen <= 0)
+        {
+            await RelaySingleResponseAsync(firstResp, route.FallbackMimeType, isHead, clientStream, onHeadersSent, ct).ConfigureAwait(false);
+            return;
+        }
+
+        route.UseBoundedRanges = true;
+
+        if (start >= totalLen)
+        {
+            byte[] rangeNotSatisfiable = Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{totalLen.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            await clientStream.WriteAsync(rangeNotSatisfiable, ct).ConfigureAwait(false);
+            onHeadersSent();
+            await clientStream.FlushAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        long targetEnd = end.HasValue ? Math.Min(end.Value, totalLen - 1) : totalLen - 1;
+        long totalResponseLength = targetEnd - start + 1;
+        string? contentRangeHeader = hasRange
+            ? string.Create(CultureInfo.InvariantCulture, $"bytes {start}-{targetEnd}/{totalLen}")
+            : null;
+
+        byte[] headers = BuildResponseHeaders(
+            firstResp,
+            route.FallbackMimeType,
+            statusOverride: hasRange ? (int)HttpStatusCode.PartialContent : (int)HttpStatusCode.OK,
+            contentRangeOverride: contentRangeHeader,
+            contentLengthOverride: totalResponseLength);
+        await clientStream.WriteAsync(headers, ct).ConfigureAwait(false);
+        onHeadersSent();
+
+        if (isHead)
+        {
+            await clientStream.FlushAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        await CopyResponseBodyAsync(firstResp, clientStream, ct).ConfigureAwait(false);
+
+        long cursor = (firstResp.Content.Headers.ContentRange?.To ?? firstEnd) + 1;
+        while (cursor <= targetEnd)
+        {
+            long chunkEnd = Math.Min(cursor + BoundedChunkBytes - 1, targetEnd);
+            using HttpResponseMessage chunkResp = await SendUpstreamRequestAsync(
+                route, HttpMethod.Get, $"bytes={cursor}-{chunkEnd}", null, ct).ConfigureAwait(false);
+            if (!chunkResp.IsSuccessStatusCode)
+            {
+                break;
+            }
+
+            await CopyResponseBodyAsync(chunkResp, clientStream, ct).ConfigureAwait(false);
+            cursor = (chunkResp.Content.Headers.ContentRange?.To ?? chunkEnd) + 1;
+        }
+
+        await clientStream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task CopyResponseBodyAsync(HttpResponseMessage upstreamResp, NetworkStream clientStream, CancellationToken ct)
+    {
+        await using Stream upstreamStream = await upstreamResp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamChunkSize);
+        try
+        {
+            while (true)
+            {
+                int read = await upstreamStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                await clientStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static bool TryParseSingleByteRange(string? rangeHeader, out bool hasRange, out long start, out long? end)
+    {
+        start = 0;
+        end = null;
+        if (string.IsNullOrWhiteSpace(rangeHeader))
+        {
+            hasRange = false;
+            return true;
+        }
+
+        hasRange = true;
+        string trimmed = rangeHeader.Trim();
+        if (!trimmed.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains(',', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> spec = trimmed.AsSpan(6).Trim();
+        int dash = spec.IndexOf('-');
+        if (dash <= 0)
+        {
+            return false;
+        }
+
+        if (!long.TryParse(spec[..dash], NumberStyles.None, CultureInfo.InvariantCulture, out start))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> endSpan = spec[(dash + 1)..].Trim();
+        if (!endSpan.IsEmpty)
+        {
+            if (!long.TryParse(endSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedEnd) ||
+                parsedEnd < start)
+            {
+                return false;
+            }
+
+            end = parsedEnd;
+        }
+
+        return true;
+    }
+
+    private static byte[] BuildResponseHeaders(
+        HttpResponseMessage upstreamResp,
+        string fallbackMimeType,
+        int? statusOverride = null,
+        string? contentRangeOverride = null,
+        long? contentLengthOverride = null)
+    {
+        int statusCode = statusOverride ?? (int)upstreamResp.StatusCode;
+        string reason = statusOverride switch
+        {
+            (int)HttpStatusCode.OK => "OK",
+            (int)HttpStatusCode.PartialContent => "Partial Content",
+            _ => SanitizeHeaderValue(upstreamResp.ReasonPhrase)
+        };
         if (string.IsNullOrEmpty(reason))
         {
-            reason = upstreamResp.StatusCode.ToString();
+            reason = ((HttpStatusCode)statusCode).ToString();
         }
 
         var sb = new StringBuilder(512);
@@ -464,12 +668,19 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             : SanitizeHeaderValue(upstreamResp.Content.Headers.ContentType!.ToString());
         sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
 
-        if (upstreamResp.Content.Headers.ContentLength is long contentLength)
+        if ((contentLengthOverride ?? upstreamResp.Content.Headers.ContentLength) is long contentLength)
         {
             sb.Append("Content-Length: ").Append(contentLength.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         }
 
-        AppendRelayedHeader(sb, "Content-Range", upstreamResp.Content.Headers);
+        if (!string.IsNullOrEmpty(contentRangeOverride))
+        {
+            sb.Append("Content-Range: ").Append(contentRangeOverride).Append("\r\n");
+        }
+        else if (statusOverride is null)
+        {
+            AppendRelayedHeader(sb, "Content-Range", upstreamResp.Content.Headers);
+        }
 
         if (upstreamResp.Headers.TryGetValues("Accept-Ranges", out IEnumerable<string>? acceptRangesValues))
         {
@@ -479,7 +690,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
                 sb.Append("Accept-Ranges: ").Append(joined).Append("\r\n");
             }
         }
-        else if (statusCode == (int)HttpStatusCode.PartialContent)
+        else if (statusCode == (int)HttpStatusCode.PartialContent || statusOverride is not null)
         {
             sb.Append("Accept-Ranges: bytes\r\n");
         }
@@ -505,6 +716,9 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 
     private static async Task<string?> ReadHttpHeaderBlockAsync(NetworkStream stream, CancellationToken ct)
     {
+        using var headerTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headerTimeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
         byte[] buffer = ArrayPool<byte>.Shared.Rent(8192);
         try
         {
@@ -525,7 +739,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
                     buffer = grown;
                 }
 
-                int read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), ct).ConfigureAwait(false);
+                int read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), headerTimeoutCts.Token).ConfigureAwait(false);
                 if (read == 0)
                 {
                     return null;
@@ -761,6 +975,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         private readonly Lock _ctsLock = new();
         private readonly CancellationTokenSource _cts;
         private bool _disposed;
+        private int _useBoundedRanges;
 
         public ProxyRoute(
             Uri upstreamUri,
@@ -777,6 +992,12 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         public Uri UpstreamUri { get; }
         public KeyValuePair<string, string>[] Headers { get; }
         public string FallbackMimeType { get; }
+
+        public bool UseBoundedRanges
+        {
+            get => Volatile.Read(ref _useBoundedRanges) != 0;
+            set => Volatile.Write(ref _useBoundedRanges, value ? 1 : 0);
+        }
 
         public CancellationTokenSource? TryCreateLinkedCts()
         {

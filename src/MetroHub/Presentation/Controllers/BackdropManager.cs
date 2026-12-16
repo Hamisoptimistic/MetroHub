@@ -1829,18 +1829,44 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
+    private static bool ShouldUseHeaderProxy(
+        string url,
+        IReadOnlyDictionary<string, string>? headers,
+        string? fileExtension,
+        out Uri? uri)
+    {
+        uri = null;
+        if (!OnlineVideoResolver.NeedsHeaderProxy(headers) ||
+            string.Equals(fileExtension, "m3u8", StringComparison.OrdinalIgnoreCase) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out Uri? parsed))
+        {
+            return false;
+        }
+
+        if ((!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) ||
+            parsed.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
     private static bool IsSameStreamTarget(
         string? activeLoadedUrl,
         ProxyLeaseState? activeLease,
         string? targetRemoteUrl,
-        IReadOnlyDictionary<string, string>? targetHeaders)
+        IReadOnlyDictionary<string, string>? targetHeaders,
+        string? fileExtension = null)
     {
         if (string.IsNullOrEmpty(targetRemoteUrl))
         {
             return string.IsNullOrEmpty(activeLoadedUrl) && activeLease is null;
         }
 
-        if (OnlineVideoResolver.NeedsHeaderProxy(targetHeaders))
+        if (ShouldUseHeaderProxy(targetRemoteUrl, targetHeaders, fileExtension, out _))
         {
             return activeLease is { } lease &&
                    string.Equals(lease.RemoteUrl, targetRemoteUrl, StringComparison.Ordinal) &&
@@ -1863,10 +1889,7 @@ public sealed class BackdropManager : IDisposable
         }
 
         string trimmed = remoteUrl.Trim();
-        if (!OnlineVideoResolver.NeedsHeaderProxy(headers) ||
-            !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) ||
-            (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        if (!ShouldUseHeaderProxy(trimmed, headers, fileExtension, out Uri? uri))
         {
             return (trimmed, null, existingLease?.Lease);
         }
@@ -1878,7 +1901,7 @@ public sealed class BackdropManager : IDisposable
             return (existingLease.LocalUrl, existingLease, null);
         }
 
-        LocalMediaHeaderProxy.ProxyStreamLease lease = LocalMediaHeaderProxy.Instance.Register(uri, headers, fileExtension);
+        LocalMediaHeaderProxy.ProxyStreamLease lease = LocalMediaHeaderProxy.Instance.Register(uri!, headers, fileExtension);
         var nextState = new ProxyLeaseState(trimmed, headers, lease);
         return (nextState.LocalUrl, nextState, existingLease?.Lease);
     }
@@ -2328,8 +2351,8 @@ public sealed class BackdropManager : IDisposable
                 : resolved.AudioStreamUrl.Trim();
 
             if (HasActiveVideoPlayback &&
-                IsSameStreamTarget(_currentLoadedWallpaperPath, _videoProxyLease, resolved.StreamUrl, resolved.HttpHeaders) &&
-                IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders))
+                IsSameStreamTarget(_currentLoadedWallpaperPath, _videoProxyLease, resolved.StreamUrl, resolved.HttpHeaders, resolved.FileExtension) &&
+                IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders, resolved.AudioFileExtension))
             {
                 _activeQualityHeight = nextHeight;
                 OnlineVideoStateChanged?.Invoke();
@@ -2351,7 +2374,7 @@ public sealed class BackdropManager : IDisposable
             _activeQualityHeight = nextHeight;
 
             bool sameSplitAudio = resolvedAudioUrl is not null &&
-                                  IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders);
+                                  IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders, resolved.AudioFileExtension);
             if (sameSplitAudio && _audioSync is { HasSource: true })
             {
                 _audioSync.SetQualitySwapHold(true);
