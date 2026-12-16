@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
@@ -18,11 +20,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private Func<AppSettings>? _settingsProvider;
     private Action? _openDialogAction;
 
+    private bool _isActive;
+    private bool _isLiveBadgeVisible;
     private bool _isHeartbeatSubscribed;
     private bool _isSeeking;
     private bool _isAdjustingVolume;
     private bool _isSyncingUi;
     private bool _isDisposed;
+    private Storyboard? _liveWaveStoryboard;
 
     public event Action? InteractionCompleted;
 
@@ -55,6 +60,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         if (_isDisposed) return;
 
+        _isActive = active;
+
         if (active)
         {
             RefreshPlaybackState();
@@ -66,6 +73,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             _isAdjustingVolume = false;
             SyncHeartbeatSubscription(false);
         }
+
+        SyncLiveWaveAnimation();
     }
 
     public void Dispose()
@@ -160,8 +169,10 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             AutomationProperties.SetName(PlayPauseButton, state.IsPaused ? "Play Video" : "Pause Video");
 
             bool showLive = state.IsLive || (state.IsActive && !state.CanSeek);
+            _isLiveBadgeVisible = showLive;
             SeekbarPanel.Visibility = showLive ? Visibility.Collapsed : Visibility.Visible;
             LiveBadge.Visibility = showLive ? Visibility.Visible : Visibility.Collapsed;
+            SyncLiveWaveAnimation();
 
             if (!showLive && !_isSeeking)
             {
@@ -270,5 +281,109 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         {
             _openDialogAction?.Invoke();
         }
+    }
+
+    private void SyncLiveWaveAnimation()
+    {
+        bool shouldRun = _isActive && _isLiveBadgeVisible && !_isDisposed;
+        if (shouldRun)
+        {
+            if (_liveWaveStoryboard != null) return;
+            _liveWaveStoryboard = BuildLiveWaveStoryboard();
+            _liveWaveStoryboard.Begin(this, isControllable: true);
+        }
+        else
+        {
+            if (_liveWaveStoryboard == null) return;
+            _liveWaveStoryboard.Stop(this);
+            _liveWaveStoryboard.Remove(this);
+            _liveWaveStoryboard = null;
+        }
+    }
+
+    private Storyboard BuildLiveWaveStoryboard()
+    {
+        var storyboard = new Storyboard();
+        int refreshRate = NativeMethods.GetScreenRefreshRate();
+        Timeline.SetDesiredFrameRate(storyboard, refreshRate > 0 ? refreshRate : 60);
+
+        var waveEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+        waveEase.Freeze();
+
+        var dotEase = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        dotEase.Freeze();
+
+        TimeSpan cycle = TimeSpan.FromMilliseconds(2100);
+        AddBreathingScale(storyboard, LiveDot, cycle, dotEase);
+        AddBroadcastWave(storyboard, LiveWave1, TimeSpan.Zero, cycle, waveEase);
+        AddBroadcastWave(storyboard, LiveWave2, TimeSpan.FromMilliseconds(420), cycle, waveEase);
+
+        return storyboard;
+    }
+
+    private static void AddBreathingScale(Storyboard storyboard, UIElement target, TimeSpan cycle, IEasingFunction ease)
+    {
+        TimeSpan peakTime = TimeSpan.FromMilliseconds(735);
+        foreach (string path in new[]
+        {
+            "(UIElement.RenderTransform).(ScaleTransform.ScaleX)",
+            "(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+        })
+        {
+            var anim = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = cycle,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.08, KeyTime.FromTimeSpan(peakTime), ease));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.92, KeyTime.FromTimeSpan(cycle), ease));
+
+            Storyboard.SetTarget(anim, target);
+            Storyboard.SetTargetProperty(anim, new PropertyPath(path));
+            storyboard.Children.Add(anim);
+        }
+    }
+
+    private static void AddBroadcastWave(
+        Storyboard storyboard,
+        UIElement wave,
+        TimeSpan beginTime,
+        TimeSpan cycle,
+        IEasingFunction ease)
+    {
+        foreach (string path in new[]
+        {
+            "(UIElement.RenderTransform).(ScaleTransform.ScaleX)",
+            "(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+        })
+        {
+            var scaleAnim = new DoubleAnimationUsingKeyFrames
+            {
+                BeginTime = beginTime,
+                Duration = cycle,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            scaleAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.78, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            scaleAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.48, KeyTime.FromTimeSpan(cycle), ease));
+
+            Storyboard.SetTarget(scaleAnim, wave);
+            Storyboard.SetTargetProperty(scaleAnim, new PropertyPath(path));
+            storyboard.Children.Add(scaleAnim);
+        }
+
+        var opacityAnim = new DoubleAnimationUsingKeyFrames
+        {
+            BeginTime = beginTime,
+            Duration = cycle,
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        opacityAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        opacityAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.88, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(462))));
+        opacityAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(cycle), ease));
+
+        Storyboard.SetTarget(opacityAnim, wave);
+        Storyboard.SetTargetProperty(opacityAnim, new PropertyPath(UIElement.OpacityProperty));
+        storyboard.Children.Add(opacityAnim);
     }
 }

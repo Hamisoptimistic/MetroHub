@@ -20,6 +20,9 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
     private const double HorizontalGutter = 24.0;
     private const double BottomClearance = 14.0;
     private const double BarHeight = 46.0;
+    private static readonly TimeSpan ShowIntentDelay = TimeSpan.FromMilliseconds(40);
+    private static readonly TimeSpan LeaveGraceDelay = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan IdleAutoHideDelay = TimeSpan.FromMilliseconds(3000);
 
     private readonly Border _hoverStrip;
     private readonly MediaControlOverlayControl _barControl;
@@ -33,6 +36,8 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
 
     private DispatcherTimer? _intentTimer;
     private DispatcherTimer? _graceTimer;
+    private DispatcherTimer? _idleTimer;
+    private Point? _lastPointerScreenPos;
     private bool _isDisposed;
 
     public MediaControlOverlayHost()
@@ -50,11 +55,13 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         };
         _hoverStrip.MouseEnter += OnStripMouseEnter;
         _hoverStrip.MouseLeave += OnStripMouseLeave;
+        _hoverStrip.MouseMove += OnPointerMouseMove;
         Content = _hoverStrip;
 
         _barControl = new MediaControlOverlayControl();
         _barControl.MouseEnter += OnOverlayMouseEnter;
         _barControl.MouseLeave += OnOverlayMouseLeave;
+        _barControl.MouseMove += OnPointerMouseMove;
         _barControl.InteractionCompleted += OnBarInteractionCompleted;
 
         SizeChanged += OnHostLayoutChanged;
@@ -86,15 +93,21 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
 
         _intentTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
-            Interval = TimeSpan.FromMilliseconds(40)
+            Interval = ShowIntentDelay
         };
         _intentTimer.Tick += OnIntentTimerTick;
 
         _graceTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
-            Interval = TimeSpan.FromMilliseconds(250)
+            Interval = LeaveGraceDelay
         };
         _graceTimer.Tick += OnGraceTimerTick;
+
+        _idleTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        {
+            Interval = IdleAutoHideDelay
+        };
+        _idleTimer.Tick += OnIdleTimerTick;
 
         HookOwnerWindow();
         SettingsService.Instance.SettingChanged += OnSettingChanged;
@@ -119,6 +132,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
     public void Hide(bool immediate = false)
     {
         _intentTimer?.Stop();
+        _idleTimer?.Stop();
         if (immediate)
         {
             _graceTimer?.Stop();
@@ -135,8 +149,10 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         SizeChanged -= OnHostLayoutChanged;
         _hoverStrip.MouseEnter -= OnStripMouseEnter;
         _hoverStrip.MouseLeave -= OnStripMouseLeave;
+        _hoverStrip.MouseMove -= OnPointerMouseMove;
         _barControl.MouseEnter -= OnOverlayMouseEnter;
         _barControl.MouseLeave -= OnOverlayMouseLeave;
+        _barControl.MouseMove -= OnPointerMouseMove;
         _barControl.InteractionCompleted -= OnBarInteractionCompleted;
         _barControl.Dispose();
     }
@@ -167,6 +183,15 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
             _graceTimer.Tick -= OnGraceTimerTick;
             _graceTimer = null;
         }
+
+        if (_idleTimer != null)
+        {
+            _idleTimer.Stop();
+            _idleTimer.Tick -= OnIdleTimerTick;
+            _idleTimer = null;
+        }
+
+        _lastPointerScreenPos = null;
 
         _backdropManager = null;
         _settingsProvider = null;
@@ -229,6 +254,14 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         SyncOverlayBounds();
         _barControl.SetActive(true);
         _overlayWindow.ShowBar();
+        RestartIdleTimer();
+    }
+
+    private void RestartIdleTimer()
+    {
+        if (_idleTimer == null || _overlayWindow is not { IsVisible: true }) return;
+        _idleTimer.Stop();
+        _idleTimer.Start();
     }
 
     private void SyncOverlayBounds()
@@ -297,6 +330,11 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
     {
         if (!IsOverlayEnabled()) return;
         _graceTimer?.Stop();
+        if (_overlayWindow is { IsVisible: true })
+        {
+            RestartIdleTimer();
+            return;
+        }
         _intentTimer?.Stop();
         _intentTimer?.Start();
     }
@@ -309,7 +347,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
             return;
         }
 
-        if (IsDialogOpen()) return;
+        if (IsDialogOpen() || _barControl.IsInteracting) return;
         _graceTimer?.Stop();
         _graceTimer?.Start();
     }
@@ -330,6 +368,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         if (!IsOverlayEnabled()) return;
         _graceTimer?.Stop();
         _intentTimer?.Stop();
+        RestartIdleTimer();
     }
 
     private void OnOverlayMouseLeave(object sender, MouseEventArgs e)
@@ -339,10 +378,41 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         _graceTimer?.Start();
     }
 
+    private void OnPointerMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!IsOverlayEnabled() || sender is not Visual visual || PresentationSource.FromVisual(visual) == null)
+            return;
+
+        Point screenPos = visual.PointToScreen(e.GetPosition((IInputElement)visual));
+        if (_lastPointerScreenPos is { } prev &&
+            Math.Abs(screenPos.X - prev.X) < 1.0 &&
+            Math.Abs(screenPos.Y - prev.Y) < 1.0)
+        {
+            return;
+        }
+
+        _lastPointerScreenPos = screenPos;
+
+        if (_overlayWindow is { IsVisible: true })
+        {
+            RestartIdleTimer();
+        }
+        else if (_hoverStrip.IsMouseOver && _intentTimer is { IsEnabled: false })
+        {
+            _graceTimer?.Stop();
+            _intentTimer.Start();
+        }
+    }
+
     private void OnBarInteractionCompleted()
     {
-        if (!_hoverStrip.IsMouseOver && !(_overlayWindow?.IsMouseOver ?? false))
+        if (_hoverStrip.IsMouseOver || (_overlayWindow?.IsMouseOver ?? false))
         {
+            RestartIdleTimer();
+        }
+        else
+        {
+            _idleTimer?.Stop();
             _graceTimer?.Stop();
             _graceTimer?.Start();
         }
@@ -360,6 +430,25 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
 
         if (IsDialogOpen() || _barControl.IsInteracting) return;
         if (_hoverStrip.IsMouseOver || (_overlayWindow?.IsMouseOver ?? false)) return;
+
+        Hide(immediate: true);
+    }
+
+    private void OnIdleTimerTick(object? sender, EventArgs e)
+    {
+        _idleTimer?.Stop();
+
+        if (!IsOverlayEnabled())
+        {
+            Hide(immediate: true);
+            return;
+        }
+
+        if (IsDialogOpen() || _barControl.IsInteracting)
+        {
+            RestartIdleTimer();
+            return;
+        }
 
         Hide(immediate: true);
     }

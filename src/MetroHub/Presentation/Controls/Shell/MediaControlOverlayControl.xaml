@@ -35,7 +35,7 @@
     </UserControl.Resources>
 
     <Border x:Name="OverlayBar"
-            Background="{DynamicResource DialogPanelBackground}"
+            Background="Transparent"
             BorderThickness="0"
             Padding="12,0"
             SnapsToDevicePixels="True"
@@ -124,22 +124,65 @@
                 <Border x:Name="LiveBadge"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Padding="10,4"
-                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                        Background="#24FFFFFF"
+                        Height="26"
+                        Padding="14,0,10,0"
+                        CornerRadius="13"
+                        Background="{DynamicResource StatusDangerPressedBrush}"
+                        BorderThickness="0"
+                        IsHitTestVisible="False"
+                        UseLayoutRounding="False"
+                        SnapsToDevicePixels="False"
                         Visibility="Collapsed">
+                    <Border.Resources>
+                        <Style x:Key="LiveBroadcastWaveStyle" TargetType="Path">
+                            <Setter Property="Width" Value="20" />
+                            <Setter Property="Height" Value="20" />
+                            <Setter Property="Data" Value="M 5.5,5 A 6.7,6.7 0 0 0 5.5,15 M 14.5,5 A 6.7,6.7 0 0 1 14.5,15" />
+                            <Setter Property="Stroke" Value="#FFFFFF" />
+                            <Setter Property="StrokeThickness" Value="1.4" />
+                            <Setter Property="StrokeStartLineCap" Value="Round" />
+                            <Setter Property="StrokeEndLineCap" Value="Round" />
+                            <Setter Property="Opacity" Value="0" />
+                            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+                        </Style>
+                    </Border.Resources>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="6"
-                                 Height="6"
-                                 Margin="0,0,6,0"
-                                 Fill="{DynamicResource StatusDangerBrush}"
-                                 VerticalAlignment="Center" />
                         <TextBlock Text="LIVE"
                                    FontFamily="{DynamicResource AppFontFamily}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="12"
+                                   FontWeight="Bold"
+                                   Foreground="#FFFFFF"
+                                   Margin="0,-0.5,0,0"
                                    VerticalAlignment="Center" />
+
+                        <Grid Width="20"
+                              Height="20"
+                              Margin="8,0,0,0"
+                              VerticalAlignment="Center">
+                            <Path x:Name="LiveWave1" Style="{StaticResource LiveBroadcastWaveStyle}">
+                                <Path.RenderTransform>
+                                    <ScaleTransform x:Name="LiveWave1Scale" ScaleX="0.78" ScaleY="0.78" />
+                                </Path.RenderTransform>
+                            </Path>
+
+                            <Path x:Name="LiveWave2" Style="{StaticResource LiveBroadcastWaveStyle}">
+                                <Path.RenderTransform>
+                                    <ScaleTransform x:Name="LiveWave2Scale" ScaleX="0.78" ScaleY="0.78" />
+                                </Path.RenderTransform>
+                            </Path>
+
+                            <Ellipse x:Name="LiveDot"
+                                     Width="8"
+                                     Height="8"
+                                     Fill="#FFFFFF"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center"
+                                     RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform x:Name="LiveDotScale" ScaleX="1" ScaleY="1" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                        </Grid>
                     </StackPanel>
                 </Border>
             </Grid>

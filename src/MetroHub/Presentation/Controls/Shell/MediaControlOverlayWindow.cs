@@ -19,7 +19,7 @@ internal sealed class MediaControlOverlayWindow : Window
     private const int WM_NCACTIVATE = 0x0086;
     private const int MA_NOACTIVATE = 3;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const uint AcrylicGradientAbgr = 0x302C3036;
+    private const uint AcrylicGradientAbgr = 0x181E1A18;
 
     private HwndSource? _hwndSource;
     private bool _allowClose;
@@ -107,8 +107,6 @@ internal sealed class MediaControlOverlayWindow : Window
         }
         _hwndSource?.AddHook(OnOverlayWndProc);
 
-        int disableTransitions = 1;
-        _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
         NativeMethods.ApplyAcrylicBlurBehind(hwnd, AcrylicGradientAbgr, NativeMethods.DWMWCP_ROUND);
     }
 
