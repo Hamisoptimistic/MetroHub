@@ -9,11 +9,10 @@
                      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                      mc:Ignorable="d"
                      d:DataContext="{d:DesignInstance dialogs:OnlineVideoDialogViewModel}"
-                     Title="Online Video"
+                     Title="MetroTube"
                      Width="720"
                      Height="560"
                      FontSize="{DynamicResource TypeBodyFontSize}"
-                     TextOptions.TextRenderingMode="Grayscale"
                      KeyboardNavigation.TabNavigation="Cycle">
 
     <dialogs:MetroDialog.Template>
@@ -153,18 +152,23 @@
         <!-- Header -->
         <StackPanel Grid.Row="0"
                     Orientation="Horizontal"
+                    HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Margin="0,0,36,24">
-            <ui:SymbolIcon Symbol="Video24"
-                           FontSize="20"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           VerticalAlignment="Center"
-                           Margin="0,0,10,0" />
-            <TextBlock Text="Online Video"
-                       FontSize="{DynamicResource TypeSubtitleFontSize}"
+                    Margin="0,0,0,18">
+            <Image Source="{StaticResource MetroTubeVectorImage}"
+                   Width="40"
+                   Height="40"
+                   Stretch="Uniform"
+                   VerticalAlignment="Center"
+                   Margin="0,0,10,0"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
+            <TextBlock Text="MetroTube"
+                       FontFamily="{DynamicResource AppDisplayFontFamily}"
+                       FontSize="26"
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource TextPrimaryBrush}"
-                       VerticalAlignment="Center" />
+                       VerticalAlignment="Center"
+                       Margin="0,-1,0,1" />
         </StackPanel>
 
         <!-- Top Search Bar & Inline Error -->
