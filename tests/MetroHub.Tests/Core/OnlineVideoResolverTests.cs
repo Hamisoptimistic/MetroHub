@@ -567,4 +567,85 @@ public sealed class OnlineVideoResolverTests : IDisposable
     {
         Assert.Equal(expected, CompositionVideoBackdropHost.TryBuildWinInetMmsUrl(input));
     }
+
+    [Theory]
+    [InlineData("mms://rr1---sn-cvh.googlevideo.com:443/videoplayback?itag=315&id=1", true)]
+    [InlineData("https://rr1---sn-cvh.googlevideo.com/videoplayback?itag=140&id=1", true)]
+    [InlineData("https://example.com/assets/app.js", false)]
+    [InlineData("https://manifest.googlevideo.com/api/manifest/hls_playlist/index.m3u8", false)]
+    [InlineData(null, false)]
+    public void WinInetVideoCacheCleaner_IsStreamingVideoCacheUrl_IdentifiesOnlyStreamingVideoEntries(string? url, bool expected)
+    {
+        Assert.Equal(expected, MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.IsStreamingVideoCacheUrl(url));
+    }
+
+    [Fact]
+    public void WinInetVideoCacheCleaner_AreSameStreamingVideo_MatchesRedirectsWithoutCollidingAudioAndVideo()
+    {
+        string videoHttps = "https://rr2---sn-a.googlevideo.com/videoplayback?expire=100&ei=E1&id=o-ABC&itag=315&ip=1.2.3.4";
+        string videoMmsSameHost = "mms://rr2---sn-a.googlevideo.com:443/videoplayback?expire=100&ei=E1&id=o-ABC&itag=315&ip=1.2.3.4";
+        string videoMmsRedirected = "mms://rr1---sn-b.googlevideo.com:443/videoplayback?expire=100&ei=E1&id=o-ABC&itag=315&lmt=99";
+        string audioMmsSameVideo = "mms://rr1---sn-b.googlevideo.com:443/videoplayback?expire=100&ei=E1&id=o-ABC&itag=140&ip=1.2.3.4";
+
+        Assert.True(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsSameHost, videoHttps));
+        Assert.True(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsRedirected, videoHttps));
+        Assert.False(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(audioMmsSameVideo, videoHttps));
+    }
+
+    [Fact]
+    public void WinInetVideoCacheCleaner_DeleteOrphanedVideoFiles_RemovesOnlyStaleUnreferencedVideoplaybackFiles()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"metrohub_inet_orphan_{Guid.NewGuid():N}");
+        string subA = Path.Combine(root, "Z7V3L075");
+        string subB = Path.Combine(root, "0IP2Y30X");
+        Directory.CreateDirectory(subA);
+        Directory.CreateDirectory(subB);
+
+        try
+        {
+            DateTime cutoff = new(2026, 12, 16, 5, 0, 0, DateTimeKind.Utc);
+            string staleOrphan = Path.Combine(subA, "videoplayback[5].dat");
+            string activeReferenced = Path.Combine(subA, "videoplayback[6].dat");
+            string newerOrphan = Path.Combine(subB, "videoplayback[8].dat");
+            string systemIndex = Path.Combine(subB, "index[9].dat");
+            string containerDat = Path.Combine(root, "container.dat");
+
+            File.WriteAllBytes(staleOrphan, new byte[1024]);
+            File.WriteAllBytes(activeReferenced, new byte[2048]);
+            File.WriteAllBytes(newerOrphan, new byte[512]);
+            File.WriteAllBytes(systemIndex, new byte[256]);
+            File.WriteAllBytes(containerDat, new byte[256]);
+
+            File.SetLastWriteTimeUtc(staleOrphan, cutoff.AddMinutes(-10));
+            File.SetLastWriteTimeUtc(activeReferenced, cutoff.AddMinutes(-10));
+            File.SetLastWriteTimeUtc(newerOrphan, cutoff.AddMinutes(1));
+            File.SetLastWriteTimeUtc(systemIndex, cutoff.AddMinutes(-10));
+            File.SetLastWriteTimeUtc(containerDat, cutoff.AddMinutes(-10));
+
+            var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Path.GetFullPath(activeReferenced)
+            };
+
+            (int count, long bytes) = MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.DeleteOrphanedVideoFiles(
+                root,
+                referenced,
+                cutoff);
+
+            Assert.Equal(1, count);
+            Assert.Equal(1024L, bytes);
+            Assert.False(File.Exists(staleOrphan));
+            Assert.True(File.Exists(activeReferenced));
+            Assert.True(File.Exists(newerOrphan));
+            Assert.True(File.Exists(systemIndex));
+            Assert.True(File.Exists(containerDat));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
 }

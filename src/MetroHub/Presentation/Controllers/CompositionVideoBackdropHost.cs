@@ -160,6 +160,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             var previousSource = _currentMediaSource;
             _currentMediaSource = nextSource;
 
+            if (!string.Equals(previousPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                WinInetVideoCacheCleaner.Acquire(path);
+            }
             if (_mediaPlayer != null)
             {
                 _mediaPlayer.Source = nextSource;
@@ -167,7 +171,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             previousSource?.Dispose();
             if (!string.Equals(previousPath, path, StringComparison.OrdinalIgnoreCase))
             {
-                TryEvictWinInetCache(previousPath);
+                WinInetVideoCacheCleaner.ReleaseAndEvict(previousPath);
             }
 
             UpdateVisualLayout(updateSurfaceSize: true);
@@ -907,50 +911,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _currentMediaSource = null;
         }
 
-        TryEvictWinInetCache(releasedPath);
+        WinInetVideoCacheCleaner.ReleaseAndEvict(releasedPath);
     }
 
-    internal static string? TryBuildWinInetMmsUrl(string? url)
-    {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
-        {
-            return null;
-        }
+    internal static string? TryBuildWinInetMmsUrl(string? url) =>
+        WinInetVideoCacheCleaner.TryBuildWinInetMmsUrl(url);
 
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return $"mms://{uri.Host}:{uri.Port}{uri.PathAndQuery}";
-    }
-
-    internal static void TryEvictWinInetCache(string? url)
-    {
-        if (TryBuildWinInetMmsUrl(url) is not string mmsUrl)
-        {
-            return;
-        }
-
-        Safe.TryIgnore(() =>
-        {
-            if (!DeleteUrlCacheEntryW(mmsUrl))
-            {
-                _ = DeleteUrlCacheEntryW(url!);
-            }
-        }, "CompositionVideoBackdropHost.TryEvictWinInetCache");
-    }
-
-    [DllImport("wininet.dll", CharSet = CharSet.Unicode)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteUrlCacheEntryW(string lpszUrlName);
+    internal static void TryEvictWinInetCache(string? url) =>
+        WinInetVideoCacheCleaner.EvictUrl(url);
 
     public void Dispose()
     {

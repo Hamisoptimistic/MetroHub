@@ -356,6 +356,10 @@ internal sealed class VideoBackdropAudioSync : IDisposable
 
             _currentAudioSource = nextSource;
             _loadedAudioUrl = _audioUrl;
+            if (!string.Equals(previousUrl, _audioUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                WinInetVideoCacheCleaner.Acquire(_audioUrl);
+            }
             _audioPlayer!.IsMuted = false;
             _audioPlayer.Volume = _volume;
             _audioPlayer.Source = nextSource;
@@ -363,7 +367,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             previousSource?.Dispose();
             if (!string.Equals(previousUrl, _audioUrl, StringComparison.OrdinalIgnoreCase))
             {
-                CompositionVideoBackdropHost.TryEvictWinInetCache(previousUrl);
+                WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
             }
 
             VideoWallpaperLog.Info("AudioSync", "Open", $"a{gen}  source={VideoWallpaperLog.SummarizeUrl(_audioUrl)}");
@@ -459,7 +463,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _currentAudioSource = null;
         }
 
-        CompositionVideoBackdropHost.TryEvictWinInetCache(urlToEvict);
+        WinInetVideoCacheCleaner.ReleaseAndEvict(urlToEvict);
     }
 
     private void OnAudioMediaOpened(MediaPlayer sender, object args)

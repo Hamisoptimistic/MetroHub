@@ -303,6 +303,7 @@ public sealed class BackdropManager : IDisposable
 
         SettingsService.Instance.SettingChanged += OnSettingChanged;
         _window.IsVisibleChanged += OnWindowIsVisibleChanged;
+        WinInetVideoCacheCleaner.ScheduleStartupSweep();
     }
 
     private void OnSettingChanged(string propertyName)
@@ -744,7 +745,7 @@ public sealed class BackdropManager : IDisposable
         try { _wallpaperVideo.Stop(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Stop"); }
         try { _wallpaperVideo.Source = null; } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Source"); }
         try { _wallpaperVideo.Close(); } catch (Exception ex) { Safe.Ignore(ex, "BackdropManager.TeardownVideo.Close"); }
-        CompositionVideoBackdropHost.TryEvictWinInetCache(previousUrl);
+        WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
         _wallpaperVideo.Visibility = Visibility.Collapsed;
         SyncContentScrollViewerCache();
     }
@@ -1725,10 +1726,11 @@ public sealed class BackdropManager : IDisposable
             var uri = new Uri(videoSource, UriKind.Absolute);
             if (!Equals(_wallpaperVideo.Source, uri))
             {
+                WinInetVideoCacheCleaner.Acquire(videoSource);
                 _wallpaperVideo.Source = uri;
                 if (!string.Equals(previousUrl, videoSource, StringComparison.OrdinalIgnoreCase))
                 {
-                    CompositionVideoBackdropHost.TryEvictWinInetCache(previousUrl);
+                    WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
                 }
             }
             _wallpaperVideo.Visibility = Visibility.Visible;
