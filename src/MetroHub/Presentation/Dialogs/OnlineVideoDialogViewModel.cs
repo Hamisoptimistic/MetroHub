@@ -125,11 +125,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
     private OnlineVideoCardItem? _preview;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResolvingSourceIcon))]
+    private BitmapImage? _resolvingSourceIcon;
+
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
 
     public bool IsNotResolving => !IsResolving;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasPreview => Preview is not null;
+    public bool HasResolvingSourceIcon => ResolvingSourceIcon is not null;
     public bool ShowPreviewCard => IsResolving || HasPreview;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
@@ -162,6 +167,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         string trimmedUrl = InputUrl?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmedUrl))
         {
+            ResolvingSourceIcon = null;
             ClearPreview();
             IsResolving = false;
             return;
@@ -171,13 +177,20 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         CancellationToken ct = cts.Token;
         _resolveCts = cts;
 
+        var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _previewThumbCts = thumbCts;
+        bool handedOffToPreview = false;
+
         int sid = VideoWallpaperLog.NextId();
         int callerThreadId = Environment.CurrentManagedThreadId;
         SynchronizationContext? callerSyncContext = SynchronizationContext.Current;
         string defaultStatus = FormatFetchingStatus(OnlineVideoCardItem.TryGetSourceHost(trimmedUrl));
         ResolveStatus = defaultStatus;
+        ResolvingSourceIcon = null;
         IsResolving = true;
         ClearPreview();
+
+        Task<BitmapImage?> resolvingFaviconTask = FetchResolvingFaviconAsync(trimmedUrl, thumbCts.Token);
 
         try
         {
@@ -204,10 +217,18 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 resolved.Channel,
                 resolved.IsLive,
                 qualityLabel: FormatQualityBadge(resolved, maxHeight),
-                codecLabel: FormatCodecBadge(resolved));
+                codecLabel: FormatCodecBadge(resolved))
+            {
+                SourceIcon = ResolvingSourceIcon
+            };
 
+            ResolvingSourceIcon = null;
             Preview = previewCard;
-            StartPreviewAssetsLoad(previewCard);
+            handedOffToPreview = ReferenceEquals(_previewThumbCts, thumbCts);
+            if (handedOffToPreview)
+            {
+                StartPreviewAssetsLoad(previewCard, thumbCts, resolvingFaviconTask);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -226,6 +247,13 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (ReferenceEquals(Interlocked.CompareExchange(ref _resolveCts, null, cts), cts))
             {
                 IsResolving = false;
+            }
+
+            if (!handedOffToPreview)
+            {
+                ResolvingSourceIcon = null;
+                Safe.TryIgnore(thumbCts.Cancel, "OnlineVideoDialogViewModel.CancelUnusedFavicon");
+                DisposeCtsAfterTaskAsync(resolvingFaviconTask, thumbCts).FireAndForget("OnlineVideoDialogViewModel.DisposeFaviconCts");
             }
 
             cts.Dispose();
@@ -291,6 +319,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
+        ResolvingSourceIcon = null;
         ClearPreview();
         ErrorText = string.Empty;
         ResolveStatus = DefaultResolveStatus;
@@ -302,6 +331,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         if (_disposed || card is null || string.IsNullOrWhiteSpace(card.Url)) return;
 
         CancelCts(ref _resolveCts);
+        ResolvingSourceIcon = null;
         IsResolving = false;
         ErrorText = string.Empty;
 
@@ -354,6 +384,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Safe.TryIgnore(_lifetimeCts.Cancel, "OnlineVideoDialogViewModel.Dispose.Cancel");
         _lifetimeCts.Dispose();
 
+        ResolvingSourceIcon = null;
         ClearPreview();
 
         foreach (OnlineVideoCardItem card in HistoryItems)
@@ -449,26 +480,89 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         })).ConfigureAwait(false);
     }
 
-    private void StartPreviewAssetsLoad(OnlineVideoCardItem previewCard)
+    private void StartPreviewAssetsLoad(
+        OnlineVideoCardItem previewCard,
+        CancellationTokenSource ownedCts,
+        Task<BitmapImage?> inFlightFaviconTask)
     {
-        CancelCts(ref _previewThumbCts);
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-        _previewThumbCts = cts;
-        RunPreviewAssetsLoadAsync(previewCard, cts).FireAndForget("OnlineVideoDialogViewModel.LoadPreviewAssets");
+        RunPreviewAssetsLoadAsync(previewCard, ownedCts, inFlightFaviconTask)
+            .FireAndForget("OnlineVideoDialogViewModel.LoadPreviewAssets");
     }
 
-    private async Task RunPreviewAssetsLoadAsync(OnlineVideoCardItem card, CancellationTokenSource ownedCts)
+    private async Task RunPreviewAssetsLoadAsync(
+        OnlineVideoCardItem card,
+        CancellationTokenSource ownedCts,
+        Task<BitmapImage?> inFlightFaviconTask)
     {
         try
         {
             await Task.WhenAll(
                 FetchThumbnailAsync(card, ownedCts.Token),
-                FetchFaviconAsync(card, ownedCts.Token)).ConfigureAwait(false);
+                HandOffFaviconAsync(card, inFlightFaviconTask, ownedCts.Token)).ConfigureAwait(false);
         }
         finally
         {
             Interlocked.CompareExchange(ref _previewThumbCts, null, ownedCts);
             ownedCts.Dispose();
+        }
+    }
+
+    private async Task DisposeCtsAfterTaskAsync(Task task, CancellationTokenSource cts)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _previewThumbCts, null, cts);
+            cts.Dispose();
+        }
+    }
+
+    private async Task<BitmapImage?> FetchResolvingFaviconAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            if (ct.IsCancellationRequested || _disposed || OnlineVideoCardItem.TryGetSourceHost(url) is null)
+            {
+                return null;
+            }
+
+            BitmapImage? icon = await _faviconLoader(url, ct).ConfigureAwait(true);
+            if (icon is not null && !ct.IsCancellationRequested && !_disposed && IsResolving && Preview is null)
+            {
+                ResolvingSourceIcon = icon;
+            }
+
+            return icon;
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchResolvingFaviconCancelled");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchResolvingFavicon");
+            return null;
+        }
+    }
+
+    private async Task HandOffFaviconAsync(
+        OnlineVideoCardItem card,
+        Task<BitmapImage?> inFlightFaviconTask,
+        CancellationToken ct)
+    {
+        if (card.SourceIcon is not null || ct.IsCancellationRequested || _disposed || card.IsRemoved)
+        {
+            return;
+        }
+
+        BitmapImage? icon = await inFlightFaviconTask.ConfigureAwait(true);
+        if (icon is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
+        {
+            card.SourceIcon = icon;
         }
     }
 
@@ -491,28 +585,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         catch (Exception ex)
         {
             Safe.Log(ex, "OnlineVideoDialogViewModel.FetchThumbnail");
-        }
-    }
-
-    private async Task FetchFaviconAsync(OnlineVideoCardItem card, CancellationToken ct)
-    {
-        try
-        {
-            if (ct.IsCancellationRequested || _disposed || card.IsRemoved || !card.HasSourceHost) return;
-
-            BitmapImage? icon = await _faviconLoader(card.Url, ct).ConfigureAwait(true);
-            if (icon is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
-            {
-                card.SourceIcon = icon;
-            }
-        }
-        catch (OperationCanceledException ex)
-        {
-            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchFaviconCancelled");
-        }
-        catch (Exception ex)
-        {
-            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchFavicon");
         }
     }
 
@@ -554,7 +626,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.StreamSource = fs;
-                bmp.DecodePixelWidth = 32;
+                bmp.DecodePixelWidth = 48;
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
                 bmp.EndInit();
                 bmp.Freeze();

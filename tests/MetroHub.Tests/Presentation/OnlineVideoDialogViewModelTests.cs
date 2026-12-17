@@ -90,6 +90,9 @@ public class OnlineVideoDialogViewModelTests
             Assert.True(preview.HasCodec);
             Assert.Equal("youtu.be", preview.SourceHost);
             Assert.True(preview.HasSourceHost);
+            // Hand-off clears ResolvingSourceIcon and populates Preview.SourceIcon
+            Assert.Null(vm.ResolvingSourceIcon);
+            Assert.False(vm.HasResolvingSourceIcon);
             Assert.Same(testIcon, preview.SourceIcon);
             Assert.True(preview.HasSourceIcon);
             Assert.Null(current.OnlineVideoUrl);
@@ -580,9 +583,14 @@ public class OnlineVideoDialogViewModelTests
                 dlg.Arrange(new Rect(0, 0, 780, 600));
                 dlg.UpdateLayout();
 
-                // Verify skeleton loading state also measures and arranges cleanly
+                // Verify skeleton loading state (with and without favicon) also measures and arranges cleanly
                 vm.Preview = null;
                 vm.IsResolving = true;
+                dlg.Measure(new Size(780, 600));
+                dlg.Arrange(new Rect(0, 0, 780, 600));
+                dlg.UpdateLayout();
+
+                vm.ResolvingSourceIcon = icon;
                 dlg.Measure(new Size(780, 600));
                 dlg.Arrange(new Rect(0, 0, 780, 600));
                 dlg.UpdateLayout();
@@ -597,6 +605,73 @@ public class OnlineVideoDialogViewModelTests
         finally
         {
             current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_ShowsResolvingFaviconWhileLoading_AndHandsOffDelayedFaviconToPreview()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [];
+            BitmapImage icon = CreateFrozenTestBitmap();
+
+            // Case 1: Favicon arrives while resolver is still in flight
+            var resolveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var vmFastIcon = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                async (_, _, _, _) =>
+                {
+                    await resolveGate.Task;
+                    return new OnlineVideoResolution("https://stream.example.com/a.mp4", "Fast Icon Video", IsDirect: false);
+                },
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(icon));
+
+            vmFastIcon.InputUrl = "https://kick.com/sneako/videos/123";
+            Task fastSearch = vmFastIcon.SearchAsync();
+            for (int i = 0; i < 40 && vmFastIcon.ResolvingSourceIcon is null; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.True(vmFastIcon.IsResolving);
+            Assert.Same(icon, vmFastIcon.ResolvingSourceIcon);
+
+            resolveGate.SetResult();
+            await fastSearch;
+
+            Assert.Null(vmFastIcon.ResolvingSourceIcon);
+            Assert.Same(icon, vmFastIcon.Preview!.SourceIcon);
+
+            // Case 2: Resolver finishes before favicon downloads -> handoff still populates Preview.SourceIcon
+            var faviconGate = new TaskCompletionSource<BitmapImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var vmSlowIcon = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (_, _, _, _) => Task.FromResult(new OnlineVideoResolution("https://stream.example.com/b.mp4", "Slow Icon Video", IsDirect: false)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => faviconGate.Task);
+
+            vmSlowIcon.InputUrl = "https://bilibili.com/video/BV1";
+            await vmSlowIcon.SearchAsync();
+            Assert.Null(vmSlowIcon.ResolvingSourceIcon);
+            Assert.Null(vmSlowIcon.Preview!.SourceIcon);
+
+            faviconGate.SetResult(icon);
+            for (int i = 0; i < 40 && vmSlowIcon.Preview.SourceIcon is null; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.Same(icon, vmSlowIcon.Preview.SourceIcon);
+            Assert.Null(vmSlowIcon.ResolvingSourceIcon);
+        }
+        finally
+        {
             current.OnlineVideoHistory = originalHistory;
         }
     }

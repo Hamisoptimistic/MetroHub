@@ -258,6 +258,32 @@
                         <Grid controls:ClipHelper.IsCornerClipped="True"
                               controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                               controls:ClipHelper.BorderThickness="1">
+                            <Image Source="{Binding ResolvingSourceIcon}"
+                                   Width="36"
+                                   Height="36"
+                                   Stretch="Uniform"
+                                   Opacity="0.85"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   controls:ClipHelper.IsCornerClipped="True"
+                                   controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center">
+                                <Image.Style>
+                                    <Style TargetType="Image">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsResolving}" Value="True" />
+                                                    <Condition Binding="{Binding HasResolvingSourceIcon}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
+
                             <Image Source="{StaticResource MetroTubeVectorImage}"
                                    Width="36"
                                    Height="36"
@@ -265,8 +291,22 @@
                                    Opacity="0.7"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
+                                   VerticalAlignment="Center">
+                                <Image.Style>
+                                    <Style TargetType="Image">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsResolving}" Value="True" />
+                                                    <Condition Binding="{Binding HasResolvingSourceIcon}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
 
                             <Control Style="{StaticResource SkeletonShimmerStyle}"
                                      Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
