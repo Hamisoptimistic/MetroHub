@@ -122,72 +122,111 @@
             </Grid>
 
             <!-- 2b. LIVE Badge (centered across full overlay control) -->
-            <Border x:Name="LiveBadge"
+            <Button x:Name="LiveBadge"
                     Grid.Column="0"
                     Grid.ColumnSpan="4"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Height="26"
                     Padding="14,0,10,0"
-                    CornerRadius="13"
                     Background="{DynamicResource StatusDangerPressedBrush}"
+                    Foreground="#FFFFFF"
                     BorderThickness="0"
-                    IsHitTestVisible="False"
+                    Focusable="False"
+                    Cursor="Hand"
+                    ToolTip="Reload Live"
+                    AutomationProperties.Name="Reload Live"
                     UseLayoutRounding="False"
                     SnapsToDevicePixels="False"
-                    Visibility="Collapsed">
-                    <Border.Resources>
-                        <Style x:Key="LiveBroadcastWaveStyle" TargetType="Path">
-                            <Setter Property="Width" Value="20" />
-                            <Setter Property="Height" Value="20" />
-                            <Setter Property="Data" Value="M 5.5,5 A 6.7,6.7 0 0 0 5.5,15 M 14.5,5 A 6.7,6.7 0 0 1 14.5,15" />
-                            <Setter Property="Stroke" Value="#FFFFFF" />
-                            <Setter Property="StrokeThickness" Value="1.4" />
-                            <Setter Property="StrokeStartLineCap" Value="Round" />
-                            <Setter Property="StrokeEndLineCap" Value="Round" />
-                            <Setter Property="Opacity" Value="0" />
-                            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
-                        </Style>
-                    </Border.Resources>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="LIVE"
-                                   FontFamily="{DynamicResource AppFontFamily}"
-                                   FontSize="12"
-                                   FontWeight="Bold"
-                                   Foreground="#FFFFFF"
-                                   Margin="0,-0.5,0,0"
-                                   VerticalAlignment="Center" />
+                    Visibility="Collapsed"
+                    Click="OnLiveBadgeClick">
+                <Button.Resources>
+                    <Style x:Key="LiveBroadcastWaveStyle" TargetType="Path">
+                        <Setter Property="Width" Value="20" />
+                        <Setter Property="Height" Value="20" />
+                        <Setter Property="Data" Value="M 5.5,5 A 6.7,6.7 0 0 0 5.5,15 M 14.5,5 A 6.7,6.7 0 0 1 14.5,15" />
+                        <Setter Property="Stroke" Value="#FFFFFF" />
+                        <Setter Property="StrokeThickness" Value="1.4" />
+                        <Setter Property="StrokeStartLineCap" Value="Round" />
+                        <Setter Property="StrokeEndLineCap" Value="Round" />
+                        <Setter Property="Opacity" Value="0" />
+                        <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+                    </Style>
+                </Button.Resources>
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="PillChrome"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="13"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PillChrome" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="PillChrome" Property="Opacity" Value="0.72" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="LIVE"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="12"
+                               FontWeight="Bold"
+                               Foreground="#FFFFFF"
+                               Margin="0,-0.5,0,0"
+                               VerticalAlignment="Center" />
 
-                        <Grid Width="20"
-                              Height="20"
-                              Margin="8,0,0,0"
-                              VerticalAlignment="Center">
-                            <Path x:Name="LiveWave1" Style="{StaticResource LiveBroadcastWaveStyle}">
-                                <Path.RenderTransform>
-                                    <ScaleTransform x:Name="LiveWave1Scale" ScaleX="0.78" ScaleY="0.78" />
-                                </Path.RenderTransform>
-                            </Path>
+                    <Grid Width="20"
+                          Height="20"
+                          Margin="8,0,0,0"
+                          VerticalAlignment="Center">
+                        <Path x:Name="LiveWave1" Style="{StaticResource LiveBroadcastWaveStyle}">
+                            <Path.RenderTransform>
+                                <ScaleTransform x:Name="LiveWave1Scale" ScaleX="0.78" ScaleY="0.78" />
+                            </Path.RenderTransform>
+                        </Path>
 
-                            <Path x:Name="LiveWave2" Style="{StaticResource LiveBroadcastWaveStyle}">
-                                <Path.RenderTransform>
-                                    <ScaleTransform x:Name="LiveWave2Scale" ScaleX="0.78" ScaleY="0.78" />
-                                </Path.RenderTransform>
-                            </Path>
+                        <Path x:Name="LiveWave2" Style="{StaticResource LiveBroadcastWaveStyle}">
+                            <Path.RenderTransform>
+                                <ScaleTransform x:Name="LiveWave2Scale" ScaleX="0.78" ScaleY="0.78" />
+                            </Path.RenderTransform>
+                        </Path>
 
-                            <Ellipse x:Name="LiveDot"
-                                     Width="8"
-                                     Height="8"
-                                     Fill="#FFFFFF"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center"
-                                     RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.RenderTransform>
-                                    <ScaleTransform x:Name="LiveDotScale" ScaleX="1" ScaleY="1" />
-                                </Ellipse.RenderTransform>
-                            </Ellipse>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                        <Ellipse x:Name="LiveDot"
+                                 Width="8"
+                                 Height="8"
+                                 Fill="#FFFFFF"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center"
+                                 RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <ScaleTransform x:Name="LiveDotScale" ScaleX="1" ScaleY="1" />
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+
+                        <Path x:Name="LiveBufferSpinner"
+                              Width="12"
+                              Height="12"
+                              Data="M 6,1 A 5,5 0 1 1 1,6"
+                              Stroke="#FFFFFF"
+                              StrokeThickness="1.7"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              RenderTransformOrigin="0.5,0.5"
+                              Visibility="Collapsed">
+                            <Path.RenderTransform>
+                                <RotateTransform Angle="0" />
+                            </Path.RenderTransform>
+                        </Path>
+                    </Grid>
+                </StackPanel>
+            </Button>
 
             <!-- 3. Audio Mute + Volume Slider -->
             <StackPanel Grid.Column="2"

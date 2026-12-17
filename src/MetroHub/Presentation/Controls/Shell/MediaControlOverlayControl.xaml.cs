@@ -21,12 +21,22 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 {
     private const long QualityMenuReopenGuardMs = 250;
 
+    private enum LiveAnimationMode
+    {
+        None,
+        Broadcast,
+        Buffering
+    }
+
     private BackdropManager? _backdropManager;
     private Func<AppSettings>? _settingsProvider;
     private Action? _openDialogAction;
 
     private bool _isActive;
     private bool _isLiveBadgeVisible;
+    private bool _isLiveBuffering;
+    private bool _isLiveBehind;
+    private LiveAnimationMode _liveAnimationMode;
     private bool _isHeartbeatSubscribed;
     private bool _isSeeking;
     private bool _isAdjustingVolume;
@@ -224,9 +234,28 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             AutomationProperties.SetName(PlayPauseButton, state.IsPaused ? "Play Video" : "Pause Video");
 
             bool showLive = state.IsLive || (state.IsActive && !state.CanSeek);
+            bool isBuffering = showLive && state.IsBuffering;
+            bool isBehind = showLive && (state.IsBehindLive || state.IsPaused);
             _isLiveBadgeVisible = showLive;
+            _isLiveBuffering = isBuffering;
+            _isLiveBehind = isBehind;
             SeekbarPanel.Visibility = showLive ? Visibility.Collapsed : Visibility.Visible;
             LiveBadge.Visibility = showLive ? Visibility.Visible : Visibility.Collapsed;
+            if (showLive)
+            {
+                LiveBadge.SetResourceReference(
+                    BackgroundProperty,
+                    isBehind ? "SurfaceGlassBrush" : "StatusDangerPressedBrush");
+                string liveLabel = isBuffering ? "Buffering Live" : (isBehind ? "Jump to Live" : "Reload Live");
+                LiveBadge.ToolTip = liveLabel;
+                AutomationProperties.SetName(LiveBadge, liveLabel);
+
+                LiveBufferSpinner.Visibility = isBuffering ? Visibility.Visible : Visibility.Collapsed;
+                LiveDot.Visibility = isBuffering ? Visibility.Collapsed : Visibility.Visible;
+                Visibility waveVis = isBuffering || isBehind ? Visibility.Collapsed : Visibility.Visible;
+                LiveWave1.Visibility = waveVis;
+                LiveWave2.Visibility = waveVis;
+            }
             SyncLiveWaveAnimation();
 
             if (!showLive && !_isSeeking)
@@ -253,6 +282,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         finally
         {
             _isSyncingUi = false;
+        }
+    }
+
+    private void OnLiveBadgeClick(object sender, RoutedEventArgs e)
+    {
+        if (IsControlEnabled())
+        {
+            _backdropManager?.JumpToOnlineVideoLive();
         }
     }
 
@@ -496,20 +533,44 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void SyncLiveWaveAnimation()
     {
-        bool shouldRun = _isActive && _isLiveBadgeVisible && !_isDisposed;
-        if (shouldRun)
+        LiveAnimationMode desired = (!_isActive || !_isLiveBadgeVisible || _isDisposed)
+            ? LiveAnimationMode.None
+            : (_isLiveBuffering
+                ? LiveAnimationMode.Buffering
+                : (_isLiveBehind ? LiveAnimationMode.None : LiveAnimationMode.Broadcast));
+
+        if (desired == _liveAnimationMode) return;
+
+        if (_liveWaveStoryboard != null)
         {
-            if (_liveWaveStoryboard != null) return;
-            _liveWaveStoryboard = BuildLiveWaveStoryboard();
-            _liveWaveStoryboard.Begin(this, isControllable: true);
-        }
-        else
-        {
-            if (_liveWaveStoryboard == null) return;
             _liveWaveStoryboard.Stop(this);
             _liveWaveStoryboard.Remove(this);
             _liveWaveStoryboard = null;
         }
+
+        _liveAnimationMode = desired;
+        if (desired == LiveAnimationMode.None) return;
+
+        _liveWaveStoryboard = desired == LiveAnimationMode.Buffering
+            ? BuildLiveBufferStoryboard()
+            : BuildLiveWaveStoryboard();
+        _liveWaveStoryboard.Begin(this, isControllable: true);
+    }
+
+    private Storyboard BuildLiveBufferStoryboard()
+    {
+        var storyboard = new Storyboard();
+        int refreshRate = NativeMethods.GetScreenRefreshRate();
+        Timeline.SetDesiredFrameRate(storyboard, refreshRate > 0 ? refreshRate : 60);
+
+        var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        Storyboard.SetTarget(spin, LiveBufferSpinner);
+        Storyboard.SetTargetProperty(spin, new PropertyPath("(UIElement.RenderTransform).(RotateTransform.Angle)"));
+        storyboard.Children.Add(spin);
+        return storyboard;
     }
 
     private Storyboard BuildLiveWaveStoryboard()

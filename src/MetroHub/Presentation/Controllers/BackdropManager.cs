@@ -29,7 +29,9 @@ public readonly record struct OnlineVideoPlaybackState(
     bool CanGoPrevious,
     bool CanGoNext,
     IReadOnlyList<ResolvedVideoQuality> AvailableQualities,
-    int ActiveQualityHeight)
+    int ActiveQualityHeight,
+    bool IsBuffering = false,
+    bool IsBehindLive = false)
 {
     public OnlineVideoPlaybackState(
         bool isActive,
@@ -42,7 +44,7 @@ public readonly record struct OnlineVideoPlaybackState(
         bool isLive,
         bool canGoPrevious,
         bool canGoNext)
-        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0)
+        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0, false, false)
     {
     }
 }
@@ -116,6 +118,8 @@ public sealed class BackdropManager : IDisposable
     private ProxyLeaseState? _videoProxyLease;
     private ProxyLeaseState? _audioProxyLease;
     private bool _currentVideoIsLive;
+    private bool _isLiveBehind;
+    private bool _isLiveResyncing;
     private bool _isVideoPaused;
     private bool _isVideoPausedByUser;
     private bool _isDriftHeartbeatSubscribed;
@@ -185,6 +189,10 @@ public sealed class BackdropManager : IDisposable
         _isVideoPausedByUser = !_isVideoPausedByUser;
         if (_isVideoPausedByUser)
         {
+            if (_currentVideoIsLive)
+            {
+                _isLiveBehind = true;
+            }
             PauseVideo(hideBackdropWindow: false);
         }
         else
@@ -254,6 +262,43 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
+    public bool JumpToOnlineVideoLive()
+    {
+        var settings = _settingsProvider();
+        if (!IsOnlineVideoBackdrop(settings.BackdropType) ||
+            string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) ||
+            !_currentVideoIsLive)
+        {
+            return false;
+        }
+
+        _isVideoPausedByUser = false;
+        _isVideoPaused = false;
+        _isLiveBehind = false;
+        ClearPendingOnlineVideoRestore();
+        ResyncOnlineVideoLiveAsync(BeginNewWallpaperGeneration()).FireAndForget("BackdropManager.JumpToOnlineVideoLive");
+        return true;
+    }
+
+    private async Task ResyncOnlineVideoLiveAsync(CancellationToken ct)
+    {
+        int gen = _wallpaperLoadGeneration;
+        _isLiveResyncing = true;
+        TeardownWallpaperVideo();
+        try
+        {
+            await UpdateWallpaperDisplayAsync(ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            if (gen == _wallpaperLoadGeneration)
+            {
+                _isLiveResyncing = false;
+                OnlineVideoStateChanged?.Invoke();
+            }
+        }
+    }
+
     public OnlineVideoPlaybackState GetOnlineVideoPlaybackState()
     {
         var settings = _settingsProvider();
@@ -269,10 +314,12 @@ public sealed class BackdropManager : IDisposable
         TimeSpan duration = TimeSpan.Zero;
         bool canSeek = false;
         bool isActive = false;
+        bool isBuffering = _isLiveResyncing;
 
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
             isActive = true;
+            isBuffering |= compHost.IsOpeningOrBuffering;
             position = compHost.Position;
             TimeSpan natural = compHost.NaturalDuration;
             bool validDuration = natural > TimeSpan.Zero && natural < TimeSpan.FromDays(1);
@@ -282,12 +329,17 @@ public sealed class BackdropManager : IDisposable
         else if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null })
         {
             isActive = true;
+            isBuffering |= !_isWpfVideoOpened || _isWpfVideoBuffering;
             position = _wallpaperVideo.Position;
             if (_wallpaperVideo.NaturalDuration.HasTimeSpan)
             {
                 duration = _wallpaperVideo.NaturalDuration.TimeSpan;
                 canSeek = !_currentVideoIsLive && duration > TimeSpan.Zero;
             }
+        }
+        else if (_isLiveResyncing)
+        {
+            isActive = true;
         }
 
         if (duration > TimeSpan.Zero && position > duration)
@@ -299,6 +351,7 @@ public sealed class BackdropManager : IDisposable
             position = TimeSpan.Zero;
         }
 
+        bool isLive = _currentVideoIsLive || _isLiveResyncing;
         return new OnlineVideoPlaybackState(
             isActive,
             _isVideoPausedByUser,
@@ -307,11 +360,13 @@ public sealed class BackdropManager : IDisposable
             position,
             duration,
             canSeek,
-            _currentVideoIsLive,
+            isLive,
             canStep,
             canStep,
             _currentVideoQualities,
-            _activeQualityHeight);
+            _activeQualityHeight,
+            isBuffering,
+            isLive && (_isLiveBehind || _isVideoPausedByUser));
     }
 
     internal static string? ResolveAdjacentHistoryUrl(
@@ -769,6 +824,7 @@ public sealed class BackdropManager : IDisposable
     {
         _currentAudioStreamUrl = null;
         _currentVideoIsLive = false;
+        _isLiveBehind = false;
         _isVideoPaused = false;
         _isVideoPausedByUser = false;
         ClearPendingOnlineVideoRestore();
@@ -785,6 +841,10 @@ public sealed class BackdropManager : IDisposable
 
     public void PauseVideo(bool hideBackdropWindow = true)
     {
+        if (_currentVideoIsLive && HasActiveVideoPlayback)
+        {
+            _isLiveBehind = true;
+        }
         _isVideoPaused = true;
         _audioSync?.SetVideoPaused(true);
         SyncDriftHeartbeatSubscription();
@@ -848,6 +908,7 @@ public sealed class BackdropManager : IDisposable
     {
         _isWpfVideoBuffering = isBuffering;
         _audioSync?.NotifyVideoBuffering(isBuffering);
+        OnlineVideoStateChanged?.Invoke();
     }
 
     internal void NotifyWpfVideoLooped() => _audioSync?.NotifyVideoLooped(TimeSpan.Zero);
@@ -881,6 +942,7 @@ public sealed class BackdropManager : IDisposable
 
     public CancellationToken BeginNewWallpaperGeneration()
     {
+        _isLiveResyncing = false;
         _wallpaperLoadGeneration++;
         if (_wallpaperCts != null)
         {
@@ -903,6 +965,7 @@ public sealed class BackdropManager : IDisposable
     public void CancelPendingWallpaperLoad()
     {
         DetachShader();
+        _isLiveResyncing = false;
         _wallpaperLoadGeneration++;
         if (_wallpaperCts != null)
         {
@@ -2008,8 +2071,13 @@ public sealed class BackdropManager : IDisposable
         bool holdForAudio = hasSplitAudio && !effectiveMuted && (!sameSplitAudio || _audioSync!.IsHoldingVideo);
 
         _currentAudioStreamUrl = trimmedAudioUrl;
+        _isLiveResyncing = false;
         _currentVideoIsLive = isLive;
         bool startPaused = preservePlaybackState && _pendingRestorePaused;
+        if (!isLive || !startPaused)
+        {
+            _isLiveBehind = false;
+        }
         _isVideoPaused = startPaused;
         _isVideoPausedByUser = startPaused;
         if (!hasSplitAudio)
@@ -2533,7 +2601,11 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
-    private void OnCompositionVideoBufferingChanged(bool isBuffering) => _audioSync?.NotifyVideoBuffering(isBuffering);
+    private void OnCompositionVideoBufferingChanged(bool isBuffering)
+    {
+        _audioSync?.NotifyVideoBuffering(isBuffering);
+        OnlineVideoStateChanged?.Invoke();
+    }
 
     private void OnCompositionVideoLooped(TimeSpan position) => _audioSync?.NotifyVideoLooped(position);
 

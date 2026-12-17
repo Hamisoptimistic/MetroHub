@@ -519,4 +519,86 @@ public class MediaControlOverlayTests
             }
         });
     }
+
+    [Fact]
+    public void MediaControlOverlayControl_LiveBadge_ReflectsLiveBehindAndBufferingStates()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                ShowMediaControlOverlay = true,
+                OnlineVideoUrl = "https://example.com/live"
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            overlay.Attach(mgr, () => settings, () => { });
+
+            var liveBadge = Assert.IsType<Button>(overlay.FindName("LiveBadge"));
+            var liveDot = Assert.IsAssignableFrom<UIElement>(overlay.FindName("LiveDot"));
+            var liveWave1 = Assert.IsAssignableFrom<UIElement>(overlay.FindName("LiveWave1"));
+            var liveBufferSpinner = Assert.IsAssignableFrom<UIElement>(overlay.FindName("LiveBufferSpinner"));
+
+            // Live at edge -> red pill + broadcast waves
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.Zero,
+                false, true, false, false, [], 0, IsBuffering: false, IsBehindLive: false));
+            Assert.Equal(Visibility.Visible, liveBadge.Visibility);
+            Assert.Equal("Reload Live", liveBadge.ToolTip);
+            Assert.Equal(Visibility.Visible, liveDot.Visibility);
+            Assert.Equal(Visibility.Visible, liveWave1.Visibility);
+            Assert.Equal(Visibility.Collapsed, liveBufferSpinner.Visibility);
+
+            // Behind live (after pause) -> jump to live prompt, waves stopped
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.Zero,
+                false, true, false, false, [], 0, IsBuffering: false, IsBehindLive: true));
+            Assert.Equal("Jump to Live", liveBadge.ToolTip);
+            Assert.Equal(Visibility.Visible, liveDot.Visibility);
+            Assert.Equal(Visibility.Collapsed, liveWave1.Visibility);
+            Assert.Equal(Visibility.Collapsed, liveBufferSpinner.Visibility);
+
+            // Buffering live -> spinner visible, dot and waves hidden
+            overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                true, false, false, 1.0, TimeSpan.Zero, TimeSpan.Zero,
+                false, true, false, false, [], 0, IsBuffering: true, IsBehindLive: false));
+            Assert.Equal("Buffering Live", liveBadge.ToolTip);
+            Assert.Equal(Visibility.Visible, liveBufferSpinner.Visibility);
+            Assert.Equal(Visibility.Collapsed, liveDot.Visibility);
+            Assert.Equal(Visibility.Collapsed, liveWave1.Visibility);
+        });
+    }
+
+    [Fact]
+    public void BackdropManager_JumpToOnlineVideoLive_ReturnsFalseWhenNotPlayingLiveStream()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                OnlineVideoUrl = "https://example.com/vod"
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            Assert.False(mgr.JumpToOnlineVideoLive());
+            OnlineVideoPlaybackState state = mgr.GetOnlineVideoPlaybackState();
+            Assert.False(state.IsBuffering);
+            Assert.False(state.IsBehindLive);
+        });
+    }
 }
