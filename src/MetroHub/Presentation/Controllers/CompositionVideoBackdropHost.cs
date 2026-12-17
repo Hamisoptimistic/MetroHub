@@ -95,6 +95,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     public bool IsActive => _isActive && !_isDisposed;
     public string? CurrentVideoPath { get; private set; }
     public TimeSpan LastPlaybackPosition { get; private set; }
+    public uint LastNaturalWidth { get; private set; }
+    public uint LastNaturalHeight { get; private set; }
+    public string LastDurationText { get; private set; } = string.Empty;
+    public bool LastCanSeek { get; private set; }
+    public double LastOpenElapsedMs { get; private set; }
     public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
     public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
     public TimeSpan NaturalDuration => _mediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
@@ -138,7 +143,6 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _isPausedByHost = startPaused;
                 UpdateVisualLayout(updateSurfaceSize: true);
                 SyncPlacementAndVisibility();
-                VideoWallpaperLog.Info("CompHost", "Reuse", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}");
                 return true;
             }
 
@@ -179,13 +183,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             UpdateVisualLayout(updateSurfaceSize: true);
             SyncPlacementAndVisibility();
 
-            IntPtr ownerHwnd = GetOwnerHwnd();
-            IntPtr backdropHwnd = GetBackdropHwnd();
-            bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
-            bool backdropVisible = backdropHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(backdropHwnd);
-            MediaPlaybackState state = _mediaPlayer?.PlaybackSession.PlaybackState ?? MediaPlaybackState.None;
             ArmOpenWatchdog(_loadGeneration, path);
-            VideoWallpaperLog.Info("CompHost", "Open", $"c{_loadGeneration}  rect={_pixelWidth}x{_pixelHeight}  ownerVis={ownerVisible}  backdropVis={backdropVisible}  state={state}  dim={_dimOpacity:0.00}  parallax={_parallaxEnabled}");
             return true;
         }
         catch (Exception ex)
@@ -704,7 +702,6 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             CancelOpenWatchdog();
             if (_isDisposed || !_isActive || gen != _loadGeneration || _videoVisual == null || _compositor == null)
             {
-                VideoWallpaperLog.Info("Playback", "Ignored", $"c{gen} MediaOpened ignored (disposed={_isDisposed}  active={_isActive}  currentGen={_loadGeneration})");
                 return;
             }
 
@@ -723,7 +720,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             fadeIn.InsertKeyFrame(0f, 0f);
             fadeIn.InsertKeyFrame(1f, 1f);
             _videoVisual.StartAnimation("Opacity", fadeIn);
-            VideoWallpaperLog.Info("Playback", "Opened", $"{naturalW}x{naturalH}  surface={_lastSurfaceSize.Width:0}x{_lastSurfaceSize.Height:0}  dur={durText}  seek={canSeek}  {elapsedMs:0}ms");
+            LastNaturalWidth = naturalW;
+            LastNaturalHeight = naturalH;
+            LastDurationText = durText;
+            LastCanSeek = canSeek;
+            LastOpenElapsedMs = elapsedMs;
             VideoOpened?.Invoke();
         }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerOpened");
     }
@@ -731,7 +732,6 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private void OnBufferingStarted(MediaPlaybackSession sender, object args)
     {
         Interlocked.Exchange(ref _bufferingStartedTimestamp, Stopwatch.GetTimestamp());
-        VideoWallpaperLog.Warn("Playback", "Buffer", $"c{_loadGeneration} stalled (progress={sender.BufferingProgress * 100:0}%)");
         int gen = _loadGeneration;
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
@@ -746,7 +746,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     {
         long startedAt = Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
         double stallMs = startedAt > 0 ? Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds : 0.0;
-        VideoWallpaperLog.Info("Playback", "Buffer", $"c{_loadGeneration} resumed after {stallMs:0}ms");
+        if (stallMs >= 250.0)
+        {
+            VideoWallpaperLog.Warn("Playback", "Stall", $"Buffered for {stallMs:0} ms");
+        }
         int gen = _loadGeneration;
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {

@@ -145,8 +145,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         try
         {
             int maxHeight = BackdropCatalog.NormalizeOnlineVideoHeight(_settingsService.Current.OnlineVideoMaxHeight);
-            VideoWallpaperLog.Section($"Dialog Search #{sid} (OnlineVideo)");
-            VideoWallpaperLog.Info("UI", "Search", $"url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}  maxHeight={maxHeight}");
 
             OnlineVideoResolution resolved = await _onlineVideoResolver(trimmedUrl, maxHeight, null, ct)
                 .ConfigureAwait(true);
@@ -242,8 +240,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         InputUrl = string.Empty;
         ErrorText = string.Empty;
 
-        VideoWallpaperLog.Info("UI", "Added", $"title=\"{newHistoryItem.Title}\"  backdropChanged={backdropChanged}");
-
         _settingsService.NotifyChanged(backdropChanged
             ? nameof(AppSettings.BackdropType)
             : nameof(AppSettings.OnlineVideoUrl));
@@ -271,9 +267,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         current.OnlineVideoUrl = card.Url;
         current.BackdropType = "OnlineVideo";
         UpdateActiveMarkers(card.Url);
-
-        VideoWallpaperLog.Section("History Select (OnlineVideo)");
-        VideoWallpaperLog.Info("UI", "History", $"url={VideoWallpaperLog.SummarizeUrl(card.Url)}  backdropChanged={backdropChanged}");
 
         _settingsService.NotifyChanged(backdropChanged
             ? nameof(AppSettings.BackdropType)

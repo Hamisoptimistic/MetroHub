@@ -93,7 +93,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
         OnlineVideoResolution? resolved1080 = OnlineVideoResolver.ParseYtDlpJson(vodJson, "youtube.com", maxHeight: 1080, caps);
         Assert.NotNull(resolved1080);
         Assert.Equal("Tokyo Night — 雨 · Lo-Fi", resolved1080.Title);
-        Assert.Equal("https://v.example.com/1080_60.mp4", resolved1080.StreamUrl);
+        Assert.Equal("https://v.example.com/1080_60_webm.webm", resolved1080.StreamUrl);
         Assert.Equal("https://a.example.com/audio.m4a", resolved1080.AudioStreamUrl);
         Assert.Equal("https://i.ytimg.com/vi/abc/hqdefault.jpg", resolved1080.ThumbnailUrl);
         Assert.Equal("3:45", resolved1080.Duration);
@@ -748,9 +748,11 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
-    public void ParseYtDlpJson_BilibiliDash_PicksAvc1AndM4a_MergesSanitizesHeaders_AndDetectsHeaderProxy()
+    public void ParseYtDlpJson_BilibiliDash_FollowsAv1HevcAvc1Hierarchy_AndSanitizesHeaders()
     {
         var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        var noAv1Caps = new HardwareVideoCapabilities(false, true, true, true, true, true, true);
+        var noHevcCaps = new HardwareVideoCapabilities(false, false, false, false, true, true, true);
 
         const string bilibiliDashJson = """
             {
@@ -816,12 +818,23 @@ public sealed class OnlineVideoResolverTests : IDisposable
             }
             """;
 
-        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(bilibiliDashJson, "bilibili.com", maxHeight: 1080, caps);
+        OnlineVideoResolution? resolvedAv1 = OnlineVideoResolver.ParseYtDlpJson(bilibiliDashJson, "bilibili.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolvedAv1);
+        Assert.Equal("https://cdn.bilivideo.com/1080_av01.mp4", resolvedAv1.StreamUrl);
+        Assert.Equal("https://cdn.bilivideo.com/audio.m4s", resolvedAv1.AudioStreamUrl);
+
+        OnlineVideoResolution? resolvedHevc = OnlineVideoResolver.ParseYtDlpJson(bilibiliDashJson, "bilibili.com", maxHeight: 1080, noAv1Caps);
+        Assert.NotNull(resolvedHevc);
+        Assert.Equal("https://cdn.bilivideo.com/1080_hev1.mp4", resolvedHevc.StreamUrl);
+        Assert.Equal("https://cdn.bilivideo.com/audio.m4s", resolvedHevc.AudioStreamUrl);
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(bilibiliDashJson, "bilibili.com", maxHeight: 1080, noHevcCaps);
         Assert.NotNull(resolved);
         Assert.Equal("https://cdn.bilivideo.com/1080_avc1.mp4", resolved.StreamUrl);
         Assert.Equal("mp4", resolved.FileExtension);
         Assert.Equal("https://cdn.bilivideo.com/audio.m4s", resolved.AudioStreamUrl);
         Assert.Equal("m4a", resolved.AudioFileExtension);
+        Assert.Equal("Split M4A (mp4a.40.2), 192 kbps", resolved.AudioMeta);
 
         Assert.NotNull(resolved.HttpHeaders);
         Assert.Equal("Mozilla/5.0", resolved.HttpHeaders["User-Agent"]);

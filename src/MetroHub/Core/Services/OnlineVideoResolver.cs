@@ -23,7 +23,9 @@ public sealed record ResolvedVideoQuality(
     bool UsesSplitAudio,
     string? StreamMeta = null,
     IReadOnlyDictionary<string, string>? HttpHeaders = null,
-    string? FileExtension = null);
+    string? FileExtension = null,
+    string? CodecShort = null,
+    string? VideoSummary = null);
 
 public sealed record OnlineVideoResolution(
     string StreamUrl,
@@ -39,7 +41,9 @@ public sealed record OnlineVideoResolution(
     IReadOnlyDictionary<string, string>? HttpHeaders = null,
     string? FileExtension = null,
     IReadOnlyDictionary<string, string>? AudioHttpHeaders = null,
-    string? AudioFileExtension = null);
+    string? AudioFileExtension = null,
+    string? AudioMeta = null,
+    string? VideoSummary = null);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -128,7 +132,6 @@ public sealed class OnlineVideoResolver
         int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
         if (_cache.TryGetValue(trimmedUrl, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
         {
-            VideoWallpaperLog.Info("Resolve", "Cache", $"r{rid}  HIT ({normalizedHeight}p)  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
             return cached.Package.ToResolution(normalizedHeight);
         }
 
@@ -136,7 +139,6 @@ public sealed class OnlineVideoResolver
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke("Loading...");
 
-        VideoWallpaperLog.Info("Resolve", "yt-dlp", $"r{rid}  started (height={normalizedHeight})  url={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
         var sw = Stopwatch.StartNew();
         ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl);
         int exitCode;
@@ -178,13 +180,6 @@ public sealed class OnlineVideoResolver
         }
 
         OnlineVideoResolution resolved = package.ToResolution(normalizedHeight);
-        VideoWallpaperLog.Info(
-            "Resolve",
-            "OK",
-            $"r{rid}  {sw.ElapsedMilliseconds}ms  title=\"{resolved.Title}\"",
-            $"stream={VideoWallpaperLog.SummarizeUrl(resolved.StreamUrl)}",
-            $"tiers={package.Qualities.Count}",
-            resolved.StreamMeta is not null ? $"meta={resolved.StreamMeta}" : null);
         _cache[trimmedUrl] = new CacheEntry(package, DateTime.UtcNow.Add(CacheTtl));
         return resolved;
     }
@@ -547,6 +542,7 @@ public sealed class OnlineVideoResolver
         string? AudioStreamUrl,
         IReadOnlyDictionary<string, string>? AudioHttpHeaders,
         string? AudioFileExtension,
+        string? SplitAudioMeta,
         IReadOnlyList<ResolvedVideoQuality> Qualities)
     {
         public OnlineVideoResolution ToResolution(int normalizedMaxHeight)
@@ -560,6 +556,10 @@ public sealed class OnlineVideoResolver
                     break;
                 }
             }
+
+            string? audioMeta = selected.UsesSplitAudio
+                ? SplitAudioMeta
+                : FormatMuxedAudioMeta(selected.StreamMeta);
 
             return new OnlineVideoResolution(
                 selected.StreamUrl,
@@ -575,7 +575,9 @@ public sealed class OnlineVideoResolver
                 selected.HttpHeaders,
                 selected.FileExtension,
                 selected.UsesSplitAudio ? AudioHttpHeaders : null,
-                selected.UsesSplitAudio ? AudioFileExtension : null);
+                selected.UsesSplitAudio ? AudioFileExtension : null,
+                audioMeta,
+                selected.VideoSummary);
         }
     }
 
@@ -635,6 +637,7 @@ public sealed class OnlineVideoResolver
             var videoCandidates = new List<VideoCandidate>();
             string? bestAudioUrl = null;
             string? bestAudioExt = null;
+            string? bestAudioCodec = null;
             IReadOnlyDictionary<string, string>? bestAudioHeaders = null;
             int bestAudioRank = -1;
             double bestAudioBitrate = -1;
@@ -657,6 +660,7 @@ public sealed class OnlineVideoResolver
                             videoCandidates,
                             ref bestAudioUrl,
                             ref bestAudioExt,
+                            ref bestAudioCodec,
                             ref bestAudioHeaders,
                             ref bestAudioRank,
                             ref bestAudioBitrate);
@@ -673,6 +677,7 @@ public sealed class OnlineVideoResolver
                     videoCandidates,
                     ref bestAudioUrl,
                     ref bestAudioExt,
+                    ref bestAudioCodec,
                     ref bestAudioHeaders,
                     ref bestAudioRank,
                     ref bestAudioBitrate);
@@ -730,6 +735,7 @@ public sealed class OnlineVideoResolver
             foreach (VideoCandidate c in selectedTiers)
             {
                 string label = BackdropCatalog.FormatOnlineVideoQualityLabel(c.Height);
+                string codecShort = FormatCodecShort(c.Vcodec);
                 qualities.Add(new ResolvedVideoQuality(
                     c.Height,
                     label,
@@ -737,8 +743,14 @@ public sealed class OnlineVideoResolver
                     usesSplitAudio,
                     FormatStreamMeta(c, isLive),
                     c.HttpHeaders,
-                    string.IsNullOrEmpty(c.Ext) ? null : c.Ext));
+                    string.IsNullOrEmpty(c.Ext) ? null : c.Ext,
+                    codecShort,
+                    FormatVideoSummary(c, codecShort)));
             }
+
+            string? splitAudioMeta = usesSplitAudio
+                ? FormatSplitAudioMeta(effectiveAudioExt, bestAudioCodec, bestAudioBitrate)
+                : null;
 
             return new ParsedVideoPackage(
                 title,
@@ -749,6 +761,7 @@ public sealed class OnlineVideoResolver
                 effectiveAudioUrl,
                 effectiveAudioHeaders,
                 effectiveAudioExt,
+                splitAudioMeta,
                 qualities);
         }
     }
@@ -761,6 +774,7 @@ public sealed class OnlineVideoResolver
         List<VideoCandidate> videoCandidates,
         ref string? bestAudioUrl,
         ref string? bestAudioExt,
+        ref string? bestAudioCodec,
         ref IReadOnlyDictionary<string, string>? bestAudioHeaders,
         ref int bestAudioRank,
         ref double bestAudioBitrate)
@@ -819,6 +833,7 @@ public sealed class OnlineVideoResolver
                     bestAudioBitrate = audioBitrate;
                     bestAudioUrl = validUrl;
                     bestAudioExt = string.IsNullOrEmpty(ext) ? null : ext;
+                    bestAudioCodec = acodec;
                     bestAudioHeaders = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
                 }
             }
@@ -1030,10 +1045,10 @@ public sealed class OnlineVideoResolver
         int fpsCmp = a.Fps.CompareTo(b.Fps);
         if (fpsCmp != 0) return fpsCmp > 0;
 
-        if (a.IsMp4OrM3u8 != b.IsMp4OrM3u8) return a.IsMp4OrM3u8;
-
         int codecCmp = GetCodecRank(a.Vcodec).CompareTo(GetCodecRank(b.Vcodec));
         if (codecCmp != 0) return codecCmp > 0;
+
+        if (a.IsMp4OrM3u8 != b.IsMp4OrM3u8) return a.IsMp4OrM3u8;
 
         return a.Bitrate > b.Bitrate;
     }
@@ -1041,14 +1056,14 @@ public sealed class OnlineVideoResolver
     private static int GetCodecRank(string? vcodec)
     {
         if (string.IsNullOrEmpty(vcodec)) return 0;
-        if (vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
-            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return 4;
+        if (vcodec.StartsWith("av01", StringComparison.OrdinalIgnoreCase)) return 4;
         if (vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
             vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
             vcodec.StartsWith("hevc", StringComparison.OrdinalIgnoreCase)) return 3;
         if (vcodec.StartsWith("vp9", StringComparison.OrdinalIgnoreCase) ||
             vcodec.StartsWith("vp09", StringComparison.OrdinalIgnoreCase)) return 2;
-        if (vcodec.StartsWith("av01", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return 1;
         return 0;
     }
 
@@ -1089,6 +1104,53 @@ public sealed class OnlineVideoResolver
         return string.Create(
             CultureInfo.InvariantCulture,
             $"vcodec={vcodec} acodec={acodec} proto={proto} ext={ext} live={isLive}");
+    }
+
+    private static string FormatCodecShort(string? vcodec)
+    {
+        if (string.IsNullOrWhiteSpace(vcodec)) return string.Empty;
+        if (vcodec.StartsWith("av01", StringComparison.OrdinalIgnoreCase)) return "av1";
+        if (vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("hevc", StringComparison.OrdinalIgnoreCase)) return "hevc";
+        if (vcodec.StartsWith("vp9", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("vp09", StringComparison.OrdinalIgnoreCase)) return "vp9";
+        if (vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return "h264";
+        return vcodec;
+    }
+
+    private static string FormatVideoSummary(in VideoCandidate c, string codecShort)
+    {
+        int w = c.Width > 0 ? c.Width : (c.Height > 0 ? (int)Math.Round(c.Height * 16.0 / 9.0) : 0);
+        string res = c.Height > 0 ? (c.Fps > 0 ? $"{w}x{c.Height} @ {Math.Round(c.Fps)}fps" : $"{w}x{c.Height}") : "Unknown";
+        string codecName = codecShort switch { "av1" => "AV1", "hevc" => "HEVC", "vp9" => "VP9", "h264" => "H.264", _ => c.Vcodec ?? "Unknown" };
+        string codec = !string.IsNullOrEmpty(c.Vcodec) && !string.Equals(codecName, c.Vcodec, StringComparison.OrdinalIgnoreCase) ? $"{codecName} ({c.Vcodec})" : codecName;
+        string proto = c.IsHls ? "HLS (m3u8)" : (string.IsNullOrEmpty(c.Protocol) ? "https" : c.Protocol);
+        return string.IsNullOrEmpty(c.Ext) ? $"{res}, {codec}, {proto}" : $"{res}, {codec}, {c.Ext}, {proto}";
+    }
+
+    private static string FormatSplitAudioMeta(string? ext, string? acodec, double bitrateKbps)
+    {
+        string container = string.IsNullOrWhiteSpace(ext) ? "Audio" : ext.Trim().ToUpperInvariant();
+        string codecPart = string.IsNullOrWhiteSpace(acodec) ? string.Empty : $" ({acodec})";
+        return bitrateKbps > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"Split {container}{codecPart}, {Math.Round(bitrateKbps)} kbps")
+            : $"Split {container}{codecPart}";
+    }
+
+    private static string? FormatMuxedAudioMeta(string? streamMeta)
+    {
+        if (string.IsNullOrWhiteSpace(streamMeta)) return null;
+        foreach (string token in streamMeta.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!token.StartsWith("acodec=", StringComparison.OrdinalIgnoreCase)) continue;
+            string acodec = token[7..];
+            return string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase)
+                ? "None"
+                : $"Muxed ({acodec})";
+        }
+        return null;
     }
 
     private static string? FormatDuration(double seconds)

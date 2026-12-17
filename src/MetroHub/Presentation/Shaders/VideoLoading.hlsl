@@ -1,5 +1,4 @@
-#include "ShaderDim.inc.hlsl"
-// VideoLoading (16-Dot Kinetic SDF Overlay for 180x180 ShaderHost)
+// VideoLoading (16-Dot Kinetic SDF Overlay for 360x360 supersampled ShaderHost)
 
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);      // X=Time, Y=AspectRatio
@@ -11,7 +10,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 {
     float2 p = (uv - 0.5) * 1.25;
     float baseRadius = 0.042;
-    float feather = 0.015;
+    float feather = 0.003;
 
     float3 dotRgb = float3(0.0, 0.0, 0.0);
     float dotAlpha = 0.0;
@@ -29,13 +28,13 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         {
             float r = baseRadius * rScale;
             float d = length(p - dotData.xy);
-            float m = (1.0 - smoothstep(r - feather, r + feather, d)) * a;
+            float m = saturate((1.0 - smoothstep(r - feather, r + feather, d)) * a);
 
-            float g = saturate(1.0 - d * 2.8);
-            haloGlow += g * g * g * a * (0.045 + 0.055 * acc);
+            float g = saturate(1.0 - d * 5.0);
+            haloGlow += g * g * g * a * (0.015 + 0.025 * acc);
 
             float3 ink = lerp(float3(0.95, 0.96, 0.99), AtmosphereColor.rgb, acc);
-            dotRgb = lerp(dotRgb, ink, saturate(m));
+            dotRgb = dotRgb * (1.0 - m) + ink * m;
             dotAlpha = saturate(dotAlpha + m * (1.0 - dotAlpha));
         }
     }
@@ -47,8 +46,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float haloA = saturate(haloGlow) * edgeFade;
     float dotA = dotAlpha * edgeFade;
 
-    float3 premulRgb = haloTint * haloA * (1.0 - dotA) + dotRgb * dotA;
+    float3 premulRgb = haloTint * haloA * (1.0 - dotA) + dotRgb * edgeFade;
     float finalA = saturate(dotA + haloA * (1.0 - dotA));
-    float dim = saturate(DimState.x);
-    return float4(premulRgb * dim, finalA * dim);
+    return float4(premulRgb, finalA);
 }

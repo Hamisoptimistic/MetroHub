@@ -282,7 +282,11 @@ internal sealed class VideoBackdropAudioSync : IDisposable
                 {
                     _lastDriftCorrectionUtc = utcNow;
                 }
-                VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={(videoPos - audioPos).TotalMilliseconds:0}ms  pos={videoPos:mm\\:ss\\.fff}");
+                double driftMs = (videoPos - audioPos).TotalMilliseconds;
+                if (Math.Abs(driftMs) >= 500.0)
+                {
+                    VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={driftMs:0}ms, pos={videoPos:mm\\:ss\\.fff}");
+                }
             }
             return;
         }
@@ -294,7 +298,6 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             {
                 _lastDriftCorrectionUtc = utcNow;
             }
-            VideoWallpaperLog.Info("AudioSync", "DriftRate", $"rate={correction.PlaybackRate:0.00}  drift={(videoPos - audioPos).TotalMilliseconds:0}ms");
         }
     }
 
@@ -383,8 +386,6 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             {
                 WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
             }
-
-            VideoWallpaperLog.Info("AudioSync", "Open", $"a{gen}  source={VideoWallpaperLog.SummarizeUrl(_audioUrl)}");
         }
         catch (Exception ex)
         {
@@ -515,13 +516,11 @@ internal sealed class VideoBackdropAudioSync : IDisposable
                 }
             }
 
-            VideoWallpaperLog.Info("AudioSync", "Opened", $"a{gen}  seek={_audioPlayer.PlaybackSession.CanSeek}");
             SyncPlaybackState();
         }).FireAndForget("VideoBackdropAudioSync.OnAudioMediaOpened");
     }
 
-    private void OnAudioMediaEnded(MediaPlayer sender, object args) =>
-        VideoWallpaperLog.Info("AudioSync", "Ended", $"a{Volatile.Read(ref _generation)}");
+    private void OnAudioMediaEnded(MediaPlayer sender, object args) { }
 
     internal static string FormatMediaFailedMessage(MediaPlayerError error, string? errorMessage, Exception? extendedError)
     {

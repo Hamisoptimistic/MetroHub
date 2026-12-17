@@ -439,4 +439,32 @@ public class VideoWallpaperTests
         Assert.Contains("Resolve    OK       " + marker, content);
         Assert.Contains(new string(' ', 38) + "meta=vcodec=avc1", content);
     }
+
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=cXikkEWoS5o", "YouTube (cXikkEWoS5o)")]
+    [InlineData("https://www.bilibili.com/en/video/BV1wAtN69EU8?spm_id_from=333", "Bilibili (BV1wAtN69EU8)")]
+    [InlineData("https://www.twitch.tv/vsnz", "Twitch (vsnz)")]
+    [InlineData(@"C:\Videos\loop.mp4", "Local (loop.mp4)")]
+    public void VideoWallpaperLog_FormatSourceLabel_FormatsKnownSources(string input, string expected)
+    {
+        Assert.Equal(expected, VideoWallpaperLog.FormatSourceLabel(input));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_Card_WritesAlignedFieldsAndSkipsEmptyValues()
+    {
+        string marker = "card_" + Guid.NewGuid().ToString("N");
+        VideoWallpaperLog.Card(
+            "Playing (2K · YouTube)",
+            ("Title", marker),
+            ("Playing", "2560x1440 @ 60fps, VP9 (vp9), webm, https"),
+            ("Skipped", null),
+            ("Audio", "Split M4A (mp4a.40.2), 128 kbps, Volume 64%"));
+        VideoWallpaperLog.Shutdown();
+
+        string content = File.ReadAllText(VideoWallpaperLog.LogFilePath);
+        Assert.Contains("  Title     : " + marker, content);
+        Assert.Contains("  Playing   : 2560x1440 @ 60fps, VP9 (vp9), webm, https", content);
+        Assert.DoesNotContain("Skipped", content);
+    }
 }

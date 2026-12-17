@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,6 +61,14 @@ internal enum OnlineVideoRetryAction
 public sealed class BackdropManager : IDisposable
 {
     private static readonly SolidColorBrush FallbackDarkBrush = ThemeTokens.CreateFrozenBrush(Color.FromArgb(0xEE, 0x10, 0x10, 0x14));
+    private static readonly ScaleTransform LoadingSupersampleTransform = CreateFrozenLoadingTransform();
+
+    private static ScaleTransform CreateFrozenLoadingTransform()
+    {
+        var transform = new ScaleTransform(0.5, 0.5);
+        transform.Freeze();
+        return transform;
+    }
 
     private static SolidColorBrush CreateAcrylicTintBrush(double opacity)
     {
@@ -123,6 +132,7 @@ public sealed class BackdropManager : IDisposable
     private string? _pendingRestoreUrl;
     private TimeSpan? _pendingRestorePosition;
     private bool _pendingRestorePaused;
+    private (string Header, string SourceUrl, OnlineVideoResolution? Resolved, bool AudioReused, long ResolveMs)? _pendingVideoLog;
 
     /// <summary>
     /// TEMPORARY: whether the static wallpaper layer is baked into a GPU texture right now.
@@ -823,6 +833,13 @@ public sealed class BackdropManager : IDisposable
             Safe.TryIgnore(() => _wallpaperVideo?.Pause(), "BackdropManager.NotifyWpfVideoOpened");
         }
         _audioSync?.NotifyVideoOpened();
+        uint w = (uint)Math.Max(0, _wallpaperVideo?.NaturalVideoWidth ?? 0);
+        uint h = (uint)Math.Max(0, _wallpaperVideo?.NaturalVideoHeight ?? 0);
+        string dur = _wallpaperVideo?.NaturalDuration is { HasTimeSpan: true } nd
+            ? nd.TimeSpan.ToString(nd.TimeSpan.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture)
+            : "live";
+        bool canSeek = _wallpaperVideo?.NaturalDuration.HasTimeSpan ?? false;
+        EmitPendingPlaybackCard("WpfMediaElement", w, h, dur, canSeek, 0);
         OnlineVideoStateChanged?.Invoke();
     }
 
@@ -1051,11 +1068,11 @@ public sealed class BackdropManager : IDisposable
                 {
                     StartOnlineVideoLoadingShader();
                     int requestedHeight = _forceOnlineVideo1080Fallback ? 1080 : settings.OnlineVideoMaxHeight;
-                    VideoWallpaperLog.Section($"Backdrop Load (g{currentGen} · OnlineVideo)");
-                    VideoWallpaperLog.Info("Backdrop", "Start", $"url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}  quality={requestedHeight}p  overlay={settings.WallpaperOverlayEffect}");
+                    var resolveSw = System.Diagnostics.Stopwatch.StartNew();
                     OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
                         .ResolveAsync(settings.OnlineVideoUrl, requestedHeight, null, ct)
                         .ConfigureAwait(true);
+                    long resolveElapsedMs = resolveSw.ElapsedMilliseconds;
 
                     if (ct.IsCancellationRequested || currentGen != _wallpaperLoadGeneration)
                     {
@@ -1078,6 +1095,9 @@ public sealed class BackdropManager : IDisposable
                     });
                     _currentVideoQualities = resolved.Qualities ?? [];
                     _activeQualityHeight = ResolveActiveQualityHeight(resolved);
+                    string site = VideoWallpaperLog.FormatSourceLabel(settings.OnlineVideoUrl).Split(' ')[0];
+                    string tag = resolved.IsLive ? "Live" : BackdropCatalog.FormatOnlineVideoQualityLabel(_activeQualityHeight);
+                    _pendingVideoLog = ($"Playing ({tag} · {site})", settings.OnlineVideoUrl, resolved, false, resolveElapsedMs);
                     videoSource = resolved.StreamUrl;
                     videoIsLive = resolved.IsLive;
                     audioSource = resolved.AudioStreamUrl;
@@ -1594,6 +1614,7 @@ public sealed class BackdropManager : IDisposable
             _shaderHost.Opacity = 1.0;
             _shaderHost.Width = double.NaN;
             _shaderHost.Height = double.NaN;
+            _shaderHost.LayoutTransform = Transform.Identity;
             _shaderHost.HorizontalAlignment = HorizontalAlignment.Stretch;
             _shaderHost.VerticalAlignment = VerticalAlignment.Stretch;
             Panel.SetZIndex(_shaderHost, 0);
@@ -1985,11 +2006,7 @@ public sealed class BackdropManager : IDisposable
 
         if (!isOnlineVideo)
         {
-            VideoWallpaperLog.Section("Backdrop Load (Local Video)");
-            string fileMeta = File.Exists(videoSource)
-                ? $"  size={(new FileInfo(videoSource).Length / (1024.0 * 1024.0)):0.1}MB  ext={Path.GetExtension(videoSource)}"
-                : string.Empty;
-            VideoWallpaperLog.Info("Backdrop", "Local", $"file={VideoWallpaperLog.SummarizeUrl(videoSource)}{fileMeta}");
+            _pendingVideoLog = ("Playing (Local Video)", videoSource, null, false, 0);
         }
 
         bool keepLoadingShader = isOnlineVideo && _shaderDriver.ActiveEffect is { ShaderName: "VideoLoading" };
@@ -2019,7 +2036,6 @@ public sealed class BackdropManager : IDisposable
             DisposeProxyLease(obsoleteAudioLease);
             SyncDriftHeartbeatSubscription();
             OnlineVideoStateChanged?.Invoke();
-            VideoWallpaperLog.Info("Route", "Active", "host=Composition");
             return true;
         }
         if (keepLoadingShader)
@@ -2216,8 +2232,40 @@ public sealed class BackdropManager : IDisposable
     {
         ApplyPendingOnlineVideoRestore(isComposition: true);
         _audioSync?.NotifyVideoOpened();
+        if (_compositionVideoHost is { } host)
+        {
+            EmitPendingPlaybackCard(
+                "Composition",
+                host.LastNaturalWidth,
+                host.LastNaturalHeight,
+                host.LastDurationText,
+                host.LastCanSeek,
+                host.LastOpenElapsedMs);
+        }
         FadeOutVideoLoadingShader();
         OnlineVideoStateChanged?.Invoke();
+    }
+
+    private void EmitPendingPlaybackCard(string hostName, uint naturalW, uint naturalH, string durText, bool canSeek, double openMs)
+    {
+        if (_pendingVideoLog is not { } p) return;
+        _pendingVideoLog = null;
+        string vol = _isOnlineVideoMuted ? "Muted" : string.Create(CultureInfo.InvariantCulture, $"Volume {Math.Round(_onlineVideoVolume * 100)}%");
+        string open = openMs > 0 ? string.Create(CultureInfo.InvariantCulture, $", {openMs:0} ms open") : string.Empty;
+
+        if (p.Resolved is { } r)
+        {
+            string src = VideoWallpaperLog.FormatSourceLabel(p.SourceUrl);
+            string source = p.ResolveMs >= 100 ? string.Create(CultureInfo.InvariantCulture, $"{src}, yt-dlp {p.ResolveMs / 1000.0:0.0}s") : $"{src}, Cache Hit";
+            string audio = string.IsNullOrWhiteSpace(r.AudioMeta) || r.AudioMeta == "None" ? "None" : $"{r.AudioMeta}, {vol}{(p.AudioReused ? " (reused)" : string.Empty)}";
+            string? available = r.Qualities is { Count: > 0 } ? string.Join(", ", System.Linq.Enumerable.Select(r.Qualities, q => $"{q.Label}{(string.IsNullOrEmpty(q.CodecShort) ? string.Empty : $" ({q.CodecShort})")}{(q.Height == _activeQualityHeight ? " [active]" : string.Empty)}")) : null;
+            string playback = r.IsLive ? $"{hostName}{open}, Live" : $"{hostName}{open}, {(canSeek ? "Seekable" : "Non-seekable")}, Duration {durText}";
+            VideoWallpaperLog.Card(p.Header, ("Title", r.Title), ("Source", source), ("Playing", r.VideoSummary ?? $"{naturalW}x{naturalH}"), ("Audio", audio), ("Available", available), ("Playback", playback));
+            return;
+        }
+
+        string size = File.Exists(p.SourceUrl) ? string.Create(CultureInfo.InvariantCulture, $", {new FileInfo(p.SourceUrl).Length / (1024.0 * 1024.0):0.1} MB") : string.Empty;
+        VideoWallpaperLog.Card(p.Header, ("Title", Path.GetFileName(p.SourceUrl)), ("Source", $"{p.SourceUrl}{size}"), ("Playing", naturalW > 0 ? $"{naturalW}x{naturalH}" : null), ("Audio", vol), ("Playback", $"{hostName}{open}, {(canSeek ? "Seekable" : "Non-seekable")}, Duration {durText}"));
     }
 
     private void StartOnlineVideoLoadingShader()
@@ -2237,8 +2285,9 @@ public sealed class BackdropManager : IDisposable
         if (_customWallpaperHost is Panel hostPanel) hostPanel.Background = FallbackDarkBrush;
         _customWallpaperHost.Visibility = Visibility.Visible;
 
-        _shaderHost.Width = 180;
-        _shaderHost.Height = 180;
+        _shaderHost.Width = 360;
+        _shaderHost.Height = 360;
+        _shaderHost.LayoutTransform = LoadingSupersampleTransform;
         _shaderHost.HorizontalAlignment = HorizontalAlignment.Center;
         _shaderHost.VerticalAlignment = VerticalAlignment.Center;
         Panel.SetZIndex(_shaderHost, 10);
@@ -2321,8 +2370,6 @@ public sealed class BackdropManager : IDisposable
 
         try
         {
-            VideoWallpaperLog.Section($"Backdrop HotSwap (g{currentGen} · OnlineVideo)");
-            VideoWallpaperLog.Info("Backdrop", "HotSwap", $"url={VideoWallpaperLog.SummarizeUrl(url)}  quality={targetHeight}p");
             OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
                 .ResolveAsync(url, targetHeight, null, ct)
                 .ConfigureAwait(true);
@@ -2356,7 +2403,7 @@ public sealed class BackdropManager : IDisposable
             {
                 _activeQualityHeight = nextHeight;
                 OnlineVideoStateChanged?.Invoke();
-                VideoWallpaperLog.Info("Backdrop", "HotSwap", $"same stream already active ({nextHeight}p)");
+                VideoWallpaperLog.Info("Backdrop", "Quality", $"Already playing {BackdropCatalog.FormatOnlineVideoQualityLabel(nextHeight)}");
                 return;
             }
 
@@ -2368,6 +2415,7 @@ public sealed class BackdropManager : IDisposable
                 : (hasPendingForUrl ? _pendingRestorePosition : null);
             bool wasPaused = _isVideoPausedByUser || (hasPendingForUrl && _pendingRestorePaused);
 
+            int prevHeight = _activeQualityHeight;
             _pendingRestoreUrl = url;
             _pendingRestorePosition = savedPos;
             _pendingRestorePaused = wasPaused;
@@ -2379,6 +2427,11 @@ public sealed class BackdropManager : IDisposable
             {
                 _audioSync.SetQualitySwapHold(true);
             }
+
+            string prevLabel = BackdropCatalog.FormatOnlineVideoQualityLabel(prevHeight);
+            string nextLabel = BackdropCatalog.FormatOnlineVideoQualityLabel(nextHeight);
+            string site = VideoWallpaperLog.FormatSourceLabel(url).Split(' ')[0];
+            _pendingVideoLog = ($"Quality Changed ({prevLabel} -> {nextLabel} · {site})", url, resolved, sameSplitAudio, 0);
 
             if (!ActivateVideoWallpaper(
                 resolved.StreamUrl,

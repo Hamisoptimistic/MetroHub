@@ -29,6 +29,43 @@ internal static class VideoWallpaperLog
         WriteRaw(header);
     }
 
+    public static void Card(string title, params (string Label, string? Value)[] fields)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return;
+        var sb = new StringBuilder(256).AppendFormat(
+            CultureInfo.InvariantCulture,
+            "{0}── {1:yyyy-MM-dd HH:mm:ss} · {2} ─────────────────────────────",
+            Environment.NewLine, DateTime.Now, title);
+        foreach ((string label, string? value) in fields)
+        {
+            if (!string.IsNullOrWhiteSpace(label) && !string.IsNullOrWhiteSpace(value))
+                sb.AppendLine().AppendFormat(CultureInfo.InvariantCulture, "  {0,-9} : {1}", label, value);
+        }
+        WriteRaw(sb.ToString());
+    }
+
+    public static string FormatSourceLabel(string? rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl?.Trim(), UriKind.Absolute, out Uri? uri)) return SummarizeUrl(rawUrl);
+        if (uri.IsFile) return $"Local ({System.IO.Path.GetFileName(uri.LocalPath)})";
+
+        string host = uri.Host.ToLowerInvariant();
+        string lastSeg = uri.AbsolutePath.Trim('/') is { Length: > 0 } p ? p.Split('/')[^1] : string.Empty;
+        if (host.EndsWith("youtube.com", StringComparison.Ordinal) || host.Equals("youtu.be", StringComparison.Ordinal))
+        {
+            string? v = Array.Find(uri.Query.TrimStart('?').Split('&'), static q => q.StartsWith("v=", StringComparison.OrdinalIgnoreCase))?[2..];
+            string id = !string.IsNullOrEmpty(v) ? Uri.UnescapeDataString(v) : lastSeg;
+            return string.IsNullOrEmpty(id) ? "YouTube" : $"YouTube ({id})";
+        }
+        if (host.EndsWith("bilibili.com", StringComparison.Ordinal) || host.Equals("b23.tv", StringComparison.Ordinal))
+            return string.IsNullOrEmpty(lastSeg) ? "Bilibili" : $"Bilibili ({lastSeg})";
+        if (host.EndsWith("twitch.tv", StringComparison.Ordinal))
+            return string.IsNullOrEmpty(lastSeg) ? "Twitch" : $"Twitch ({lastSeg})";
+        if (host.EndsWith("kick.com", StringComparison.Ordinal))
+            return string.IsNullOrEmpty(lastSeg) ? "Kick" : $"Kick ({lastSeg})";
+        return uri.Host;
+    }
+
     public static void Info(string stage, string action, string details, params string?[] extraLines) =>
         WriteEntry("INF", stage, action, details, ex: null, extraLines);
 
