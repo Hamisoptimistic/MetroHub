@@ -368,7 +368,7 @@ public class MediaControlOverlayTests
 
             var qualityButton = Assert.IsType<Button>(overlay.FindName("QualityButton"));
             var qualityText = Assert.IsType<TextBlock>(overlay.FindName("QualityButtonText"));
-            var menuPanel = Assert.IsType<StackPanel>(overlay.FindName("QualityMenuPanel"));
+            var qualityMenu = Assert.IsType<ContextMenu>(overlay.FindName("QualityMenu"));
 
             // Direct URL / empty variants -> Collapsed
             overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
@@ -407,15 +407,12 @@ public class MediaControlOverlayTests
                 true, false, false, false, multiVariants, 1080));
             Assert.Equal(Visibility.Visible, qualityButton.Visibility);
             Assert.Equal("1080p", qualityText.Text);
-            Assert.Equal(4, menuPanel.Children.Count);
+            Assert.Equal(4, qualityMenu.Items.Count);
 
-            for (int i = 0; i < menuPanel.Children.Count; i++)
+            for (int i = 0; i < qualityMenu.Items.Count; i++)
             {
-                var rowButton = Assert.IsType<Button>(menuPanel.Children[i]);
-                var rowGrid = Assert.IsType<Grid>(rowButton.Content);
-                var check = Assert.IsType<TextBlock>(rowGrid.Children[1]);
-                Visibility expectedCheck = (int)rowButton.Tag == 1080 ? Visibility.Visible : Visibility.Collapsed;
-                Assert.Equal(expectedCheck, check.Visibility);
+                var rowItem = Assert.IsType<MenuItem>(qualityMenu.Items[i]);
+                Assert.Equal((int)rowItem.Tag == 1080, rowItem.IsChecked);
             }
 
             // Switching active height to 2160 -> shows "4K"
@@ -474,31 +471,30 @@ public class MediaControlOverlayTests
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
 
                 var qualityButton = Assert.IsType<Button>(overlay.FindName("QualityButton"));
-                var qualityPopup = Assert.IsType<Popup>(overlay.FindName("QualityPopup"));
-                var menuPanel = Assert.IsType<StackPanel>(overlay.FindName("QualityMenuPanel"));
+                var qualityMenu = Assert.IsType<ContextMenu>(overlay.FindName("QualityMenu"));
 
                 int interactionCompletedCount = 0;
                 overlay.InteractionCompleted += () => interactionCompletedCount++;
 
                 qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.True(qualityPopup.IsOpen);
+                Assert.True(qualityMenu.IsOpen);
                 Assert.True(overlay.IsInteracting);
 
                 overlay.CloseMenus();
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.False(qualityPopup.IsOpen);
+                Assert.False(qualityMenu.IsOpen);
                 Assert.False(overlay.IsInteracting);
                 Assert.Equal(1, interactionCompletedCount);
 
                 qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.True(qualityPopup.IsOpen);
+                Assert.True(qualityMenu.IsOpen);
                 Assert.True(overlay.IsInteracting);
 
                 overlay.SetActive(false);
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.False(qualityPopup.IsOpen);
+                Assert.False(qualityMenu.IsOpen);
                 Assert.False(overlay.IsInteracting);
 
                 overlay.SetActive(true);
@@ -508,12 +504,12 @@ public class MediaControlOverlayTests
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 qualityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.True(qualityPopup.IsOpen);
+                Assert.True(qualityMenu.IsOpen);
 
-                var row1080 = Assert.IsType<Button>(menuPanel.Children[1]);
-                row1080.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var row1080 = Assert.IsType<MenuItem>(qualityMenu.Items[1]);
+                row1080.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                Assert.False(qualityPopup.IsOpen);
+                Assert.False(qualityMenu.IsOpen);
                 Assert.False(overlay.IsInteracting);
                 Assert.Equal(1080, settings.OnlineVideoMaxHeight);
             }

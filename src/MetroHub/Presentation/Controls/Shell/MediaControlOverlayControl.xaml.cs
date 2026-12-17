@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -18,7 +19,7 @@ namespace MetroHub.Presentation.Controls;
 /// </summary>
 public sealed partial class MediaControlOverlayControl : UserControl, IDisposable
 {
-    private const long QualityPopupReopenGuardMs = 250;
+    private const long QualityMenuReopenGuardMs = 250;
 
     private BackdropManager? _backdropManager;
     private Func<AppSettings>? _settingsProvider;
@@ -32,7 +33,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private bool _isQualityMenuOpen;
     private bool _suppressClosedTimestamp;
     private bool _closedEventObserved;
-    private long _lastPopupClosedTickMs;
+    private bool _ignoreNextClosedNotification;
+    private long _lastMenuClosedTickMs;
     private bool _isSyncingUi;
     private bool _isDisposed;
     private Storyboard? _liveWaveStoryboard;
@@ -41,11 +43,12 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     public event Action? InteractionCompleted;
 
-    public bool IsInteracting => _isSeeking || _isAdjustingVolume || _isQualityMenuOpen || QualityPopup.IsOpen;
+    public bool IsInteracting => _isSeeking || _isAdjustingVolume || _isQualityMenuOpen || QualityMenu.IsOpen;
 
     public MediaControlOverlayControl()
     {
         InitializeComponent();
+        QualityMenu.PlacementTarget = QualityButton;
     }
 
     public void Attach(
@@ -90,18 +93,18 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     public void CloseMenus()
     {
-        bool wasOpen = _isQualityMenuOpen || QualityPopup.IsOpen;
+        bool wasOpen = _isQualityMenuOpen || QualityMenu.IsOpen;
         _isQualityMenuOpen = false;
-        _lastPopupClosedTickMs = 0;
+        _lastMenuClosedTickMs = 0;
         bool closedEventFired = false;
 
-        if (QualityPopup.IsOpen)
+        if (QualityMenu.IsOpen)
         {
             _suppressClosedTimestamp = true;
             _closedEventObserved = false;
             try
             {
-                QualityPopup.IsOpen = false;
+                QualityMenu.IsOpen = false;
                 closedEventFired = _closedEventObserved;
             }
             finally
@@ -110,9 +113,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             }
         }
 
-        if (wasOpen && !closedEventFired && _isActive)
+        if (wasOpen && !closedEventFired)
         {
-            InteractionCompleted?.Invoke();
+            // ContextMenu.Closed may arrive asynchronously after IsOpen = false; ignore that stale notification.
+            _ignoreNextClosedNotification = true;
+            if (_isActive)
+            {
+                InteractionCompleted?.Invoke();
+            }
         }
     }
 
@@ -335,43 +343,55 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void OnQualityButtonPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (!QualityPopup.IsOpen) return;
+        if (!QualityMenu.IsOpen) return;
         e.Handled = true;
         CloseMenus();
     }
 
     private void OnQualityButtonClick(object sender, RoutedEventArgs e)
     {
-        if (QualityPopup.IsOpen)
+        if (QualityMenu.IsOpen)
         {
             CloseMenus();
             return;
         }
 
-        // StaysOpen="False" closes on outside mouse-down before Click fires; suppress instant reopen flicker.
-        if (_lastPopupClosedTickMs > 0 &&
-            Environment.TickCount64 - _lastPopupClosedTickMs < QualityPopupReopenGuardMs)
+        // ContextMenu closes on outside mouse-down before Click fires; suppress instant reopen flicker.
+        if (_lastMenuClosedTickMs > 0 &&
+            Environment.TickCount64 - _lastMenuClosedTickMs < QualityMenuReopenGuardMs)
         {
-            _lastPopupClosedTickMs = 0;
+            _lastMenuClosedTickMs = 0;
             return;
         }
 
-        if (QualityMenuPanel.Children.Count > 0)
+        if (QualityMenu.Items.Count > 0)
         {
+            QualityMenu.PlacementTarget = QualityButton;
+            QualityMenu.Placement = PlacementMode.Top;
             _isQualityMenuOpen = true;
-            QualityPopup.IsOpen = true;
+            QualityMenu.IsOpen = true;
         }
     }
 
-    private void OnQualityPopupOpened(object? sender, EventArgs e) => _isQualityMenuOpen = true;
+    private void OnQualityMenuOpened(object? sender, RoutedEventArgs e)
+    {
+        _isQualityMenuOpen = true;
+        _ignoreNextClosedNotification = false;
+    }
 
-    private void OnQualityPopupClosed(object? sender, EventArgs e)
+    private void OnQualityMenuClosed(object? sender, RoutedEventArgs e)
     {
         _isQualityMenuOpen = false;
         _closedEventObserved = true;
+        if (_ignoreNextClosedNotification)
+        {
+            _ignoreNextClosedNotification = false;
+            return;
+        }
+
         if (!_suppressClosedTimestamp)
         {
-            _lastPopupClosedTickMs = Environment.TickCount64;
+            _lastMenuClosedTickMs = Environment.TickCount64;
         }
 
         if (_isActive)
@@ -383,7 +403,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private void OnQualityOptionClick(object sender, RoutedEventArgs e)
     {
         CloseMenus();
-        if (sender is Button { Tag: int height } && IsControlEnabled())
+        if (sender is MenuItem { Tag: int height } && IsControlEnabled())
         {
             _backdropManager?.SelectOnlineVideoQuality(height);
         }
@@ -418,7 +438,6 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         ClearQualityMenu();
 
-        var itemStyle = TryFindResource("QualityMenuItemStyle") as Style;
         for (int i = 0; i < qualities.Count; i++)
         {
             ResolvedVideoQuality quality = qualities[i];
@@ -427,44 +446,15 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
                 ? FormatQualityLabel(quality.Height)
                 : quality.Label;
 
-            var rowGrid = new Grid();
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var labelBlock = new TextBlock
+            var item = new MenuItem
             {
-                Text = label,
-                FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(labelBlock, 0);
-            rowGrid.Children.Add(labelBlock);
-
-            var checkBlock = new TextBlock
-            {
-                Text = "\uE73E",
-                FontSize = 12,
-                Margin = new Thickness(12, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed
-            };
-            checkBlock.SetResourceReference(TextBlock.FontFamilyProperty, "AppIconFontFamily");
-            checkBlock.SetResourceReference(TextBlock.ForegroundProperty, "SystemAccentColorPrimaryBrush");
-            Grid.SetColumn(checkBlock, 1);
-            rowGrid.Children.Add(checkBlock);
-
-            var button = new Button
-            {
+                Header = label,
                 Tag = quality.Height,
-                Content = rowGrid
+                IsChecked = isSelected
             };
-            if (itemStyle != null)
-            {
-                button.Style = itemStyle;
-            }
-            AutomationProperties.SetName(button, label);
-            button.Click += OnQualityOptionClick;
-            QualityMenuPanel.Children.Add(button);
+            AutomationProperties.SetName(item, label);
+            item.Click += OnQualityOptionClick;
+            QualityMenu.Items.Add(item);
         }
 
         _renderedQualities = qualities;
@@ -473,14 +463,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void ClearQualityMenu()
     {
-        foreach (UIElement child in QualityMenuPanel.Children)
+        foreach (object child in QualityMenu.Items)
         {
-            if (child is Button button)
+            if (child is MenuItem item)
             {
-                button.Click -= OnQualityOptionClick;
+                item.Click -= OnQualityOptionClick;
             }
         }
-        QualityMenuPanel.Children.Clear();
+        QualityMenu.Items.Clear();
         _renderedQualities = [];
         _renderedActiveQualityHeight = 0;
     }
