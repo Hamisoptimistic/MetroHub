@@ -99,14 +99,18 @@ public sealed class OnlineVideoResolver
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? _processRunner;
     private readonly Func<Action<string>?, CancellationToken, Task>? _ensureHelper;
+    private readonly Func<string?>? _nodePathFinder;
+    private string? _cachedNodePath;
     private int _selfUpdateInFlight;
 
     internal OnlineVideoResolver(
         Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? processRunner = null,
-        Func<Action<string>?, CancellationToken, Task>? ensureHelper = null)
+        Func<Action<string>?, CancellationToken, Task>? ensureHelper = null,
+        Func<string?>? nodePathFinder = null)
     {
         _processRunner = processRunner;
         _ensureHelper = ensureHelper;
+        _nodePathFinder = nodePathFinder;
     }
 
     public async Task<OnlineVideoResolution> ResolveAsync(
@@ -506,7 +510,36 @@ public sealed class OnlineVideoResolver
         await responseStream.CopyToAsync(fileStream, ct).ConfigureAwait(false);
     }
 
-    private static ProcessStartInfo BuildResolveStartInfo(string url)
+    private static readonly EnvironmentVariableTarget[] EnvTargets =
+    [
+        EnvironmentVariableTarget.Process,
+        EnvironmentVariableTarget.User,
+        EnvironmentVariableTarget.Machine
+    ];
+
+    private static readonly (string EnvVar, string RelativePath)[] KnownNodePaths =
+    [
+        ("ProgramFiles", @"nodejs\node.exe"), ("ProgramFiles(x86)", @"nodejs\node.exe"),
+        ("LOCALAPPDATA", @"Programs\nodejs\node.exe"), ("NVM_SYMLINK", "node.exe"),
+        ("FNM_DIR", @"aliases\default\node.exe"), ("APPDATA", @"fnm\aliases\default\node.exe"),
+        ("VOLTA_HOME", @"bin\node.exe"), ("LOCALAPPDATA", @"Volta\bin\node.exe"), ("ProgramFiles", @"Volta\node.exe"),
+        ("LOCALAPPDATA", @"mise\shims\node.exe"),
+        ("SCOOP", @"shims\node.exe"), ("USERPROFILE", @"scoop\shims\node.exe"), ("ProgramData", @"scoop\shims\node.exe"),
+        ("ChocolateyInstall", @"bin\node.exe"), ("ProgramData", @"chocolatey\bin\node.exe"),
+        ("LOCALAPPDATA", @"Microsoft\WinGet\Links\node.exe"), ("ProgramFiles", @"WinGet\Links\node.exe"),
+        ("LOCALAPPDATA", @"nvs\default\node.exe")
+    ];
+
+    private static readonly (string EnvVar, string? VersionsSubdir, string NodeSubpath)[] NodeVersionRoots =
+    [
+        ("FNM_DIR", "node-versions", @"installation\node.exe"),
+        ("APPDATA", @"fnm\node-versions", @"installation\node.exe"),
+        ("NVM_HOME", null, "node.exe"),
+        ("APPDATA", "nvm", "node.exe"),
+        ("LOCALAPPDATA", "nvm", "node.exe")
+    ];
+
+    private ProcessStartInfo BuildResolveStartInfo(string url)
     {
         var psi = new ProcessStartInfo
         {
@@ -528,15 +561,119 @@ public sealed class OnlineVideoResolver
         {
             psi.ArgumentList.Add("--extractor-arg");
             psi.ArgumentList.Add("youtube:formats=incomplete");
-            if (HasQuickJsBinary())
+            string? nodePath = ResolveNodePath();
+            bool hasQjs = HasQuickJsBinary();
+            if (nodePath is not null || hasQjs)
             {
-                psi.ArgumentList.Add("--js-runtimes");
-                psi.ArgumentList.Add($"quickjs:{AppPaths.QuickJsExePath}");
+                psi.ArgumentList.Add("--no-js-runtimes");
+                if (nodePath is not null)
+                {
+                    psi.ArgumentList.Add("--js-runtimes");
+                    psi.ArgumentList.Add($"node:{nodePath}");
+                }
+                if (hasQjs)
+                {
+                    psi.ArgumentList.Add("--js-runtimes");
+                    psi.ArgumentList.Add($"quickjs:{AppPaths.QuickJsExePath}");
+                }
             }
         }
         psi.ArgumentList.Add("--dump-single-json");
         psi.ArgumentList.Add(url);
         return psi;
+    }
+
+    private string? ResolveNodePath()
+    {
+        if (_nodePathFinder is not null) return _nodePathFinder();
+
+        string? cached = Volatile.Read(ref _cachedNodePath);
+        if (cached is not null && IsAcceptableNodeBinary(cached)) return cached;
+
+        string? found = FindNodeExecutable();
+        Volatile.Write(ref _cachedNodePath, found);
+        if (found is not null && !string.Equals(cached, found, StringComparison.OrdinalIgnoreCase))
+        {
+            VideoWallpaperLog.Info("Resolve", "JsRuntime", $"node={found}");
+        }
+        return found;
+    }
+
+    internal static string? FindNodeExecutable()
+    {
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (EnvironmentVariableTarget target in EnvTargets)
+        {
+            string? pathVar = Safe.Try(() => Environment.GetEnvironmentVariable("PATH", target), fallback: null, "OnlineVideoResolver.GetPath");
+            if (string.IsNullOrWhiteSpace(pathVar)) continue;
+
+            foreach (string rawDir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string dir = rawDir.Trim().Trim('"');
+                if (dir.Length > 0 && seenDirs.Add(dir) && Path.Combine(dir, "node.exe") is string c && IsAcceptableNodeBinary(c))
+                    return c;
+            }
+        }
+
+        foreach ((string envVar, string relPath) in KnownNodePaths)
+        {
+            if (GetEnvVar(envVar) is string root && Path.Combine(root, relPath) is string c && IsAcceptableNodeBinary(c))
+                return c;
+        }
+
+        (Version Version, string ExePath)? best = null;
+        foreach ((string envVar, string? sub, string nodeSubpath) in NodeVersionRoots)
+        {
+            if (GetEnvVar(envVar) is not string root) continue;
+            string versionsDir = string.IsNullOrEmpty(sub) ? root : Path.Combine(root, sub);
+            if (FindHighestSemverNode(versionsDir, nodeSubpath) is { } match && (best is null || match.Version > best.Value.Version))
+                best = match;
+        }
+        return best?.ExePath;
+    }
+
+    internal static (Version Version, string ExePath)? FindHighestSemverNode(string versionsDir, string nodeSubpath)
+    {
+        IEnumerable<string>? dirs = Directory.Exists(versionsDir)
+            ? Safe.Try(() => Directory.EnumerateDirectories(versionsDir, "v*"), fallback: null, "OnlineVideoResolver.EnumerateNodeVersions")
+            : null;
+        if (dirs is null) return null;
+
+        (Version Version, string ExePath)? best = null;
+        foreach (string dir in dirs)
+        {
+            string name = Path.GetFileName(dir);
+            if (string.IsNullOrEmpty(name) || (name[0] != 'v' && name[0] != 'V')) continue;
+            ReadOnlySpan<char> verSpan = name.AsSpan(1);
+            if (verSpan.IndexOfAny('-', '+') is int dash && dash >= 0) verSpan = verSpan[..dash];
+            if (!Version.TryParse(verSpan, out Version? ver) || ver is null) continue;
+
+            string candidate = Path.Combine(dir, nodeSubpath);
+            if (IsAcceptableNodeBinary(candidate) && (best is null || ver > best.Value.Version))
+                best = (ver, candidate);
+        }
+        return best;
+    }
+
+    private static bool IsAcceptableNodeBinary(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+
+        // Skip old official Node.js (< v22) so yt-dlp doesn't reject it before checking newer Tier 2/3 installs.
+        FileVersionInfo? info = Safe.Try(() => FileVersionInfo.GetVersionInfo(path), fallback: null, "OnlineVideoResolver.NodeVersionInfo");
+        return info is null ||
+               !string.Equals(info.ProductName, "Node.js", StringComparison.OrdinalIgnoreCase) ||
+               info.FileMajorPart is 0 or >= 22;
+    }
+
+    private static string? GetEnvVar(string name)
+    {
+        foreach (EnvironmentVariableTarget target in EnvTargets)
+        {
+            string? val = Safe.Try(() => Environment.GetEnvironmentVariable(name, target), fallback: null, "OnlineVideoResolver.GetEnv");
+            if (!string.IsNullOrWhiteSpace(val)) return val.Trim().Trim('"');
+        }
+        return null;
     }
 
     private static bool IsYouTubeUrl(string url)

@@ -936,7 +936,8 @@ public sealed class OnlineVideoResolverTests : IDisposable
                     capturedPsi = psi;
                     return Task.FromResult((0, jsonPayload, string.Empty));
                 },
-                (_, _) => Task.CompletedTask);
+                (_, _) => Task.CompletedTask,
+                () => null);
 
             await resolver.ResolveAsync("https://www.youtube.com/watch?v=live4ktest");
 
@@ -945,6 +946,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
             Assert.True(extArgIdx >= 0 && extArgIdx + 1 < capturedPsi.ArgumentList.Count);
             Assert.Equal("youtube:formats=incomplete", capturedPsi.ArgumentList[extArgIdx + 1]);
 
+            Assert.Contains("--no-js-runtimes", capturedPsi.ArgumentList);
             int jsIdx = capturedPsi.ArgumentList.IndexOf("--js-runtimes");
             Assert.True(jsIdx >= 0 && jsIdx + 1 < capturedPsi.ArgumentList.Count);
             Assert.Equal($"quickjs:{qjsPath}", capturedPsi.ArgumentList[jsIdx + 1]);
@@ -956,6 +958,81 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 File.Delete(qjsPath);
             }
         }
+    }
+
+    [Fact]
+    public async Task ResolveAsync_YouTubeUrl_PassesNodeBeforeQuickJsWhenNodeDetected()
+    {
+        Directory.CreateDirectory(AppPaths.ToolsDir);
+        string qjsPath = AppPaths.QuickJsExePath;
+        bool createdTempQjs = false;
+        if (!File.Exists(qjsPath))
+        {
+            await File.WriteAllBytesAsync(qjsPath, [0x4D, 0x5A]);
+            createdTempQjs = true;
+        }
+
+        try
+        {
+            ProcessStartInfo? capturedPsi = null;
+            const string jsonPayload = """
+                {
+                  "title": "YT Live",
+                  "is_live": true,
+                  "formats": [
+                    { "url": "https://hls.example.com/1080.m3u8", "vcodec": "avc1.640028", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 30, "protocol": "m3u8_native", "ext": "mp4" }
+                  ]
+                }
+                """;
+            const string fakeNodePath = @"D:\node\node.exe";
+
+            var resolver = new OnlineVideoResolver(
+                (psi, _) =>
+                {
+                    capturedPsi = psi;
+                    return Task.FromResult((0, jsonPayload, string.Empty));
+                },
+                (_, _) => Task.CompletedTask,
+                () => fakeNodePath);
+
+            await resolver.ResolveAsync("https://www.youtube.com/watch?v=live4ktest");
+
+            Assert.NotNull(capturedPsi);
+            int noJsIdx = capturedPsi.ArgumentList.IndexOf("--no-js-runtimes");
+            Assert.True(noJsIdx >= 0);
+            Assert.Equal("--js-runtimes", capturedPsi.ArgumentList[noJsIdx + 1]);
+            Assert.Equal($"node:{fakeNodePath}", capturedPsi.ArgumentList[noJsIdx + 2]);
+            Assert.Equal("--js-runtimes", capturedPsi.ArgumentList[noJsIdx + 3]);
+            Assert.Equal($"quickjs:{qjsPath}", capturedPsi.ArgumentList[noJsIdx + 4]);
+        }
+        finally
+        {
+            if (createdTempQjs && File.Exists(qjsPath))
+            {
+                File.Delete(qjsPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void FindHighestSemverNode_PicksHighestValidSemverOverAlphabeticalAndMissingExe()
+    {
+        string fnmVersions = Path.Combine(_tempDir, "fnm", "node-versions");
+        foreach (string ver in new[] { "v9.9.0", "v20.11.0", "v22.14.0", "v24.1.0-rc.1" })
+        {
+            string installDir = Path.Combine(fnmVersions, ver, "installation");
+            Directory.CreateDirectory(installDir);
+            File.WriteAllBytes(Path.Combine(installDir, "node.exe"), [0x4D, 0x5A]);
+        }
+
+        // Folder without node.exe must be ignored even though v25 > v24.
+        Directory.CreateDirectory(Path.Combine(fnmVersions, "v25.0.0", "installation"));
+
+        var best = OnlineVideoResolver.FindHighestSemverNode(fnmVersions, @"installation\node.exe");
+
+        Assert.NotNull(best);
+        Assert.Equal(new Version(24, 1, 0), best.Value.Version);
+        Assert.Equal(Path.Combine(fnmVersions, "v24.1.0-rc.1", "installation", "node.exe"), best.Value.ExePath);
     }
 
     [Fact]
