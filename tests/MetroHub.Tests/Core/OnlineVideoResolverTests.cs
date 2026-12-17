@@ -163,6 +163,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 { "url": "https://hdr.example.com/2160_hdr.webm", "vcodec": "vp09.02.10.10", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "dynamic_range": "HDR10", "protocol": "https", "ext": "webm", "tbr": 25000 },
                 { "url": "https://av1.example.com/1440_av1.mp4", "vcodec": "av01.0.08M.08", "acodec": "none", "width": 2560, "height": 1440, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 8000 },
                 { "url": "https://hevc.example.com/1080_hevc.mp4", "vcodec": "hev1.1.6.L120.90", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 5000 },
+                { "url": "https://hevc-tag.example.com/1080_hevc_tag.mp4", "vcodec": "hevc", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 4800 },
                 { "url": "https://vp9.example.com/1080_vp9.webm", "vcodec": "vp9", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "webm", "tbr": 4500 },
                 { "url": "https://h264.example.com/720_h264.mp4", "vcodec": "avc1.4d401f", "acodec": "none", "width": 1280, "height": 720, "fps": 60, "dynamic_range": "SDR", "protocol": "https", "ext": "mp4", "tbr": 2500 },
                 { "url": "https://a.example.com/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }

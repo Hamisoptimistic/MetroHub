@@ -32,12 +32,14 @@ public class OnlineVideoDialogViewModelTests
             current.OnlineVideoMaxHeight = 1440;
             current.OnlineVideoHistory = [];
 
+            BitmapImage testIcon = CreateFrozenTestBitmap();
             var resolveCalls = new List<(string Url, int Height)>();
             using var vm = new OnlineVideoDialogViewModel(
                 SettingsService.Instance,
-                (url, height, _, _) =>
+                (url, height, statusCallback, _) =>
                 {
                     resolveCalls.Add((url, height));
+                    statusCallback?.Invoke("Loading...");
                     return Task.FromResult(url.Contains("4k", StringComparison.OrdinalIgnoreCase)
                         ? new OnlineVideoResolution(
                             "https://stream.example.com/4k.mp4",
@@ -47,13 +49,19 @@ public class OnlineVideoDialogViewModelTests
                             ThumbnailUrl: "https://img.example.com/4k.jpg",
                             Duration: "12:34",
                             Channel: "Nature 4K",
-                            IsLive: false)
+                            IsLive: false,
+                            Qualities:
+                            [
+                                new ResolvedVideoQuality(2160, "4K", "https://stream.example.com/4k.mp4", false, CodecShort: "av1")
+                            ])
                         : new OnlineVideoResolution(
                             "https://cdn.example.com/loop.mp4",
                             "Direct Loop",
-                            IsDirect: true));
+                            IsDirect: true,
+                            FileExtension: "mp4"));
                 },
-                (_, _, _) => Task.FromResult<BitmapImage?>(null));
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(testIcon));
 
             // Blank input does nothing
             vm.InputUrl = "   ";
@@ -63,34 +71,45 @@ public class OnlineVideoDialogViewModelTests
             Assert.False(vm.IsResolving);
             Assert.False(vm.HasError);
 
-            // Resolved metadata populates preview with 4K badge
-            vm.InputUrl = "  https://youtu.be/4k-sunset  ";
+            // Resolved metadata populates preview with 4K badge, AV1 codec, host, favicon, and host-aware status
+            vm.InputUrl = "  https://www.youtu.be/4k-sunset  ";
             await vm.SearchAsync();
 
             Assert.Single(resolveCalls);
-            Assert.Equal(("https://youtu.be/4k-sunset", 1440), resolveCalls[0]);
+            Assert.Equal(("https://www.youtu.be/4k-sunset", 1440), resolveCalls[0]);
+            Assert.Equal("Fetching video info from youtu.be…", vm.ResolveStatus);
             Assert.True(vm.HasPreview);
             Assert.NotNull(vm.Preview);
-            Assert.Equal("Alpine Sunset", vm.Preview!.Title);
-            Assert.Equal("Nature 4K", vm.Preview.Channel);
-            Assert.Equal("12:34", vm.Preview.Duration);
-            Assert.False(vm.Preview.IsLive);
-            Assert.Equal("4K", vm.Preview.QualityLabel);
+            var preview = vm.Preview!;
+            Assert.Equal("Alpine Sunset", preview.Title);
+            Assert.Equal("Nature 4K", preview.Channel);
+            Assert.Equal("12:34", preview.Duration);
+            Assert.False(preview.IsLive);
+            Assert.Equal("4K", preview.QualityLabel);
+            Assert.Equal("AV1", preview.CodecLabel);
+            Assert.True(preview.HasCodec);
+            Assert.Equal("youtu.be", preview.SourceHost);
+            Assert.True(preview.HasSourceHost);
+            Assert.Same(testIcon, preview.SourceIcon);
+            Assert.True(preview.HasSourceIcon);
             Assert.Null(current.OnlineVideoUrl);
             Assert.Empty(current.OnlineVideoHistory);
 
-            // Cancel hides preview without saving
+            // Cancel hides preview without saving, clears SourceIcon, and resets ResolveStatus
             vm.CancelPreviewOrResolve();
             Assert.False(vm.HasPreview);
             Assert.Null(vm.Preview);
+            Assert.Null(preview.SourceIcon);
+            Assert.Equal("Fetching video info…", vm.ResolveStatus);
             Assert.Null(current.OnlineVideoUrl);
             Assert.Empty(current.OnlineVideoHistory);
 
-            // Direct video without StreamMeta falls back to active MaxHeight label
+            // Direct video without StreamMeta falls back to active MaxHeight label and FileExtension
             vm.InputUrl = "https://cdn.example.com/loop.mp4";
             await vm.SearchAsync();
             Assert.True(vm.HasPreview);
             Assert.Equal("2K", vm.Preview!.QualityLabel);
+            Assert.Equal("MP4", vm.Preview.CodecLabel);
         }
         finally
         {
@@ -532,17 +551,23 @@ public class OnlineVideoDialogViewModelTests
 
             WpfTestHost.RunSta(() =>
             {
+                BitmapImage icon = CreateFrozenTestBitmap();
                 var vm = new OnlineVideoDialogViewModel(
                     SettingsService.Instance,
                     null,
-                    (_, _, _) => Task.FromResult<BitmapImage?>(null))
+                    (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                    (_, _) => Task.FromResult<BitmapImage?>(icon))
                 {
                     Preview = new OnlineVideoCardItem(
                         "https://youtu.be/preview",
                         "Preview Video",
                         duration: "3:45",
                         channel: "Preview Channel",
-                        qualityLabel: "1080p")
+                        qualityLabel: "1080p",
+                        codecLabel: "H.264")
+                    {
+                        SourceIcon = icon
+                    }
                 };
 
                 var dlg = new OnlineVideoDialog(vm);
@@ -551,15 +576,15 @@ public class OnlineVideoDialogViewModelTests
                 Assert.NotNull(dlg.Template);
                 Assert.NotNull(dlg.Template.FindName("PART_CloseButton", dlg));
 
-                dlg.Measure(new Size(720, 560));
-                dlg.Arrange(new Rect(0, 0, 720, 560));
+                dlg.Measure(new Size(780, 600));
+                dlg.Arrange(new Rect(0, 0, 780, 600));
                 dlg.UpdateLayout();
 
                 // Verify skeleton loading state also measures and arranges cleanly
                 vm.Preview = null;
                 vm.IsResolving = true;
-                dlg.Measure(new Size(720, 560));
-                dlg.Arrange(new Rect(0, 0, 720, 560));
+                dlg.Measure(new Size(780, 600));
+                dlg.Arrange(new Rect(0, 0, 780, 600));
                 dlg.UpdateLayout();
 
                 Assert.NotNull(dlg.Content);

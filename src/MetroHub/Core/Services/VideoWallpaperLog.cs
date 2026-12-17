@@ -51,20 +51,26 @@ internal static class VideoWallpaperLog
 
         string host = uri.Host.ToLowerInvariant();
         string lastSeg = uri.AbsolutePath.Trim('/') is { Length: > 0 } p ? p.Split('/')[^1] : string.Empty;
-        if (host.EndsWith("youtube.com", StringComparison.Ordinal) || host.Equals("youtu.be", StringComparison.Ordinal))
+        if (IsHostMatch(host, "youtube.com") || host.Equals("youtu.be", StringComparison.Ordinal))
         {
             string? v = Array.Find(uri.Query.TrimStart('?').Split('&'), static q => q.StartsWith("v=", StringComparison.OrdinalIgnoreCase))?[2..];
-            string id = !string.IsNullOrEmpty(v) ? Uri.UnescapeDataString(v) : lastSeg;
+            string id = !string.IsNullOrEmpty(v)
+                ? Uri.UnescapeDataString(v)
+                : (string.Equals(lastSeg, "watch", StringComparison.OrdinalIgnoreCase) ? string.Empty : lastSeg);
             return string.IsNullOrEmpty(id) ? "YouTube" : $"YouTube ({id})";
         }
-        if (host.EndsWith("bilibili.com", StringComparison.Ordinal) || host.Equals("b23.tv", StringComparison.Ordinal))
+        if (IsHostMatch(host, "bilibili.com") || host.Equals("b23.tv", StringComparison.Ordinal))
             return string.IsNullOrEmpty(lastSeg) ? "Bilibili" : $"Bilibili ({lastSeg})";
-        if (host.EndsWith("twitch.tv", StringComparison.Ordinal))
+        if (IsHostMatch(host, "twitch.tv"))
             return string.IsNullOrEmpty(lastSeg) ? "Twitch" : $"Twitch ({lastSeg})";
-        if (host.EndsWith("kick.com", StringComparison.Ordinal))
+        if (IsHostMatch(host, "kick.com"))
             return string.IsNullOrEmpty(lastSeg) ? "Kick" : $"Kick ({lastSeg})";
         return uri.Host;
     }
+
+    private static bool IsHostMatch(string host, string domain) =>
+        host.Equals(domain, StringComparison.Ordinal) ||
+        host.EndsWith("." + domain, StringComparison.Ordinal);
 
     public static void Info(string stage, string action, string details, params string?[] extraLines) =>
         WriteEntry("INF", stage, action, details, ex: null, extraLines);

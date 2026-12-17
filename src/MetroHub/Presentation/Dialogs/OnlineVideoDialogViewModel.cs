@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,7 +26,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         string? channel = null,
         bool isLive = false,
         bool isActive = false,
-        string? qualityLabel = null)
+        string? qualityLabel = null,
+        string? codecLabel = null)
     {
         Url = url;
         Title = title;
@@ -36,6 +37,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         IsLive = isLive;
         _isActive = isActive;
         QualityLabel = qualityLabel;
+        CodecLabel = codecLabel;
+        SourceHost = TryGetSourceHost(url);
     }
 
     public string Url { get; }
@@ -45,11 +48,16 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public string? Channel { get; }
     public bool IsLive { get; }
     public string? QualityLabel { get; }
+    public string? CodecLabel { get; }
 
     public bool HasDuration => !IsLive && !string.IsNullOrWhiteSpace(Duration);
     public bool HasChannel => !string.IsNullOrWhiteSpace(Channel);
     public bool HasQuality => !string.IsNullOrWhiteSpace(QualityLabel);
+    public bool HasCodec => !string.IsNullOrWhiteSpace(CodecLabel);
     public bool HasThumbnail => Thumbnail is not null;
+    public bool HasSourceIcon => SourceIcon is not null;
+    public string? SourceHost { get; }
+    public bool HasSourceHost => !string.IsNullOrWhiteSpace(SourceHost);
 
     [ObservableProperty]
     private bool _isActive;
@@ -57,6 +65,24 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasThumbnail))]
     private BitmapImage? _thumbnail;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSourceIcon))]
+    private BitmapImage? _sourceIcon;
+
+    internal static string? TryGetSourceHost(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)
+            || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri)
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return null;
+        }
+
+        return uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+            ? uri.Host[4..]
+            : uri.Host;
+    }
 
     internal volatile bool IsRemoved;
 }
@@ -67,10 +93,12 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
 public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisposable
 {
     private const string OnlineVideoResolveErrorText = "Couldn't play that link. Check the URL and try again.";
+    private const string DefaultResolveStatus = "Fetching video info…";
 
     private readonly SettingsService _settingsService;
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
+    private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     private CancellationTokenSource? _resolveCts;
@@ -90,6 +118,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private string _errorText = string.Empty;
 
     [ObservableProperty]
+    private string _resolveStatus = DefaultResolveStatus;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview))]
     [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
     private OnlineVideoCardItem? _preview;
@@ -102,18 +133,20 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool ShowPreviewCard => IsResolving || HasPreview;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
-        : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null)
+        : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null, faviconLoader: null)
     {
     }
 
     internal OnlineVideoDialogViewModel(
         SettingsService? settingsService,
         Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>>? onlineVideoResolver,
-        Func<string, string?, CancellationToken, Task<BitmapImage?>>? thumbnailLoader = null)
+        Func<string, string?, CancellationToken, Task<BitmapImage?>>? thumbnailLoader = null,
+        Func<string, CancellationToken, Task<BitmapImage?>>? faviconLoader = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
         _thumbnailLoader = thumbnailLoader ?? OnlineVideoThumbnailCache.GetOrDownloadAsync;
+        _faviconLoader = faviconLoader ?? LoadDefaultFaviconAsync;
 
         LoadHistoryFromSettings();
     }
@@ -139,6 +172,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _resolveCts = cts;
 
         int sid = VideoWallpaperLog.NextId();
+        int callerThreadId = Environment.CurrentManagedThreadId;
+        SynchronizationContext? callerSyncContext = SynchronizationContext.Current;
+        string defaultStatus = FormatFetchingStatus(OnlineVideoCardItem.TryGetSourceHost(trimmedUrl));
+        ResolveStatus = defaultStatus;
         IsResolving = true;
         ClearPreview();
 
@@ -146,7 +183,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         {
             int maxHeight = BackdropCatalog.NormalizeOnlineVideoHeight(_settingsService.Current.OnlineVideoMaxHeight);
 
-            OnlineVideoResolution resolved = await _onlineVideoResolver(trimmedUrl, maxHeight, null, ct)
+            OnlineVideoResolution resolved = await _onlineVideoResolver(
+                    trimmedUrl,
+                    maxHeight,
+                    status => ReportResolveStatus(cts, status, defaultStatus, callerThreadId, callerSyncContext),
+                    ct)
                 .ConfigureAwait(true);
 
             if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
@@ -162,10 +203,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 resolved.Duration,
                 resolved.Channel,
                 resolved.IsLive,
-                qualityLabel: FormatQualityBadge(resolved, maxHeight));
+                qualityLabel: FormatQualityBadge(resolved, maxHeight),
+                codecLabel: FormatCodecBadge(resolved));
 
             Preview = previewCard;
-            StartPreviewThumbnailLoad(previewCard);
+            StartPreviewAssetsLoad(previewCard);
         }
         catch (OperationCanceledException)
         {
@@ -251,6 +293,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         CancelCts(ref _previewThumbCts);
         ClearPreview();
         ErrorText = string.Empty;
+        ResolveStatus = DefaultResolveStatus;
         IsResolving = false;
     }
 
@@ -327,6 +370,29 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         return BackdropCatalog.FormatOnlineVideoQualityLabel(height);
     }
 
+    internal static string? FormatCodecBadge(OnlineVideoResolution resolved)
+    {
+        string? codecShort = resolved.Qualities?
+            .FirstOrDefault(q => string.Equals(q.StreamUrl, resolved.StreamUrl, StringComparison.Ordinal))
+            ?.CodecShort;
+
+        if (!string.IsNullOrWhiteSpace(codecShort))
+        {
+            return codecShort.Trim().ToLowerInvariant() switch
+            {
+                "av1" => "AV1",
+                "hevc" => "HEVC",
+                "vp9" => "VP9",
+                "h264" => "H.264",
+                _ => codecShort.Trim().ToUpperInvariant()
+            };
+        }
+
+        return string.IsNullOrWhiteSpace(resolved.FileExtension)
+            ? null
+            : resolved.FileExtension.Trim().TrimStart('.').ToUpperInvariant();
+    }
+
     private void LoadHistoryFromSettings()
     {
         var current = _settingsService.Current;
@@ -383,15 +449,30 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         })).ConfigureAwait(false);
     }
 
-    private void StartPreviewThumbnailLoad(OnlineVideoCardItem previewCard)
+    private void StartPreviewAssetsLoad(OnlineVideoCardItem previewCard)
     {
         CancelCts(ref _previewThumbCts);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _previewThumbCts = cts;
-        FetchThumbnailAsync(previewCard, cts.Token, cts).FireAndForget("OnlineVideoDialogViewModel.LoadPreviewThumbnail");
+        RunPreviewAssetsLoadAsync(previewCard, cts).FireAndForget("OnlineVideoDialogViewModel.LoadPreviewAssets");
     }
 
-    private async Task FetchThumbnailAsync(OnlineVideoCardItem card, CancellationToken ct, CancellationTokenSource? ownedCts = null)
+    private async Task RunPreviewAssetsLoadAsync(OnlineVideoCardItem card, CancellationTokenSource ownedCts)
+    {
+        try
+        {
+            await Task.WhenAll(
+                FetchThumbnailAsync(card, ownedCts.Token),
+                FetchFaviconAsync(card, ownedCts.Token)).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _previewThumbCts, null, ownedCts);
+            ownedCts.Dispose();
+        }
+    }
+
+    private async Task FetchThumbnailAsync(OnlineVideoCardItem card, CancellationToken ct)
     {
         try
         {
@@ -411,15 +492,80 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         {
             Safe.Log(ex, "OnlineVideoDialogViewModel.FetchThumbnail");
         }
-        finally
+    }
+
+    private async Task FetchFaviconAsync(OnlineVideoCardItem card, CancellationToken ct)
+    {
+        try
         {
-            if (ownedCts is not null)
+            if (ct.IsCancellationRequested || _disposed || card.IsRemoved || !card.HasSourceHost) return;
+
+            BitmapImage? icon = await _faviconLoader(card.Url, ct).ConfigureAwait(true);
+            if (icon is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
             {
-                Interlocked.CompareExchange(ref _previewThumbCts, null, ownedCts);
-                ownedCts.Dispose();
+                card.SourceIcon = icon;
             }
         }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchFaviconCancelled");
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchFavicon");
+        }
     }
+
+    private static async Task<BitmapImage?> LoadDefaultFaviconAsync(string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            return null;
+        }
+
+        string rootUrl = uri.GetLeftPart(UriPartial.Authority) + "/";
+        WebFaviconResult result = await WebFaviconService.GetFaviconPathAsync(rootUrl, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(result.IconPath) || !File.Exists(result.IconPath))
+        {
+            return null;
+        }
+
+        BitmapImage? bmp = await DecodeFaviconAsync(result.IconPath, ct).ConfigureAwait(false);
+        if (bmp is not null && bmp.PixelWidth != bmp.PixelHeight)
+        {
+            // Self-heal once if a prior video-page scrape cached a non-square cover image under this domain.
+            Safe.TryIgnore(() => File.Delete(result.IconPath), "OnlineVideoDialogViewModel.DeleteNonSquareFavicon");
+            result = await WebFaviconService.GetFaviconPathAsync(rootUrl, ct).ConfigureAwait(false);
+            bmp = !string.IsNullOrWhiteSpace(result.IconPath) && File.Exists(result.IconPath)
+                ? await DecodeFaviconAsync(result.IconPath, ct).ConfigureAwait(false)
+                : null;
+        }
+
+        return bmp;
+    }
+
+    private static Task<BitmapImage?> DecodeFaviconAsync(string iconPath, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.StreamSource = fs;
+                bmp.DecodePixelWidth = 32;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                return (BitmapImage?)bmp;
+            }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, "OnlineVideoDialogViewModel.DecodeFavicon");
+                return null;
+            }
+        }, ct);
 
     private void RemoveMatchingCard(string url)
     {
@@ -458,6 +604,44 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         card.IsRemoved = true;
         card.Thumbnail = null;
+        card.SourceIcon = null;
+    }
+
+    private static string FormatFetchingStatus(string? host) =>
+        string.IsNullOrWhiteSpace(host)
+            ? DefaultResolveStatus
+            : $"Fetching video info from {host}…";
+
+    private void ReportResolveStatus(
+        CancellationTokenSource cts,
+        string? status,
+        string defaultFetchingStatus,
+        int callerThreadId,
+        SynchronizationContext? callerSyncContext)
+    {
+        if (string.IsNullOrWhiteSpace(status) || _disposed || !ReferenceEquals(_resolveCts, cts))
+        {
+            return;
+        }
+
+        string trimmed = status.Trim();
+        string nextStatus = string.Equals(trimmed, "Loading...", StringComparison.OrdinalIgnoreCase)
+            ? defaultFetchingStatus
+            : trimmed;
+
+        if (Environment.CurrentManagedThreadId != callerThreadId && callerSyncContext is not null)
+        {
+            callerSyncContext.Post(_ =>
+            {
+                if (!_disposed && ReferenceEquals(_resolveCts, cts))
+                {
+                    ResolveStatus = nextStatus;
+                }
+            }, null);
+            return;
+        }
+
+        ResolveStatus = nextStatus;
     }
 
     private static void CancelCts(ref CancellationTokenSource? field)

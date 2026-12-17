@@ -939,7 +939,8 @@ public sealed class OnlineVideoResolver
             }
             if (!caps.CanHardwareDecodeHevc &&
                 (vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
-                 vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase)))
+                 vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
+                 vcodec.StartsWith("hevc", StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }
