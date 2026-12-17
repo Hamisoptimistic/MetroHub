@@ -122,7 +122,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false)
+    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false, bool isLive = false)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -130,6 +130,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         {
             EnsureInitialized();
             EnsureOwnerHook();
+            if (_mediaPlayer != null)
+            {
+                _mediaPlayer.IsLoopingEnabled = !isLive;
+            }
 
             LastPlaybackPosition = TimeSpan.Zero;
             _dimOpacity = dimOpacity;

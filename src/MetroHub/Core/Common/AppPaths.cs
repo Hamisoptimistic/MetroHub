@@ -75,6 +75,7 @@ public static class AppPaths
     public static string BackupsDir => Path.Combine(AppDataDir, "backups");
     public static string ToolsDir => Path.Combine(AppDataDir, "tools");
     public static string YtDlpExePath => Path.Combine(ToolsDir, "yt-dlp.exe");
+    public static string QuickJsExePath => Path.Combine(ToolsDir, "qjs.exe");
 
     // ── Persistent User Assets (Pasted Data) ─────────────────
     public static string PastedImagesDir => Path.Combine(DataDir, "pasted_images");

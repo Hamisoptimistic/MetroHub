@@ -42,6 +42,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private bool _isHoldingVideo;
     private bool _isDisposed;
     private int _generation;
+    private TimeSpan _livePosOffset;
     private DateTime _lastDriftCorrectionUtc = DateTime.MinValue;
 
     private Func<(TimeSpan Position, bool CanSeek)>? _getVideoPosition;
@@ -98,6 +99,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _isQualitySwapHold = false;
         _hasRetriedCurrentAudioUrl = false;
         _pendingSeekToVideoPosition = false;
+        _livePosOffset = TimeSpan.Zero;
         _lastDriftCorrectionUtc = DateTime.MinValue;
 
         if (_isMuted)
@@ -205,7 +207,8 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         TimeSpan audioPos,
         DateTime utcNow,
         DateTime lastCorrectionUtc,
-        double currentRate)
+        double currentRate,
+        bool allowSeek = true)
     {
         double driftMs = (videoPos - audioPos).TotalMilliseconds;
         double absDriftMs = Math.Abs(driftMs);
@@ -217,7 +220,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         bool cooldownElapsed = lastCorrectionUtc == DateTime.MinValue ||
                                (utcNow - lastCorrectionUtc) >= DriftCorrectionCooldown;
 
-        if (absDriftMs > DriftHardSeekMs)
+        if (allowSeek && absDriftMs > DriftHardSeekMs)
         {
             return cooldownElapsed
                 ? new DriftCorrection(1.0, ShouldSeek: true, UpdateCooldown: true)
@@ -242,7 +245,6 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         if (_isDisposed ||
             _audioUrl == null ||
             _isMuted ||
-            _isLive ||
             !_isAudioOpened ||
             _isAudioOpening ||
             _isAudioBuffering ||
@@ -269,23 +271,25 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         }
 
         TimeSpan audioPos = session.Position;
+        TimeSpan alignedVideoPos = _isLive ? (videoPos - _livePosOffset) : videoPos;
+        bool allowSeek = !_isLive && videoCanSeek && session.CanSeek;
         double currentRate = session.PlaybackRate;
-        DriftCorrection correction = EvaluateDrift(videoPos, audioPos, utcNow, _lastDriftCorrectionUtc, currentRate);
+        DriftCorrection correction = EvaluateDrift(alignedVideoPos, audioPos, utcNow, _lastDriftCorrectionUtc, currentRate, allowSeek);
 
         if (correction.ShouldSeek)
         {
             ResetPlaybackRate();
-            if (videoCanSeek && session.CanSeek)
+            if (allowSeek)
             {
-                Safe.TryIgnore(() => session.Position = videoPos, "VideoBackdropAudioSync.DriftSeek");
+                Safe.TryIgnore(() => session.Position = alignedVideoPos, "VideoBackdropAudioSync.DriftSeek");
                 if (correction.UpdateCooldown)
                 {
                     _lastDriftCorrectionUtc = utcNow;
                 }
-                double driftMs = (videoPos - audioPos).TotalMilliseconds;
+                double driftMs = (alignedVideoPos - audioPos).TotalMilliseconds;
                 if (Math.Abs(driftMs) >= 500.0)
                 {
-                    VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={driftMs:0}ms, pos={videoPos:mm\\:ss\\.fff}");
+                    VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={driftMs:0}ms, pos={alignedVideoPos:mm\\:ss\\.fff}");
                 }
             }
             return;
@@ -401,6 +405,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _audioUrl = null;
         }
         _pendingSeekToVideoPosition = false;
+        _livePosOffset = TimeSpan.Zero;
         _isAudioOpening = false;
         _isAudioBuffering = false;
         _isAudioOpened = false;
@@ -498,7 +503,13 @@ internal sealed class VideoBackdropAudioSync : IDisposable
 
             bool forceSeek = _pendingSeekToVideoPosition;
             _pendingSeekToVideoPosition = false;
-            if (!_isLive && !_isQualitySwapHold && _getVideoPosition != null)
+            if (_isLive && _getVideoPosition != null)
+            {
+                (TimeSpan videoPos, _) = _getVideoPosition();
+                TimeSpan audioPos = _audioPlayer.PlaybackSession.Position;
+                _livePosOffset = videoPos >= TimeSpan.Zero ? videoPos - audioPos : TimeSpan.Zero;
+            }
+            else if (!_isLive && !_isQualitySwapHold && _getVideoPosition != null)
             {
                 (TimeSpan videoPos, bool videoCanSeek) = _getVideoPosition();
                 if (videoCanSeek && _audioPlayer.PlaybackSession.CanSeek && videoPos >= TimeSpan.Zero)

@@ -902,4 +902,127 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("https://cdn.example.com/clip.tar?r_file=chunklist.m3u8", resolved.StreamUrl);
         Assert.Null(resolved.AudioStreamUrl);
     }
+
+    [Fact]
+    public async Task ResolveAsync_YouTubeUrl_PassesFormatsIncompleteAndQuickJsWhenPresent()
+    {
+        Directory.CreateDirectory(AppPaths.ToolsDir);
+        string qjsPath = AppPaths.QuickJsExePath;
+        bool createdTempQjs = false;
+        if (!File.Exists(qjsPath))
+        {
+            await File.WriteAllBytesAsync(qjsPath, [0x4D, 0x5A]);
+            createdTempQjs = true;
+        }
+
+        try
+        {
+            ProcessStartInfo? capturedPsi = null;
+            const string jsonPayload = """
+                {
+                  "title": "YT Live",
+                  "is_live": true,
+                  "formats": [
+                    { "url": "https://hls.example.com/1080.m3u8", "vcodec": "avc1.640028", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 30, "protocol": "m3u8_native", "ext": "mp4" }
+                  ]
+                }
+                """;
+
+            var resolver = new OnlineVideoResolver(
+                (psi, _) =>
+                {
+                    capturedPsi = psi;
+                    return Task.FromResult((0, jsonPayload, string.Empty));
+                },
+                (_, _) => Task.CompletedTask);
+
+            await resolver.ResolveAsync("https://www.youtube.com/watch?v=live4ktest");
+
+            Assert.NotNull(capturedPsi);
+            int extArgIdx = capturedPsi.ArgumentList.IndexOf("--extractor-arg");
+            Assert.True(extArgIdx >= 0 && extArgIdx + 1 < capturedPsi.ArgumentList.Count);
+            Assert.Equal("youtube:formats=incomplete", capturedPsi.ArgumentList[extArgIdx + 1]);
+
+            int jsIdx = capturedPsi.ArgumentList.IndexOf("--js-runtimes");
+            Assert.True(jsIdx >= 0 && jsIdx + 1 < capturedPsi.ArgumentList.Count);
+            Assert.Equal($"quickjs:{qjsPath}", capturedPsi.ArgumentList[jsIdx + 1]);
+        }
+        finally
+        {
+            if (createdTempQjs && File.Exists(qjsPath))
+            {
+                File.Delete(qjsPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_LiveYouTubeWithAdaptiveWebm_Includes4KAnd2KWithLiveProxyAndKeeps1080pHls()
+    {
+        var caps = new HardwareVideoCapabilities(false, true, true, true, true, true, true);
+        const string ytLiveJson = """
+            {
+              "title": "Phuket Live 4K",
+              "is_live": true,
+              "formats": [
+                { "url": "https://a.example.com/140", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 },
+                { "url": "https://hls.example.com/720.m3u8", "vcodec": "avc1.4d401f", "acodec": "mp4a.40.2", "width": 1280, "height": 720, "fps": 30, "protocol": "m3u8_native", "ext": "mp4", "tbr": 2448 },
+                { "url": "https://hls.example.com/1080.m3u8", "vcodec": "avc1.640028", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 30, "protocol": "m3u8_native", "ext": "mp4", "tbr": 4561 },
+                { "url": "https://v.example.com/1440_vp9", "vcodec": "vp9", "acodec": "none", "width": 2560, "height": 1440, "fps": 30, "protocol": "https", "ext": "webm", "tbr": 6016 },
+                { "url": "https://v.example.com/2160_vp9", "vcodec": "vp9", "acodec": "none", "width": 3840, "height": 2160, "fps": 30, "protocol": "https", "ext": "webm", "tbr": 12016 }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved4k = OnlineVideoResolver.ParseYtDlpJson(ytLiveJson, "youtube.com", maxHeight: 2160, caps);
+        Assert.NotNull(resolved4k);
+        Assert.True(resolved4k.IsLive);
+        Assert.Equal("https://v.example.com/2160_vp9", resolved4k.StreamUrl);
+        Assert.True(resolved4k.RequiresLiveSegmentProxy);
+        Assert.Equal("https://a.example.com/140", resolved4k.AudioStreamUrl);
+        Assert.Equal("m4a", resolved4k.AudioFileExtension);
+        Assert.Equal(4, resolved4k.Qualities!.Count);
+        Assert.Equal(2160, resolved4k.Qualities[0].Height);
+        Assert.True(resolved4k.Qualities[0].RequiresLiveSegmentProxy);
+        Assert.True(resolved4k.Qualities[0].UsesSplitAudio);
+        Assert.Equal(1440, resolved4k.Qualities[1].Height);
+        Assert.True(resolved4k.Qualities[1].RequiresLiveSegmentProxy);
+        Assert.True(resolved4k.Qualities[1].UsesSplitAudio);
+        Assert.Equal(1080, resolved4k.Qualities[2].Height);
+        Assert.False(resolved4k.Qualities[2].RequiresLiveSegmentProxy);
+        Assert.False(resolved4k.Qualities[2].UsesSplitAudio);
+        Assert.Equal(720, resolved4k.Qualities[3].Height);
+        Assert.False(resolved4k.Qualities[3].RequiresLiveSegmentProxy);
+        Assert.False(resolved4k.Qualities[3].UsesSplitAudio);
+
+        OnlineVideoResolution? resolved1080 = OnlineVideoResolver.ParseYtDlpJson(ytLiveJson, "youtube.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved1080);
+        Assert.Equal("https://hls.example.com/1080.m3u8", resolved1080.StreamUrl);
+        Assert.False(resolved1080.RequiresLiveSegmentProxy);
+        Assert.Null(resolved1080.AudioStreamUrl);
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_SkipsAc3AndEc3AudioAndSelectsAacOverHigherBitrateAc3()
+    {
+        var caps = new HardwareVideoCapabilities(false, true, true, true, true, true, true);
+        const string json = """
+            {
+              "title": "Dolby Live 4K60",
+              "is_live": true,
+              "formats": [
+                { "url": "https://a.example.com/140", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 144 },
+                { "url": "https://a.example.com/380", "vcodec": "none", "acodec": "ac-3", "ext": "m4a", "protocol": "https", "abr": 400 },
+                { "url": "https://a.example.com/ec3", "vcodec": "none", "acodec": "ec-3", "ext": "m4a", "protocol": "https", "abr": 768 },
+                { "url": "https://hls.example.com/1080.m3u8", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "fps": 60, "protocol": "m3u8_native", "ext": "mp4" },
+                { "url": "https://v.example.com/2160_vp9", "vcodec": "vp9", "acodec": "none", "width": 3840, "height": 2160, "fps": 60, "protocol": "https", "ext": "webm", "tbr": 18016 }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(json, "youtube.com", maxHeight: 2160, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("https://a.example.com/140", resolved.AudioStreamUrl);
+        Assert.Contains("144 kbps", resolved.AudioMeta);
+    }
 }

@@ -113,7 +113,16 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
     public ProxyStreamLease Register(
         Uri upstreamUri,
         IReadOnlyDictionary<string, string>? headers = null,
-        string? fileExtension = null)
+        string? fileExtension = null,
+        bool isLiveSegmentStream = false) =>
+        Register(upstreamUri, headers, fileExtension, isLiveSegmentStream, liveAnchor: null);
+
+    internal ProxyStreamLease Register(
+        Uri upstreamUri,
+        IReadOnlyDictionary<string, string>? headers,
+        string? fileExtension,
+        bool isLiveSegmentStream,
+        LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor)
     {
         ArgumentNullException.ThrowIfNull(upstreamUri);
         if (!upstreamUri.IsAbsoluteUri ||
@@ -133,7 +142,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             port = EnsureListenerStartedLocked();
-            var route = new ProxyRoute(upstreamUri, sanitizedHeaders, fallbackMime, _shutdownCts.Token);
+            var route = new ProxyRoute(upstreamUri, sanitizedHeaders, fallbackMime, isLiveSegmentStream, liveAnchor, _shutdownCts.Token);
             _routes[token] = route;
         }
 
@@ -384,6 +393,22 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
 
         try
         {
+            if (route.IsLiveSegmentStream)
+            {
+                bool isMp4Audio = string.Equals(route.FallbackMimeType, "audio/mp4", StringComparison.OrdinalIgnoreCase);
+                await LiveSegmentStitcher.RelayAsync(
+                    (uri, method, completion, token) => SendUpstreamRequestAsync(
+                        route, uri, method, range: null, ifRange: null, completion, token),
+                    route.UpstreamUri,
+                    isHead,
+                    isMp4Audio,
+                    route.LiveAnchor,
+                    clientStream,
+                    onHeadersSent: () => headersSent = true,
+                    requestCts.Token).ConfigureAwait(false);
+                return;
+            }
+
             if (route.UseBoundedRanges &&
                 TryParseSingleByteRange(clientRange, out bool boundedHasRange, out long boundedStart, out long? boundedEnd))
             {
@@ -440,9 +465,26 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
         HttpMethod method,
         string? range,
         string? ifRange,
+        CancellationToken ct) =>
+        SendUpstreamRequestAsync(
+            route,
+            route.UpstreamUri,
+            method,
+            range,
+            ifRange,
+            HttpCompletionOption.ResponseHeadersRead,
+            ct);
+
+    private Task<HttpResponseMessage> SendUpstreamRequestAsync(
+        ProxyRoute route,
+        Uri targetUri,
+        HttpMethod method,
+        string? range,
+        string? ifRange,
+        HttpCompletionOption completionOption,
         CancellationToken ct)
     {
-        var upstreamReq = new HttpRequestMessage(method, route.UpstreamUri);
+        var upstreamReq = new HttpRequestMessage(method, targetUri);
         try
         {
             foreach (KeyValuePair<string, string> header in route.Headers)
@@ -460,7 +502,7 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
                 upstreamReq.Headers.TryAddWithoutValidation("If-Range", SanitizeHeaderValue(ifRange));
             }
 
-            return _httpClient.SendAsync(upstreamReq, HttpCompletionOption.ResponseHeadersRead, ct);
+            return _httpClient.SendAsync(upstreamReq, completionOption, ct);
         }
         catch
         {
@@ -1035,17 +1077,23 @@ public sealed class LocalMediaHeaderProxy : IAsyncDisposable, IDisposable
             Uri upstreamUri,
             KeyValuePair<string, string>[] headers,
             string fallbackMimeType,
+            bool isLiveSegmentStream,
+            LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor,
             CancellationToken shutdownToken)
         {
             UpstreamUri = upstreamUri;
             Headers = headers;
             FallbackMimeType = fallbackMimeType;
+            IsLiveSegmentStream = isLiveSegmentStream;
+            LiveAnchor = liveAnchor;
             _cts = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
         }
 
         public Uri UpstreamUri { get; }
         public KeyValuePair<string, string>[] Headers { get; }
         public string FallbackMimeType { get; }
+        public bool IsLiveSegmentStream { get; }
+        public LiveSegmentStitcher.LiveSequenceAnchor? LiveAnchor { get; }
 
         public bool UseBoundedRanges
         {

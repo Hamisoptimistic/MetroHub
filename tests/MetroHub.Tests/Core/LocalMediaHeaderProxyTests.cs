@@ -412,4 +412,265 @@ public sealed class LocalMediaHeaderProxyTests
             _cts.Dispose();
         }
     }
+
+    [Fact]
+    public async Task Register_LiveWebmSegmentStream_StitchesSequentialSegmentsAndRebasesTimecodes()
+    {
+        byte[] seg10 = BuildTestWebmSegment(timecodeMs: 50_000, includeDuration: true, blockPayload: [0x11, 0x22]);
+        byte[] seg11 = BuildTestWebmSegment(timecodeMs: 55_000, includeDuration: true, blockPayload: [0x33, 0x44, 0x55]);
+
+        await using var upstream = new MockUpstreamServer(async (req, stream, ct) =>
+        {
+            if (!req.Target.Contains("sq=", StringComparison.Ordinal))
+            {
+                byte[] hdr = "HTTP/1.1 200 OK\r\nContent-Type: video/webm\r\nX-Head-Seqnum: 12\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray();
+                await stream.WriteAsync(hdr, ct);
+                return;
+            }
+
+            if (req.Target.Contains("sq=10", StringComparison.Ordinal))
+            {
+                byte[] hdr = Encoding.Latin1.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: video/webm\r\nContent-Length: {seg10.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(hdr, ct);
+                await stream.WriteAsync(seg10, ct);
+                return;
+            }
+
+            if (req.Target.Contains("sq=11", StringComparison.Ordinal))
+            {
+                byte[] hdr = Encoding.Latin1.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: video/webm\r\nContent-Length: {seg11.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(hdr, ct);
+                await stream.WriteAsync(seg11, ct);
+                return;
+            }
+
+            byte[] gone = "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray();
+            await stream.WriteAsync(gone, ct);
+        });
+
+        using var proxy = new LocalMediaHeaderProxy();
+        using LocalMediaHeaderProxy.ProxyStreamLease lease = proxy.Register(
+            new Uri(upstream.BaseUri, "/videoplayback?id=test"),
+            fileExtension: "webm",
+            isLiveSegmentStream: true);
+
+        using var client = new HttpClient();
+        using HttpResponseMessage resp = await client.GetAsync(lease.LocalUri, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal("video/webm", resp.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("none", string.Join(",", resp.Headers.AcceptRanges));
+        Assert.True(resp.Headers.CacheControl?.NoStore);
+
+        byte[] output = await resp.Content.ReadAsByteArrayAsync();
+
+        // Starts with EBML header (1A 45 DF A3) and appears only once (seg11 headers stripped)
+        Assert.True(output.AsSpan().StartsWith(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }));
+        Assert.Equal(-1, output.AsSpan(4).IndexOf(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }));
+
+        // Segment size patched to unknown-size (01 FF FF FF FF FF FF FF) and Duration (44 89) voided
+        Assert.True(output.AsSpan().IndexOf(new byte[] { 0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }) >= 0);
+        Assert.Equal(-1, output.AsSpan().IndexOf(new byte[] { 0x44, 0x89 }));
+
+        // Two clusters present, first rebased to timecode=0, second rebased to timecode=5000 (0x1388)
+        ReadOnlySpan<byte> clusterId = [0x1F, 0x43, 0xB6, 0x75];
+        int firstCluster = output.AsSpan().IndexOf(clusterId);
+        Assert.True(firstCluster > 0);
+        int secondClusterOffset = output.AsSpan(firstCluster + 4).IndexOf(clusterId);
+        Assert.True(secondClusterOffset > 0);
+        int secondCluster = firstCluster + 4 + secondClusterOffset;
+
+        Assert.Equal(0UL, ReadClusterTimecode(output.AsSpan(firstCluster)));
+        Assert.Equal(5_000UL, ReadClusterTimecode(output.AsSpan(secondCluster)));
+    }
+
+    private static ulong ReadClusterTimecode(ReadOnlySpan<byte> clusterSpan)
+    {
+        // Test clusters use 4-byte ID + 8-byte unknown size, followed by E7 88 <8-byte uint64>
+        Assert.Equal((byte)0xE7, clusterSpan[12]);
+        Assert.Equal((byte)0x88, clusterSpan[13]);
+        ulong val = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            val = (val << 8) | clusterSpan[14 + i];
+        }
+        return val;
+    }
+
+    private static byte[] BuildTestWebmSegment(ulong timecodeMs, bool includeDuration, byte[] blockPayload)
+    {
+        using var ms = new MemoryStream();
+        // EBML (1A 45 DF A3), size 4 (0x84), dummy 4 bytes
+        ms.Write([0x1A, 0x45, 0xDF, 0xA3, 0x84, 0x42, 0x86, 0x81, 0x01]);
+
+        // Info (15 49 A9 66) with optional Duration (44 89)
+        byte[] infoPayload = includeDuration
+            ? [0x2A, 0xD7, 0xB1, 0x83, 0x0F, 0x42, 0x40, 0x44, 0x89, 0x84, 0x45, 0x9C, 0x40, 0x00]
+            : [0x2A, 0xD7, 0xB1, 0x83, 0x0F, 0x42, 0x40];
+
+        // Cluster (1F 43 B6 75) unknown size (01 FF FF FF FF FF FF FF) + Timecode (E7 88 <8 bytes>) + SimpleBlock (A3)
+        int clusterLen = 12 + 10 + 2 + blockPayload.Length;
+        long segPayloadLen = (2 + infoPayload.Length + 4) + clusterLen;
+
+        // Segment (18 53 80 67) with finite 8-byte VINT size so patching is tested too
+        ms.Write([0x18, 0x53, 0x80, 0x67]);
+        Span<byte> segSize = stackalloc byte[8];
+        long v = segPayloadLen;
+        for (int i = 7; i >= 0; i--) { segSize[i] = (byte)(v & 0xFF); v >>= 8; }
+        segSize[0] |= 0x01;
+        ms.Write(segSize);
+
+        // Info
+        ms.Write([0x15, 0x49, 0xA9, 0x66]);
+        ms.WriteByte((byte)(0x80 | infoPayload.Length));
+        ms.Write(infoPayload);
+
+        // Cluster
+        ms.Write([0x1F, 0x43, 0xB6, 0x75, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        ms.Write([0xE7, 0x88]);
+        Span<byte> tcBytes = stackalloc byte[8];
+        ulong tc = timecodeMs;
+        for (int i = 7; i >= 0; i--) { tcBytes[i] = (byte)(tc & 0xFF); tc >>= 8; }
+        ms.Write(tcBytes);
+
+        // SimpleBlock
+        ms.WriteByte(0xA3);
+        ms.WriteByte((byte)(0x80 | blockPayload.Length));
+        ms.Write(blockPayload);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public async Task Register_LiveMp4AudioSegmentStream_StitchesMoofMdatAndRebasesTfdt()
+    {
+        byte[] seg10 = BuildTestMp4AudioSegment(baseDecodeTime: 198_828_130_304UL, seqNum: 99, payload: [0xAA, 0xBB]);
+        byte[] seg11 = BuildTestMp4AudioSegment(baseDecodeTime: 198_828_351_488UL, seqNum: 100, payload: [0xCC, 0xDD, 0xEE]);
+
+        await using var upstream = new MockUpstreamServer(async (req, stream, ct) =>
+        {
+            if (!req.Target.Contains("sq=", StringComparison.Ordinal))
+            {
+                byte[] hdr = "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nX-Head-Seqnum: 12\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray();
+                await stream.WriteAsync(hdr, ct);
+                return;
+            }
+
+            if (req.Target.Contains("sq=10", StringComparison.Ordinal))
+            {
+                byte[] hdr = Encoding.Latin1.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {seg10.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(hdr, ct);
+                await stream.WriteAsync(seg10, ct);
+                return;
+            }
+
+            if (req.Target.Contains("sq=11", StringComparison.Ordinal))
+            {
+                byte[] hdr = Encoding.Latin1.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {seg11.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(hdr, ct);
+                await stream.WriteAsync(seg11, ct);
+                return;
+            }
+
+            byte[] gone = "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray();
+            await stream.WriteAsync(gone, ct);
+        });
+
+        using var proxy = new LocalMediaHeaderProxy();
+        using LocalMediaHeaderProxy.ProxyStreamLease lease = proxy.Register(
+            new Uri(upstream.BaseUri, "/videoplayback?id=audio140"),
+            fileExtension: "m4a",
+            isLiveSegmentStream: true);
+
+        using var client = new HttpClient();
+        using HttpResponseMessage resp = await client.GetAsync(lease.LocalUri, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal("audio/mp4", resp.Content.Headers.ContentType?.MediaType);
+
+        byte[] output = await resp.Content.ReadAsByteArrayAsync();
+
+        // Starts with ftyp, moov appears once, emsg stripped, two moof boxes with sequence 1 & 2 and rebased tfdt
+        Assert.Equal(0, output.AsSpan().IndexOf("ftyp"u8) - 4);
+        int firstMoov = output.AsSpan().IndexOf("moov"u8);
+        Assert.True(firstMoov > 0);
+        Assert.Equal(-1, output.AsSpan(firstMoov + 4).IndexOf("moov"u8));
+        Assert.Equal(-1, output.AsSpan().IndexOf("emsg"u8));
+
+        int firstTfdt = output.AsSpan().IndexOf("tfdt"u8);
+        Assert.True(firstTfdt > 0);
+        Assert.Equal(0UL, ReadTfdtV1(output.AsSpan(firstTfdt - 4)));
+
+        int secondTfdtOffset = output.AsSpan(firstTfdt + 4).IndexOf("tfdt"u8);
+        Assert.True(secondTfdtOffset > 0);
+        int secondTfdt = firstTfdt + 4 + secondTfdtOffset;
+        Assert.Equal(221_184UL, ReadTfdtV1(output.AsSpan(secondTfdt - 4)));
+
+        int firstMfhd = output.AsSpan().IndexOf("mfhd"u8);
+        Assert.Equal(1u, ReadBigEndianUInt32(output.AsSpan(firstMfhd + 8)));
+        int secondMfhd = firstMfhd + 4 + output.AsSpan(firstMfhd + 4).IndexOf("mfhd"u8);
+        Assert.Equal(2u, ReadBigEndianUInt32(output.AsSpan(secondMfhd + 8)));
+    }
+
+    private static uint ReadBigEndianUInt32(ReadOnlySpan<byte> span) =>
+        ((uint)span[0] << 24) | ((uint)span[1] << 16) | ((uint)span[2] << 8) | span[3];
+
+    private static ulong ReadTfdtV1(ReadOnlySpan<byte> tfdtBox)
+    {
+        ulong v = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            v = (v << 8) | tfdtBox[12 + i];
+        }
+        return v;
+    }
+
+    private static byte[] BuildTestMp4AudioSegment(ulong baseDecodeTime, uint seqNum, byte[] payload)
+    {
+        static byte[] Box(string fourCc, params byte[][] parts)
+        {
+            int bodyLen = 0;
+            foreach (byte[] p in parts) bodyLen += p.Length;
+            byte[] buf = new byte[8 + bodyLen];
+            uint total = (uint)buf.Length;
+            buf[0] = (byte)(total >> 24);
+            buf[1] = (byte)(total >> 16);
+            buf[2] = (byte)(total >> 8);
+            buf[3] = (byte)total;
+            Encoding.ASCII.GetBytes(fourCc, buf.AsSpan(4, 4));
+            int off = 8;
+            foreach (byte[] p in parts)
+            {
+                Buffer.BlockCopy(p, 0, buf, off, p.Length);
+                off += p.Length;
+            }
+            return buf;
+        }
+
+        byte[] ftyp = Box("ftyp", Encoding.ASCII.GetBytes("iso5\0\0\0\x01iso6"));
+
+        byte[] mdhdBody = new byte[24];
+        mdhdBody[12] = 0; mdhdBody[13] = 0; mdhdBody[14] = 0xAC; mdhdBody[15] = 0x44; // timescale 44100
+        byte[] moov = Box("moov", Box("trak", Box("mdia", Box("mdhd", mdhdBody))));
+        byte[] emsg = Box("emsg", new byte[12]);
+
+        byte[] mfhdBody = new byte[8];
+        mfhdBody[4] = (byte)(seqNum >> 24);
+        mfhdBody[5] = (byte)(seqNum >> 16);
+        mfhdBody[6] = (byte)(seqNum >> 8);
+        mfhdBody[7] = (byte)seqNum;
+
+        byte[] tfdtBody = new byte[12];
+        tfdtBody[0] = 1; // v1
+        ulong t = baseDecodeTime;
+        for (int i = 11; i >= 4; i--) { tfdtBody[i] = (byte)(t & 0xFF); t >>= 8; }
+
+        byte[] moof = Box("moof", Box("mfhd", mfhdBody), Box("traf", Box("tfdt", tfdtBody)));
+        byte[] mdat = Box("mdat", payload);
+
+        using var ms = new MemoryStream();
+        ms.Write(ftyp);
+        ms.Write(moov);
+        ms.Write(emsg);
+        ms.Write(moof);
+        ms.Write(mdat);
+        return ms.ToArray();
+    }
 }

@@ -25,7 +25,8 @@ public sealed record ResolvedVideoQuality(
     IReadOnlyDictionary<string, string>? HttpHeaders = null,
     string? FileExtension = null,
     string? CodecShort = null,
-    string? VideoSummary = null);
+    string? VideoSummary = null,
+    bool RequiresLiveSegmentProxy = false);
 
 public sealed record OnlineVideoResolution(
     string StreamUrl,
@@ -43,7 +44,8 @@ public sealed record OnlineVideoResolution(
     IReadOnlyDictionary<string, string>? AudioHttpHeaders = null,
     string? AudioFileExtension = null,
     string? AudioMeta = null,
-    string? VideoSummary = null);
+    string? VideoSummary = null,
+    bool RequiresLiveSegmentProxy = false);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -52,8 +54,10 @@ public sealed record OnlineVideoResolution(
 public sealed class OnlineVideoResolver
 {
     private const string YtDlpReleaseBaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+    private const string QuickJsReleaseUrl = "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe";
+    private const string QuickJsExpectedSha256 = "FF03398D74EA6E6BD3A8E58058F7003225ABCAC229D7D57775B7AAAE812A49C7";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(4);
-    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(35);
+    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(50);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(14);
     private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
@@ -359,7 +363,7 @@ public sealed class OnlineVideoResolver
 
     private static async Task EnsureHelperAsync(Action<string>? statusCallback, CancellationToken ct)
     {
-        if (HasHelperBinary())
+        if (HasHelperBinary() && HasQuickJsBinary())
         {
             return;
         }
@@ -367,44 +371,79 @@ public sealed class OnlineVideoResolver
         await _helperGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (HasHelperBinary())
+            if (!HasHelperBinary())
             {
-                return;
-            }
+                statusCallback?.Invoke("Setting up...");
+                VideoWallpaperLog.Info("Helper", "Download", "yt-dlp.exe missing; downloading latest release");
+                Directory.CreateDirectory(AppPaths.ToolsDir);
 
-            statusCallback?.Invoke("Setting up...");
-            VideoWallpaperLog.Info("Helper", "Download", "yt-dlp.exe missing; downloading latest release");
-            Directory.CreateDirectory(AppPaths.ToolsDir);
+                string id = Guid.NewGuid().ToString("N");
+                string tempExe = Path.Combine(AppPaths.ToolsDir, $"yt-dlp.exe.{id}.tmp");
+                string tempSums = Path.Combine(AppPaths.ToolsDir, $"SHA2-256SUMS.{id}.tmp");
+                HttpClient client = GetDownloadHttpClient();
 
-            string id = Guid.NewGuid().ToString("N");
-            string tempExe = Path.Combine(AppPaths.ToolsDir, $"yt-dlp.exe.{id}.tmp");
-            string tempSums = Path.Combine(AppPaths.ToolsDir, $"SHA2-256SUMS.{id}.tmp");
-            HttpClient client = GetDownloadHttpClient();
-
-            try
-            {
-                await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "yt-dlp.exe", tempExe, ct).ConfigureAwait(false);
-                await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "SHA2-256SUMS", tempSums, ct).ConfigureAwait(false);
-
-                string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
-                if (!VerifySha256Sums(sums, tempExe))
+                try
                 {
-                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.EnsureHelperAsync", "Helper", "Verify", "yt-dlp.exe SHA-256 verification failed");
-                    throw new InvalidOperationException("yt-dlp download failed checksum verification.");
-                }
+                    await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "yt-dlp.exe", tempExe, ct).ConfigureAwait(false);
+                    await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "SHA2-256SUMS", tempSums, ct).ConfigureAwait(false);
 
-                File.Move(tempExe, AppPaths.YtDlpExePath, overwrite: true);
-                VideoWallpaperLog.Info("Helper", "Ready", $"yt-dlp.exe verified at {AppPaths.YtDlpExePath}");
+                    string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
+                    if (!VerifySha256Sums(sums, tempExe))
+                    {
+                        VideoWallpaperLog.Error(null, "OnlineVideoResolver.EnsureHelperAsync", "Helper", "Verify", "yt-dlp.exe SHA-256 verification failed");
+                        throw new InvalidOperationException("yt-dlp download failed checksum verification.");
+                    }
+
+                    File.Move(tempExe, AppPaths.YtDlpExePath, overwrite: true);
+                    VideoWallpaperLog.Info("Helper", "Ready", $"yt-dlp.exe verified at {AppPaths.YtDlpExePath}");
+                }
+                finally
+                {
+                    Safe.TryIgnore(() => { if (File.Exists(tempExe)) File.Delete(tempExe); }, "OnlineVideoResolver.DeleteTempExe");
+                    Safe.TryIgnore(() => { if (File.Exists(tempSums)) File.Delete(tempSums); }, "OnlineVideoResolver.DeleteTempSums");
+                }
             }
-            finally
+
+            if (!HasQuickJsBinary())
             {
-                Safe.TryIgnore(() => { if (File.Exists(tempExe)) File.Delete(tempExe); }, "OnlineVideoResolver.DeleteTempExe");
-                Safe.TryIgnore(() => { if (File.Exists(tempSums)) File.Delete(tempSums); }, "OnlineVideoResolver.DeleteTempSums");
+                await TryEnsureQuickJsAsync(ct).ConfigureAwait(false);
             }
         }
         finally
         {
             _helperGate.Release();
+        }
+    }
+
+    private static async Task TryEnsureQuickJsAsync(CancellationToken ct)
+    {
+        Directory.CreateDirectory(AppPaths.ToolsDir);
+        string tempQjs = Path.Combine(AppPaths.ToolsDir, $"qjs.exe.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            VideoWallpaperLog.Info("Helper", "Download", "qjs.exe missing; downloading quickjs-ng v0.18.0");
+            HttpClient client = GetDownloadHttpClient();
+            await DownloadToFileAsync(client, QuickJsReleaseUrl, tempQjs, ct).ConfigureAwait(false);
+            if (!VerifyFileSha256(tempQjs, QuickJsExpectedSha256))
+            {
+                VideoWallpaperLog.Warn("Helper", "Verify", "qjs.exe SHA-256 verification failed; skipping QuickJS setup");
+                return;
+            }
+
+            File.Move(tempQjs, AppPaths.QuickJsExePath, overwrite: true);
+            VideoWallpaperLog.Info("Helper", "Ready", $"qjs.exe verified at {AppPaths.QuickJsExePath}");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            VideoWallpaperLog.Warn("Helper", "Download", $"qjs.exe download skipped: {ex.Message}");
+        }
+        finally
+        {
+            Safe.TryIgnore(() => { if (File.Exists(tempQjs)) File.Delete(tempQjs); }, "OnlineVideoResolver.DeleteTempQjs");
         }
     }
 
@@ -445,9 +484,32 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--no-playlist");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
+        if (IsYouTubeUrl(url))
+        {
+            psi.ArgumentList.Add("--extractor-arg");
+            psi.ArgumentList.Add("youtube:formats=incomplete");
+            if (HasQuickJsBinary())
+            {
+                psi.ArgumentList.Add("--js-runtimes");
+                psi.ArgumentList.Add($"quickjs:{AppPaths.QuickJsExePath}");
+            }
+        }
         psi.ArgumentList.Add("--dump-single-json");
         psi.ArgumentList.Add(url);
         return psi;
+    }
+
+    private static bool IsYouTubeUrl(string url)
+    {
+        if (!TryParseHttpUri(url, out _, out Uri? uri))
+        {
+            return false;
+        }
+
+        string host = uri!.Host;
+        return host.Equals("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".youtube.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
@@ -577,7 +639,8 @@ public sealed class OnlineVideoResolver
                 selected.UsesSplitAudio ? AudioHttpHeaders : null,
                 selected.UsesSplitAudio ? AudioFileExtension : null,
                 audioMeta,
-                selected.VideoSummary);
+                selected.VideoSummary,
+                selected.RequiresLiveSegmentProxy);
         }
     }
 
@@ -702,11 +765,21 @@ public sealed class OnlineVideoResolver
             {
                 if (Exists(videoCandidates, static c => c.IsMuxed && c.IsHls))
                 {
-                    videoCandidates.RemoveAll(static c => !(c.IsMuxed && c.IsHls));
+                    int maxMuxedHlsHeight = MaxCandidateHeight(videoCandidates, static c => c.IsMuxed && c.IsHls);
+                    videoCandidates.RemoveAll(c =>
+                        !(c.IsMuxed && c.IsHls) &&
+                        !(c.Height > maxMuxedHlsHeight && IsLiveAdaptiveWebmCandidate(c)));
                 }
                 else if (Exists(videoCandidates, static c => c.IsMuxed))
                 {
                     videoCandidates.RemoveAll(static c => !c.IsMuxed);
+                }
+
+                if (bestAudioUrl is not null && Exists(videoCandidates, static c => IsLiveAdaptiveWebmCandidate(c)))
+                {
+                    effectiveAudioUrl = bestAudioUrl;
+                    effectiveAudioExt = bestAudioExt;
+                    effectiveAudioHeaders = bestAudioHeaders;
                 }
             }
             else
@@ -736,19 +809,24 @@ public sealed class OnlineVideoResolver
             {
                 string label = BackdropCatalog.FormatOnlineVideoQualityLabel(c.Height);
                 string codecShort = FormatCodecShort(c.Vcodec);
+                bool requiresLiveProxy = isLive && IsLiveAdaptiveWebmCandidate(c);
+                bool tierUsesSplitAudio = requiresLiveProxy
+                    ? effectiveAudioUrl is not null
+                    : usesSplitAudio;
                 qualities.Add(new ResolvedVideoQuality(
                     c.Height,
                     label,
                     c.Url,
-                    usesSplitAudio,
+                    tierUsesSplitAudio,
                     FormatStreamMeta(c, isLive),
                     c.HttpHeaders,
                     string.IsNullOrEmpty(c.Ext) ? null : c.Ext,
                     codecShort,
-                    FormatVideoSummary(c, codecShort)));
+                    FormatVideoSummary(c, codecShort, requiresLiveProxy),
+                    requiresLiveProxy));
             }
 
-            string? splitAudioMeta = usesSplitAudio
+            string? splitAudioMeta = effectiveAudioUrl is not null
                 ? FormatSplitAudioMeta(effectiveAudioExt, bestAudioCodec, bestAudioBitrate)
                 : null;
 
@@ -825,6 +903,10 @@ public sealed class OnlineVideoResolver
             if (acodec is not null && !string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase))
             {
                 int audioRank = GetAudioRank(ext, protocol, acodec);
+                if (audioRank < 0)
+                {
+                    return;
+                }
                 double abr = GetJsonDouble(el, "abr");
                 double audioBitrate = abr > 0 ? abr : GetJsonDouble(el, "tbr");
                 if (audioRank > bestAudioRank || (audioRank == bestAudioRank && audioBitrate > bestAudioBitrate))
@@ -956,10 +1038,18 @@ public sealed class OnlineVideoResolver
 
     private static int GetAudioRank(string ext, string protocol, string acodec)
     {
+        if (acodec.StartsWith("ac-3", StringComparison.OrdinalIgnoreCase) ||
+            acodec.StartsWith("ec-3", StringComparison.OrdinalIgnoreCase) ||
+            acodec.StartsWith("eac3", StringComparison.OrdinalIgnoreCase) ||
+            acodec.StartsWith("dts", StringComparison.OrdinalIgnoreCase))
+        {
+            return -1;
+        }
         if (protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase)) return 1;
-        if (string.Equals(ext, "m4a", StringComparison.OrdinalIgnoreCase)) return 3;
-        if (acodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ||
-            acodec.StartsWith("aac", StringComparison.OrdinalIgnoreCase) ||
+        bool isAac = acodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ||
+                     acodec.StartsWith("aac", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(ext, "m4a", StringComparison.OrdinalIgnoreCase)) return isAac ? 4 : 3;
+        if (isAac ||
             string.Equals(ext, "aac", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase))
         {
@@ -1077,6 +1167,24 @@ public sealed class OnlineVideoResolver
         return false;
     }
 
+    private static bool IsLiveAdaptiveWebmCandidate(in VideoCandidate c) =>
+        !c.IsHls &&
+        c.IsVideoOnly &&
+        string.Equals(c.Ext, "webm", StringComparison.OrdinalIgnoreCase);
+
+    private static int MaxCandidateHeight(List<VideoCandidate> candidates, Predicate<VideoCandidate> predicate)
+    {
+        int max = 0;
+        foreach (VideoCandidate c in candidates)
+        {
+            if (predicate(c) && c.Height > max)
+            {
+                max = c.Height;
+            }
+        }
+        return max;
+    }
+
     private static bool Exists(List<VideoCandidate> candidates, Predicate<VideoCandidate> predicate)
     {
         foreach (VideoCandidate c in candidates)
@@ -1121,13 +1229,13 @@ public sealed class OnlineVideoResolver
         return vcodec;
     }
 
-    private static string FormatVideoSummary(in VideoCandidate c, string codecShort)
+    private static string FormatVideoSummary(in VideoCandidate c, string codecShort, bool isLiveAdaptiveProxy = false)
     {
         int w = c.Width > 0 ? c.Width : (c.Height > 0 ? (int)Math.Round(c.Height * 16.0 / 9.0) : 0);
         string res = c.Height > 0 ? (c.Fps > 0 ? $"{w}x{c.Height} @ {Math.Round(c.Fps)}fps" : $"{w}x{c.Height}") : "Unknown";
         string codecName = codecShort switch { "av1" => "AV1", "hevc" => "HEVC", "vp9" => "VP9", "h264" => "H.264", _ => c.Vcodec ?? "Unknown" };
         string codec = !string.IsNullOrEmpty(c.Vcodec) && !string.Equals(codecName, c.Vcodec, StringComparison.OrdinalIgnoreCase) ? $"{codecName} ({c.Vcodec})" : codecName;
-        string proto = c.IsHls ? "HLS (m3u8)" : (string.IsNullOrEmpty(c.Protocol) ? "https" : c.Protocol);
+        string proto = isLiveAdaptiveProxy ? "Live DASH" : (c.IsHls ? "HLS (m3u8)" : (string.IsNullOrEmpty(c.Protocol) ? "https" : c.Protocol));
         return string.IsNullOrEmpty(c.Ext) ? $"{res}, {codec}, {proto}" : $"{res}, {codec}, {c.Ext}, {proto}";
     }
 
@@ -1250,6 +1358,11 @@ public sealed class OnlineVideoResolver
             return false;
         }
 
+        return VerifyFileSha256(filePath, expectedHash);
+    }
+
+    private static bool VerifyFileSha256(string filePath, string expectedHash)
+    {
         using FileStream stream = File.OpenRead(filePath);
         byte[] hash = SHA256.HashData(stream);
         string actualHash = Convert.ToHexString(hash);
@@ -1307,6 +1420,12 @@ public sealed class OnlineVideoResolver
     private static bool HasHelperBinary()
     {
         string path = AppPaths.YtDlpExePath;
+        return File.Exists(path) && new FileInfo(path).Length > 0;
+    }
+
+    private static bool HasQuickJsBinary()
+    {
+        string path = AppPaths.QuickJsExePath;
         return File.Exists(path) && new FileInfo(path).Length > 0;
     }
 

@@ -116,6 +116,27 @@ public class VideoBackdropAudioSyncTests
         Assert.False(result.UpdateCooldown);
     }
 
+    [Theory]
+    [InlineData(1200, 1.03)]
+    [InlineData(-1200, 0.97)]
+    public void EvaluateDrift_LargeDriftWhenSeekDisallowed_NudgesPlaybackRateWithoutSeek(int driftMs, double expectedRate)
+    {
+        TimeSpan videoPos = TimeSpan.FromSeconds(30) + TimeSpan.FromMilliseconds(driftMs);
+        TimeSpan audioPos = TimeSpan.FromSeconds(30);
+
+        DriftCorrection result = VideoBackdropAudioSync.EvaluateDrift(
+            videoPos,
+            audioPos,
+            BaseUtc,
+            BaseUtc - TimeSpan.FromSeconds(4),
+            1.0,
+            allowSeek: false);
+
+        Assert.Equal(expectedRate, result.PlaybackRate);
+        Assert.False(result.ShouldSeek);
+        Assert.True(result.UpdateCooldown);
+    }
+
     [Fact]
     public void FormatMediaFailedMessage_IncludesHResultWhenErrorMessageEmpty()
     {
