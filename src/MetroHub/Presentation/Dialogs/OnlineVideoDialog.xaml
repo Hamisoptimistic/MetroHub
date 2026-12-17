@@ -47,6 +47,15 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
+        <LinearGradientBrush x:Key="CardBottomScrimBrush"
+                             StartPoint="0,0"
+                             EndPoint="0,1"
+                             po:Freeze="True">
+            <GradientStop Offset="0.0" Color="#000B0C10" />
+            <GradientStop Offset="0.45" Color="#A60B0C10" />
+            <GradientStop Offset="1.0" Color="#EB0B0C10" />
+        </LinearGradientBrush>
+
         <DataTemplate x:Key="OnlineVideoThumbnailTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
             <Grid Background="{DynamicResource SurfaceInsetWellBrush}">
                 <ui:SymbolIcon Symbol="Video24"
@@ -364,106 +373,170 @@
             <ItemsControl ItemsSource="{Binding HistoryItems}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <controls:SpacedUniformGrid Columns="3" ColumnGap="16" RowGap="16" />
+                        <controls:SpacedUniformGrid Columns="3" ColumnGap="14" RowGap="14" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type dialogs:OnlineVideoCardItem}">
                         <Border x:Name="CardBorder"
+                                Height="128"
+                                Background="{DynamicResource SurfaceInsetWellBrush}"
+                                BorderThickness="0"
                                 CornerRadius="{DynamicResource ControlCornerRadius}"
-                                BorderThickness="1"
                                 Cursor="Hand"
                                 ToolTip="{Binding Title}"
                                 MouseLeftButtonUp="OnHistoryCardClick"
                                 SnapsToDevicePixels="True"
                                 UseLayoutRounding="True">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource SurfaceGlassSubtleBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderSubtleBrush}" />
-                                    <Style.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-
                             <Grid controls:ClipHelper.IsCornerClipped="True"
                                   controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                  controls:ClipHelper.BorderThickness="1">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="120" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
+                                  controls:ClipHelper.BorderThickness="0">
+                                <!-- Fallback Icon when Thumbnail is Pending/Missing -->
+                                <ui:SymbolIcon Symbol="Video24"
+                                               FontSize="26"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Opacity="0.5"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center">
+                                    <ui:SymbolIcon.Style>
+                                        <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:SymbolIcon.Style>
+                                </ui:SymbolIcon>
 
-                                <Grid Grid.Row="0">
-                                    <ContentControl Content="{Binding}"
-                                                    ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
-                                                    Focusable="False" />
+                                <!-- Full-Bleed Thumbnail -->
+                                <Image Source="{Binding Thumbnail}"
+                                       Stretch="UniformToFill"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
 
-                                    <!-- Lazy Active Playing Indicator (0 visual/animation cost when inactive) -->
-                                    <ContentControl Focusable="False"
-                                                    IsHitTestVisible="False"
-                                                    HorizontalAlignment="Left"
-                                                    VerticalAlignment="Top">
-                                        <ContentControl.Style>
-                                            <Style TargetType="ContentControl">
-                                                <Setter Property="ContentTemplate" Value="{x:Null}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                        <Setter Property="ContentTemplate" Value="{StaticResource ActivePlayingIndicatorTemplate}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </ContentControl.Style>
-                                    </ContentControl>
+                                <!-- Bottom Gradient Scrim: Title + Channel -->
+                                <Border VerticalAlignment="Bottom"
+                                        Background="{StaticResource CardBottomScrimBrush}"
+                                        Padding="12,26,12,10"
+                                        IsHitTestVisible="False">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Channel}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   Opacity="0.85"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,2,0,0"
+                                                   Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </Border>
 
-                                    <!-- Top-Right Hover-Only Remove Button -->
-                                    <Button Width="24"
-                                            Height="24"
-                                            Margin="0,6,6,0"
-                                            Padding="0"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Top"
-                                            ToolTip="Remove"
-                                            Cursor="Hand"
-                                            Click="OnRemoveCardClick">
-                                        <Button.Resources>
-                                            <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
-                                            <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
-                                        </Button.Resources>
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                <Setter Property="Background" Value="#CC0D0D11" />
-                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                <Setter Property="Opacity" Value="0" />
-                                                <Setter Property="IsHitTestVisible" Value="False" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
-                                                        <Setter Property="Opacity" Value="1" />
-                                                        <Setter Property="IsHitTestVisible" Value="True" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                        <TextBlock Text="×"
-                                                   FontSize="15"
-                                                   LineHeight="15"
-                                                   HorizontalAlignment="Center"
+                                <!-- Top-Right Status Pill (● LIVE or Duration; fades out on hover) -->
+                                <Grid HorizontalAlignment="Right"
+                                      VerticalAlignment="Top"
+                                      Margin="8"
+                                      IsHitTestVisible="False">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Opacity" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
+                                                    <Setter Property="Opacity" Value="0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+
+                                    <Border Padding="7,3"
+                                            Background="#CC0B0C10"
+                                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                                            Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     Fill="{DynamicResource StatusDangerBrush}"
+                                                     Margin="0,0,5,0"
+                                                     VerticalAlignment="Center" />
+                                            <TextBlock Text="LIVE"
+                                                       FontSize="10"
+                                                       FontWeight="Bold"
+                                                       LineHeight="12"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       Foreground="#FFFFFF"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Padding="6,3"
+                                            Background="#B80B0C10"
+                                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                                            Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding Duration}"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   LineHeight="12"
+                                                   LineStackingStrategy="BlockLineHeight"
+                                                   Foreground="#FFFFFFFF"
                                                    VerticalAlignment="Center" />
-                                    </Button>
+                                    </Border>
                                 </Grid>
 
-                                <!-- Trimmed Title -->
-                                <TextBlock Grid.Row="1"
-                                           Text="{Binding Title}"
-                                           FontSize="{DynamicResource TypeCaptionFontSize}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           Margin="12,10,12,10" />
+                                <!-- Top-Left Lazy Active Playing Indicator -->
+                                <ContentControl Focusable="False"
+                                                IsHitTestVisible="False"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Top">
+                                    <ContentControl.Style>
+                                        <Style TargetType="ContentControl">
+                                            <Setter Property="ContentTemplate" Value="{x:Null}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                    <Setter Property="ContentTemplate" Value="{StaticResource ActivePlayingIndicatorTemplate}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ContentControl.Style>
+                                </ContentControl>
+
+                                <!-- Top-Right Hover-Only Remove Button -->
+                                <Button Width="24"
+                                        Height="24"
+                                        Margin="0,8,8,0"
+                                        Padding="0"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        ToolTip="Remove"
+                                        Cursor="Hand"
+                                        Click="OnRemoveCardClick">
+                                    <Button.Resources>
+                                        <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
+                                        <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
+                                    </Button.Resources>
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                            <Setter Property="Background" Value="#CC0D0D11" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                            <Setter Property="Opacity" Value="0" />
+                                            <Setter Property="IsHitTestVisible" Value="False" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
+                                                    <Setter Property="Opacity" Value="1" />
+                                                    <Setter Property="IsHitTestVisible" Value="True" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <TextBlock Text="×"
+                                               FontSize="15"
+                                               LineHeight="15"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Button>
                             </Grid>
                         </Border>
                     </DataTemplate>
