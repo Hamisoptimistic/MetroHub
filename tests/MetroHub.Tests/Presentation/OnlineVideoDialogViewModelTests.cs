@@ -696,6 +696,61 @@ public class OnlineVideoDialogViewModelTests
             OnlineVideoDialogViewModel.FormatResolveError(new TimeoutException("Online video resolution timed out.")));
     }
 
+    [Fact]
+    public async Task HistoryAndAddPreview_UseSourceIconFallbackOnlyWhenThumbnailIsMissing()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            BitmapImage thumb = CreateFrozenTestBitmap();
+            BitmapImage icon = CreateFrozenTestBitmap();
+
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://kick.com/sneako/videos/1", "Kick VOD"),
+                new OnlineVideoHistoryItem("https://www.youtube.com/watch?v=abc", "YouTube Video", "https://i.ytimg.com/vi/abc/hqdefault.jpg")
+            ];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (_, _, _, _) => Task.FromResult(new OnlineVideoResolution("https://stream.example.com/kick.m3u8", "Kick Live", IsDirect: false, IsLive: true)),
+                (url, _, _) => Task.FromResult<BitmapImage?>(url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ? thumb : null),
+                (_, _) => Task.FromResult<BitmapImage?>(icon));
+
+            for (int i = 0; i < 40 && (vm.HistoryItems[0].SourceIcon is null || vm.HistoryItems[1].Thumbnail is null); i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.Null(vm.HistoryItems[0].Thumbnail);
+            Assert.Same(icon, vm.HistoryItems[0].SourceIcon);
+            Assert.True(vm.HistoryItems[0].HasSourceIcon);
+
+            Assert.Same(thumb, vm.HistoryItems[1].Thumbnail);
+            Assert.Null(vm.HistoryItems[1].SourceIcon);
+
+            // Adding a resolved preview without a thumbnail preserves Preview.SourceIcon on the Recent card.
+            vm.InputUrl = "https://kick.com/sneako";
+            await vm.SearchAsync();
+            Assert.Same(icon, vm.Preview!.SourceIcon);
+
+            vm.AddPreview();
+            Assert.Null(vm.HistoryItems[0].Thumbnail);
+            Assert.Same(icon, vm.HistoryItems[0].SourceIcon);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };

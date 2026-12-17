@@ -303,6 +303,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         current.BackdropType = "OnlineVideo";
 
         BitmapImage? loadedThumb = preview.Thumbnail;
+        BitmapImage? loadedSourceIcon = preview.SourceIcon;
         CancelCts(ref _previewThumbCts);
         ClearPreview();
 
@@ -316,14 +317,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             newHistoryItem.IsLive,
             isActive: true)
         {
-            Thumbnail = loadedThumb
+            Thumbnail = loadedThumb,
+            SourceIcon = loadedSourceIcon
         };
         HistoryItems.Insert(0, card);
         UpdateActiveMarkers(newHistoryItem.Url);
 
         if (loadedThumb is null)
         {
-            FetchThumbnailAsync(card, _lifetimeCts.Token).FireAndForget("OnlineVideoDialogViewModel.LoadAddedCardThumb");
+            LoadMissingCardAssetsAsync(card, _lifetimeCts.Token)
+                .FireAndForget("OnlineVideoDialogViewModel.LoadAddedCardThumb");
         }
 
         InputUrl = string.Empty;
@@ -486,7 +489,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             {
                 await gate.WaitAsync(ct).ConfigureAwait(true);
                 entered = true;
-                await FetchThumbnailAsync(card, ct).ConfigureAwait(true);
+                await LoadMissingCardAssetsAsync(card, ct).ConfigureAwait(true);
             }
             catch (OperationCanceledException ex)
             {
@@ -497,6 +500,37 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 if (entered) gate.Release();
             }
         })).ConfigureAwait(false);
+    }
+
+    private async Task LoadMissingCardAssetsAsync(OnlineVideoCardItem card, CancellationToken ct)
+    {
+        await FetchThumbnailAsync(card, ct).ConfigureAwait(true);
+        if (card.Thumbnail is null && card.SourceIcon is null && card.HasSourceHost)
+        {
+            await FetchCardFaviconAsync(card, ct).ConfigureAwait(true);
+        }
+    }
+
+    private async Task FetchCardFaviconAsync(OnlineVideoCardItem card, CancellationToken ct)
+    {
+        try
+        {
+            if (ct.IsCancellationRequested || _disposed || card.IsRemoved) return;
+
+            BitmapImage? icon = await _faviconLoader(card.Url, ct).ConfigureAwait(true);
+            if (icon is not null && card.SourceIcon is null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
+            {
+                card.SourceIcon = icon;
+            }
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchCardFaviconCancelled");
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchCardFavicon");
+        }
     }
 
     private void StartPreviewAssetsLoad(

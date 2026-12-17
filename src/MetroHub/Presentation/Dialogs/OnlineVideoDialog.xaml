@@ -56,25 +56,57 @@
             <GradientStop Offset="1.0" Color="#EB0B0C10" />
         </LinearGradientBrush>
 
-        <DataTemplate x:Key="OnlineVideoThumbnailTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
-            <Grid Background="{DynamicResource SurfaceInsetWellBrush}">
+        <DataTemplate x:Key="OnlineVideoThumbnailFallbackTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
+            <Grid IsHitTestVisible="False">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+
+                <Image Source="{Binding SourceIcon}"
+                       Width="36"
+                       Height="36"
+                       Stretch="Uniform"
+                       Opacity="0.85"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       controls:ClipHelper.IsCornerClipped="True"
+                       controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding HasSourceIcon, Converter={StaticResource BoolToVis}}" />
+
                 <ui:SymbolIcon Symbol="Video24"
                                FontSize="26"
                                Foreground="{DynamicResource TextSecondaryBrush}"
-                               Opacity="0.6"
+                               Opacity="0.55"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center">
                     <ui:SymbolIcon.Style>
                         <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
                             <Setter Property="Visibility" Value="Visible" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                <DataTrigger Binding="{Binding HasSourceIcon}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </ui:SymbolIcon.Style>
                 </ui:SymbolIcon>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="OnlineVideoThumbnailTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
+            <Grid Background="{DynamicResource SurfaceInsetWellBrush}">
+                <ContentControl Content="{Binding}"
+                                ContentTemplate="{StaticResource OnlineVideoThumbnailFallbackTemplate}"
+                                Focusable="False"
+                                IsHitTestVisible="False" />
 
                 <Image Source="{Binding Thumbnail}"
                        Stretch="UniformToFill"
@@ -617,24 +649,11 @@
                             <Grid controls:ClipHelper.IsCornerClipped="True"
                                   controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                                   controls:ClipHelper.BorderThickness="0">
-                                <!-- Fallback Icon when Thumbnail is Pending/Missing -->
-                                <ui:SymbolIcon Symbol="Video24"
-                                               FontSize="26"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               Opacity="0.5"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center">
-                                    <ui:SymbolIcon.Style>
-                                        <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:SymbolIcon.Style>
-                                </ui:SymbolIcon>
+                                <!-- Fallback Favicon / Icon when Thumbnail is Pending/Missing -->
+                                <ContentControl Content="{Binding}"
+                                                ContentTemplate="{StaticResource OnlineVideoThumbnailFallbackTemplate}"
+                                                Focusable="False"
+                                                IsHitTestVisible="False" />
 
                                 <!-- Full-Bleed Thumbnail -->
                                 <Image Source="{Binding Thumbnail}"
