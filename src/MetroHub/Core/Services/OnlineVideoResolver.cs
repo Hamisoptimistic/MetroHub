@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -54,6 +55,7 @@ public sealed record OnlineVideoResolution(
 public sealed class OnlineVideoResolver
 {
     private const string YtDlpReleaseBaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+    private const string YtDlpWinZipName = "yt-dlp_win.zip";
     private const string QuickJsReleaseUrl = "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe";
     private const string QuickJsExpectedSha256 = "FF03398D74EA6E6BD3A8E58058F7003225ABCAC229D7D57775B7AAAE812A49C7";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(4);
@@ -321,38 +323,21 @@ public sealed class OnlineVideoResolver
                     return;
                 }
 
-                var psi = new ProcessStartInfo
+                await InstallYtDlpFromReleaseAsync(GetDownloadHttpClient(), CancellationToken.None).ConfigureAwait(false);
+                VideoWallpaperLog.Info("Helper", "Update", $"yt-dlp updated from {YtDlpWinZipName}");
+                settings.YtDlpLastUpdatedUtc = DateTime.UtcNow;
+                if (onUpdated is not null)
                 {
-                    FileName = AppPaths.YtDlpExePath,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                psi.ArgumentList.Add("-U");
-
-                var (exitCode, _, _) = _processRunner is not null
-                    ? await _processRunner(psi, CancellationToken.None).ConfigureAwait(false)
-                    : await RunProcessAsync(psi, TimeSpan.FromSeconds(60), CancellationToken.None).ConfigureAwait(false);
-
-                VideoWallpaperLog.Info("Helper", "Update", $"yt-dlp self-update exit={exitCode}");
-                if (exitCode == 0)
+                    Safe.Try(() => onUpdated.Invoke(), "OnlineVideoResolver.SelfUpdateCallback");
+                }
+                else
                 {
-                    settings.YtDlpLastUpdatedUtc = DateTime.UtcNow;
-                    if (onUpdated is not null)
-                    {
-                        Safe.Try(() => onUpdated.Invoke(), "OnlineVideoResolver.SelfUpdateCallback");
-                    }
-                    else
-                    {
-                        StorageService.SaveSettings(settings);
-                    }
+                    StorageService.SaveSettings(settings);
                 }
             }
             catch (Exception ex)
             {
-                VideoWallpaperLog.Error(ex, "OnlineVideoResolver.SelfUpdate", "Helper", "Update", "yt-dlp self-update failed");
+                VideoWallpaperLog.Error(ex, "OnlineVideoResolver.SelfUpdate", "Helper", "Update", "yt-dlp update failed");
             }
             finally
             {
@@ -374,34 +359,9 @@ public sealed class OnlineVideoResolver
             if (!HasHelperBinary())
             {
                 statusCallback?.Invoke("Setting up...");
-                VideoWallpaperLog.Info("Helper", "Download", "yt-dlp.exe missing; downloading latest release");
-                Directory.CreateDirectory(AppPaths.ToolsDir);
-
-                string id = Guid.NewGuid().ToString("N");
-                string tempExe = Path.Combine(AppPaths.ToolsDir, $"yt-dlp.exe.{id}.tmp");
-                string tempSums = Path.Combine(AppPaths.ToolsDir, $"SHA2-256SUMS.{id}.tmp");
-                HttpClient client = GetDownloadHttpClient();
-
-                try
-                {
-                    await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "yt-dlp.exe", tempExe, ct).ConfigureAwait(false);
-                    await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "SHA2-256SUMS", tempSums, ct).ConfigureAwait(false);
-
-                    string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
-                    if (!VerifySha256Sums(sums, tempExe))
-                    {
-                        VideoWallpaperLog.Error(null, "OnlineVideoResolver.EnsureHelperAsync", "Helper", "Verify", "yt-dlp.exe SHA-256 verification failed");
-                        throw new InvalidOperationException("yt-dlp download failed checksum verification.");
-                    }
-
-                    File.Move(tempExe, AppPaths.YtDlpExePath, overwrite: true);
-                    VideoWallpaperLog.Info("Helper", "Ready", $"yt-dlp.exe verified at {AppPaths.YtDlpExePath}");
-                }
-                finally
-                {
-                    Safe.TryIgnore(() => { if (File.Exists(tempExe)) File.Delete(tempExe); }, "OnlineVideoResolver.DeleteTempExe");
-                    Safe.TryIgnore(() => { if (File.Exists(tempSums)) File.Delete(tempSums); }, "OnlineVideoResolver.DeleteTempSums");
-                }
+                VideoWallpaperLog.Info("Helper", "Download", $"{YtDlpWinZipName} missing; downloading latest release");
+                await InstallYtDlpFromReleaseAsync(GetDownloadHttpClient(), ct).ConfigureAwait(false);
+                VideoWallpaperLog.Info("Helper", "Ready", $"yt-dlp verified at {AppPaths.YtDlpExePath}");
             }
 
             if (!HasQuickJsBinary())
@@ -412,6 +372,86 @@ public sealed class OnlineVideoResolver
         finally
         {
             _helperGate.Release();
+        }
+    }
+
+    private static async Task InstallYtDlpFromReleaseAsync(HttpClient client, CancellationToken ct)
+    {
+        Directory.CreateDirectory(AppPaths.ToolsDir);
+        string id = Guid.NewGuid().ToString("N");
+        string tempZip = Path.Combine(AppPaths.ToolsDir, $"yt-dlp_win.{id}.tmp.zip");
+        string tempSums = Path.Combine(AppPaths.ToolsDir, $"SHA2-256SUMS.{id}.tmp");
+
+        try
+        {
+            await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + YtDlpWinZipName, tempZip, ct).ConfigureAwait(false);
+            await DownloadToFileAsync(client, YtDlpReleaseBaseUrl + "SHA2-256SUMS", tempSums, ct).ConfigureAwait(false);
+
+            string sums = await File.ReadAllTextAsync(tempSums, ct).ConfigureAwait(false);
+            if (!VerifySha256Sums(sums, tempZip, YtDlpWinZipName))
+            {
+                VideoWallpaperLog.Error(null, "OnlineVideoResolver.InstallYtDlpFromReleaseAsync", "Helper", "Verify", $"{YtDlpWinZipName} SHA-256 verification failed");
+                throw new InvalidOperationException("yt-dlp download failed checksum verification.");
+            }
+
+            string legacyExePath = Path.Combine(AppPaths.ToolsDir, "yt-dlp.exe");
+            ExtractAndInstallYtDlp(tempZip, AppPaths.YtDlpDir, legacyExePath);
+        }
+        finally
+        {
+            Safe.TryIgnore(() => { if (File.Exists(tempZip)) File.Delete(tempZip); }, "OnlineVideoResolver.DeleteTempZip");
+            Safe.TryIgnore(() => { if (File.Exists(tempSums)) File.Delete(tempSums); }, "OnlineVideoResolver.DeleteTempSums");
+        }
+    }
+
+    internal static void ExtractAndInstallYtDlp(string zipPath, string targetDir, string? legacyExePath = null)
+    {
+        string parentDir = Path.GetDirectoryName(targetDir) ?? AppPaths.ToolsDir;
+        Directory.CreateDirectory(parentDir);
+
+        string id = Guid.NewGuid().ToString("N");
+        string stageDir = Path.Combine(parentDir, $"yt-dlp.{id}.stage");
+        string backupDir = Path.Combine(parentDir, $"yt-dlp.{id}.bak");
+
+        try
+        {
+            ZipFile.ExtractToDirectory(zipPath, stageDir, overwriteFiles: true);
+            string stagedExe = Path.Combine(stageDir, "yt-dlp.exe");
+            string stagedInternal = Path.Combine(stageDir, "_internal");
+            if (!File.Exists(stagedExe) || !Directory.Exists(stagedInternal))
+            {
+                throw new InvalidOperationException("Downloaded yt-dlp package is missing required files.");
+            }
+
+            bool movedOld = false;
+            if (Directory.Exists(targetDir))
+            {
+                Directory.Move(targetDir, backupDir);
+                movedOld = true;
+            }
+
+            try
+            {
+                Directory.Move(stageDir, targetDir);
+            }
+            catch
+            {
+                if (movedOld && !Directory.Exists(targetDir) && Directory.Exists(backupDir))
+                {
+                    Safe.TryIgnore(() => Directory.Move(backupDir, targetDir), "OnlineVideoResolver.RollbackYtDlpDir");
+                }
+                throw;
+            }
+
+            if (!string.IsNullOrEmpty(legacyExePath))
+            {
+                Safe.TryIgnore(() => { if (File.Exists(legacyExePath)) File.Delete(legacyExePath); }, "OnlineVideoResolver.DeleteLegacyYtDlpExe");
+            }
+        }
+        finally
+        {
+            Safe.TryIgnore(() => { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, recursive: true); }, "OnlineVideoResolver.DeleteStageDir");
+            Safe.TryIgnore(() => { if (Directory.Exists(backupDir)) Directory.Delete(backupDir, recursive: true); }, "OnlineVideoResolver.DeleteBackupDir");
         }
     }
 
@@ -1420,7 +1460,9 @@ public sealed class OnlineVideoResolver
     private static bool HasHelperBinary()
     {
         string path = AppPaths.YtDlpExePath;
-        return File.Exists(path) && new FileInfo(path).Length > 0;
+        return File.Exists(path) &&
+               new FileInfo(path).Length > 0 &&
+               Directory.Exists(Path.Combine(AppPaths.YtDlpDir, "_internal"));
     }
 
     private static bool HasQuickJsBinary()

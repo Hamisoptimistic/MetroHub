@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -558,6 +559,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
 
         Assert.True(OnlineVideoResolver.VerifySha256Sums(validSums, filePath));
         Assert.True(OnlineVideoResolver.VerifySha256Sums(binaryModeSums, filePath));
+        Assert.True(OnlineVideoResolver.VerifySha256Sums($"{actualHex}  yt-dlp_win.zip", filePath, "yt-dlp_win.zip"));
         Assert.False(OnlineVideoResolver.VerifySha256Sums(wrongHashSums, filePath));
         Assert.False(OnlineVideoResolver.VerifySha256Sums(missingEntrySums, filePath));
         Assert.False(OnlineVideoResolver.VerifySha256Sums(string.Empty, filePath));
@@ -1024,5 +1026,38 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.NotNull(resolved);
         Assert.Equal("https://a.example.com/140", resolved.AudioStreamUrl);
         Assert.Contains("144 kbps", resolved.AudioMeta);
+    }
+
+    [Fact]
+    public void ExtractAndInstallYtDlp_ExtractsPackageReplacesStaleFilesAndRemovesLegacyExe()
+    {
+        string targetDir = Path.Combine(_tempDir, "tools", "yt-dlp");
+        string legacyExe = Path.Combine(_tempDir, "tools", "yt-dlp.exe");
+        Directory.CreateDirectory(Path.Combine(targetDir, "_internal"));
+        File.WriteAllText(Path.Combine(targetDir, "_internal", "stale.dll"), "old");
+        File.WriteAllText(legacyExe, "legacy-onefile");
+
+        string zipPath = Path.Combine(_tempDir, "yt-dlp_win.zip");
+        using (ZipArchive archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            ZipArchiveEntry exeEntry = archive.CreateEntry("yt-dlp.exe");
+            using (var writer = new StreamWriter(exeEntry.Open()))
+            {
+                writer.Write("new-exe");
+            }
+
+            ZipArchiveEntry pydEntry = archive.CreateEntry("_internal/python314.dll");
+            using (var writer = new StreamWriter(pydEntry.Open()))
+            {
+                writer.Write("python-dll");
+            }
+        }
+
+        OnlineVideoResolver.ExtractAndInstallYtDlp(zipPath, targetDir, legacyExe);
+
+        Assert.Equal("new-exe", File.ReadAllText(Path.Combine(targetDir, "yt-dlp.exe")));
+        Assert.Equal("python-dll", File.ReadAllText(Path.Combine(targetDir, "_internal", "python314.dll")));
+        Assert.False(File.Exists(Path.Combine(targetDir, "_internal", "stale.dll")));
+        Assert.False(File.Exists(legacyExe));
     }
 }
