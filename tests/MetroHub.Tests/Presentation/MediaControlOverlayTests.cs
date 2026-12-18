@@ -682,4 +682,131 @@ public class MediaControlOverlayTests
             }
         });
     }
+
+    [Fact]
+    public void BackdropManager_FormatOnlineVideoInfo_FormatsSplitAndLiveStreams()
+    {
+        var splitResolution = new OnlineVideoResolution(
+            "https://cdn.example.com/v.mp4",
+            "Split Video",
+            IsDirect: false,
+            AudioStreamUrl: "https://cdn.example.com/a.m4a",
+            Qualities:
+            [
+                new ResolvedVideoQuality(
+                    1080, "1080p", "https://cdn.example.com/v.mp4", UsesSplitAudio: true,
+                    CodecShort: "h264", Fps: 60, VideoBitrateKbps: 4820,
+                    DynamicRange: "SDR", FileSizeBytes: 209_715_200)
+            ],
+            AudioCodec: "mp4a.40.2",
+            AudioBitrateKbps: 192,
+            AudioFileSizeBytes: 50_751_078);
+
+        OnlineVideoInfo splitInfo = OnlineVideoResolver.FormatOnlineVideoInfo(
+            splitResolution, 1080, 1920, 1080,
+            isActive: true, isPaused: false, isBuffering: false, bufferingProgress: 1.0, isLive: false);
+
+        Assert.Equal("1920 × 1080 @ 60 fps", splitInfo.Resolution);
+        Assert.Equal("Video: AVC (H.264) / Audio: AAC", splitInfo.Codecs);
+        Assert.Equal("Video: 4,820 kbps / Audio: 192 kbps", splitInfo.Bitrate);
+        Assert.Equal("Playing · 100%", splitInfo.Buffer);
+        Assert.Equal("SDR", splitInfo.Range);
+        Assert.Equal("248.4 MB", splitInfo.Size);
+
+        var liveResolution = new OnlineVideoResolution(
+            "https://cdn.example.com/live.m3u8",
+            "Live Stream",
+            IsDirect: false,
+            IsLive: true,
+            Qualities:
+            [
+                new ResolvedVideoQuality(
+                    2160, "4K", "https://cdn.example.com/live.m3u8", UsesSplitAudio: false,
+                    CodecShort: "vp9", Fps: 30, VideoBitrateKbps: 12000,
+                    DynamicRange: "HDR10", MuxedAudioCodec: "opus")
+            ]);
+
+        OnlineVideoInfo liveInfo = OnlineVideoResolver.FormatOnlineVideoInfo(
+            liveResolution, 2160, 3840, 2160,
+            isActive: true, isPaused: false, isBuffering: true, bufferingProgress: 0.42, isLive: true);
+
+        Assert.Equal("3840 × 2160 @ 30 fps", liveInfo.Resolution);
+        Assert.Equal("Video: VP9 / Audio: Opus", liveInfo.Codecs);
+        Assert.Equal("Video: 12,000 kbps / Audio: Muxed", liveInfo.Bitrate);
+        Assert.Equal("Buffering · 42%", liveInfo.Buffer);
+        Assert.Equal("HDR10", liveInfo.Range);
+        Assert.Equal("Live", liveInfo.Size);
+    }
+
+    [Fact]
+    public void MediaControlOverlayControl_InfoFlyout_OpensPopulatesAndTracksIsInteracting()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                ShowMediaControlOverlay = true,
+                OnlineVideoUrl = "https://example.com/watch?v=info"
+            };
+
+            var window = new Window
+            {
+                Width = 800,
+                Height = 60,
+                Left = -10000,
+                Top = -10000,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = WindowStyle.None
+            };
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            window.Content = overlay;
+            window.Show();
+            try
+            {
+                overlay.Attach(mgr, () => settings, () => { });
+                overlay.SetActive(true);
+                overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                    true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),
+                    true, false, false, false, [], 0));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                var infoButton = Assert.IsType<Button>(overlay.FindName("InfoButton"));
+                var infoFlyout = Assert.IsType<Wpf.Ui.Controls.Flyout>(overlay.FindName("InfoFlyout"));
+                Assert.True(infoButton.IsEnabled);
+
+                infoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                Assert.True(infoFlyout.IsOpen);
+                Assert.True(overlay.IsInteracting);
+                Assert.Equal("Idle", Assert.IsType<TextBlock>(overlay.FindName("InfoBufferText")).Text);
+
+                // Heartbeat tick on a single-quality stream must not close InfoFlyout.
+                overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
+                    true, false, false, 1.0, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(2),
+                    true, false, false, false, [], 0));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.True(infoFlyout.IsOpen);
+                Assert.True(overlay.IsInteracting);
+
+                overlay.CloseMenus();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                Assert.False(infoFlyout.IsOpen);
+                Assert.False(overlay.IsInteracting);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

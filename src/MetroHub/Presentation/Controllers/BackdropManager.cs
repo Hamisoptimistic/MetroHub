@@ -134,6 +134,7 @@ public sealed class BackdropManager : IDisposable
     private bool _forceOnlineVideo1080Fallback;
     private IReadOnlyList<ResolvedVideoQuality> _currentVideoQualities = [];
     private int _activeQualityHeight;
+    private OnlineVideoResolution? _currentOnlineResolution;
     private string? _pendingRestoreUrl;
     private TimeSpan? _pendingRestorePosition;
     private bool _pendingRestorePaused;
@@ -385,6 +386,56 @@ public sealed class BackdropManager : IDisposable
             _activeQualityHeight,
             isBuffering,
             isLive && (_isLiveBehind || _isVideoPausedByUser));
+    }
+
+    public OnlineVideoInfo GetOnlineVideoInfo()
+    {
+        var settings = _settingsProvider();
+        if (!IsOnlineVideoBackdrop(settings.BackdropType))
+        {
+            return new OnlineVideoInfo("—", "—", "—", "Idle", "—", "—");
+        }
+
+        uint naturalW = 0;
+        uint naturalH = 0;
+        bool isActive = false;
+        bool isBuffering = _isLiveResyncing;
+        double bufferingProgress = 0.0;
+
+        if (_compositionVideoHost is { IsActive: true } compHost)
+        {
+            isActive = true;
+            naturalW = compHost.LastNaturalWidth;
+            naturalH = compHost.LastNaturalHeight;
+            isBuffering |= compHost.IsOpeningOrBuffering;
+            bufferingProgress = compHost.BufferingProgress;
+        }
+        else if (_wallpaperVideo is { Visibility: Visibility.Visible, Source: not null })
+        {
+            isActive = true;
+            naturalW = (uint)Math.Max(0, _wallpaperVideo.NaturalVideoWidth);
+            naturalH = (uint)Math.Max(0, _wallpaperVideo.NaturalVideoHeight);
+            isBuffering |= !_isWpfVideoOpened || _isWpfVideoBuffering;
+            bufferingProgress = Safe.Try(
+                () => _wallpaperVideo.BufferingProgress,
+                fallback: _isWpfVideoOpened && !_isWpfVideoBuffering ? 1.0 : 0.0,
+                "BackdropManager.WpfBufferingProgress");
+        }
+        else if (_isLiveResyncing)
+        {
+            isActive = true;
+        }
+
+        return OnlineVideoResolver.FormatOnlineVideoInfo(
+            _currentOnlineResolution,
+            _activeQualityHeight,
+            naturalW,
+            naturalH,
+            isActive,
+            _isVideoPausedByUser,
+            isBuffering,
+            bufferingProgress,
+            _currentVideoIsLive || _isLiveResyncing);
     }
 
     internal static string? ResolveAdjacentHistoryUrl(
@@ -1178,6 +1229,7 @@ public sealed class BackdropManager : IDisposable
                     });
                     _currentVideoQualities = resolved.Qualities ?? [];
                     _activeQualityHeight = ResolveActiveQualityHeight(resolved);
+                    _currentOnlineResolution = resolved;
                     string site = VideoWallpaperLog.FormatSourceLabel(settings.OnlineVideoUrl).Split(' ')[0];
                     string tag = resolved.IsLive ? "Live" : BackdropCatalog.FormatOnlineVideoQualityLabel(_activeQualityHeight);
                     _pendingVideoLog = ($"Playing ({tag} · {site})", settings.OnlineVideoUrl, resolved, false, resolveElapsedMs);
@@ -2448,6 +2500,7 @@ public sealed class BackdropManager : IDisposable
     {
         _currentVideoQualities = [];
         _activeQualityHeight = 0;
+        _currentOnlineResolution = null;
     }
 
     private void ClearPendingOnlineVideoRestore()
@@ -2508,6 +2561,7 @@ public sealed class BackdropManager : IDisposable
                 IsSameStreamTarget(_currentAudioStreamUrl, _audioProxyLease, resolvedAudioUrl, resolved.AudioHttpHeaders, resolved.AudioFileExtension, resolved.RequiresLiveSegmentProxy && !string.Equals(resolved.AudioFileExtension, "m3u8", StringComparison.OrdinalIgnoreCase)))
             {
                 _activeQualityHeight = nextHeight;
+            _currentOnlineResolution = resolved;
                 OnlineVideoStateChanged?.Invoke();
                 VideoWallpaperLog.Info("Backdrop", "Quality", $"Already playing {BackdropCatalog.FormatOnlineVideoQualityLabel(nextHeight)}");
                 return;
@@ -2526,6 +2580,7 @@ public sealed class BackdropManager : IDisposable
             _pendingRestorePosition = savedPos;
             _pendingRestorePaused = wasPaused;
             _activeQualityHeight = nextHeight;
+            _currentOnlineResolution = resolved;
 
             bool isLiveAudioSegmentStream = resolved.RequiresLiveSegmentProxy &&
                                             resolvedAudioUrl is not null &&

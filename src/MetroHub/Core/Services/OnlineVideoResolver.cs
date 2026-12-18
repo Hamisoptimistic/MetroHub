@@ -27,7 +27,12 @@ public sealed record ResolvedVideoQuality(
     string? FileExtension = null,
     string? CodecShort = null,
     string? VideoSummary = null,
-    bool RequiresLiveSegmentProxy = false);
+    bool RequiresLiveSegmentProxy = false,
+    double Fps = 0,
+    double VideoBitrateKbps = 0,
+    string? DynamicRange = null,
+    long? FileSizeBytes = null,
+    string? MuxedAudioCodec = null);
 
 public sealed record OnlineVideoResolution(
     string StreamUrl,
@@ -46,7 +51,18 @@ public sealed record OnlineVideoResolution(
     string? AudioFileExtension = null,
     string? AudioMeta = null,
     string? VideoSummary = null,
-    bool RequiresLiveSegmentProxy = false);
+    bool RequiresLiveSegmentProxy = false,
+    string? AudioCodec = null,
+    double AudioBitrateKbps = 0,
+    long? AudioFileSizeBytes = null);
+
+public readonly record struct OnlineVideoInfo(
+    string Resolution,
+    string Codecs,
+    string Bitrate,
+    string Buffer,
+    string Range,
+    string Size);
 
 /// <summary>
 /// Resolves online video URLs into playable stream URLs using direct media detection or an on-demand,
@@ -836,6 +852,9 @@ public sealed class OnlineVideoResolver
         IReadOnlyDictionary<string, string>? AudioHttpHeaders,
         string? AudioFileExtension,
         string? SplitAudioMeta,
+        string? SplitAudioCodec,
+        double SplitAudioBitrateKbps,
+        long? SplitAudioFileSizeBytes,
         IReadOnlyList<ResolvedVideoQuality> Qualities)
     {
         public OnlineVideoResolution ToResolution(int normalizedMaxHeight)
@@ -871,7 +890,10 @@ public sealed class OnlineVideoResolver
                 selected.UsesSplitAudio ? AudioFileExtension : null,
                 audioMeta,
                 selected.VideoSummary,
-                selected.RequiresLiveSegmentProxy);
+                selected.RequiresLiveSegmentProxy,
+                selected.UsesSplitAudio ? SplitAudioCodec : selected.MuxedAudioCodec,
+                selected.UsesSplitAudio ? SplitAudioBitrateKbps : 0,
+                selected.UsesSplitAudio ? SplitAudioFileSizeBytes : null);
         }
     }
 
@@ -886,6 +908,8 @@ public sealed class OnlineVideoResolver
         string Ext,
         double Bitrate,
         bool IsHdr,
+        string? DynamicRange,
+        long? FileSizeBytes,
         bool IsVideoOnly,
         bool IsHls,
         bool IsMp4OrM3u8,
@@ -940,6 +964,7 @@ public sealed class OnlineVideoResolver
             IReadOnlyDictionary<string, string>? bestAudioHeaders = null;
             int bestAudioRank = -1;
             double bestAudioBitrate = -1;
+            long? bestAudioFileSizeBytes = null;
 
             bool hasFormats = root.TryGetProperty("formats", out JsonElement formatsProp) &&
                               formatsProp.ValueKind == JsonValueKind.Array &&
@@ -962,7 +987,8 @@ public sealed class OnlineVideoResolver
                             ref bestAudioCodec,
                             ref bestAudioHeaders,
                             ref bestAudioRank,
-                            ref bestAudioBitrate);
+                            ref bestAudioBitrate,
+                            ref bestAudioFileSizeBytes);
                     }
                 }
             }
@@ -979,7 +1005,8 @@ public sealed class OnlineVideoResolver
                     ref bestAudioCodec,
                     ref bestAudioHeaders,
                     ref bestAudioRank,
-                    ref bestAudioBitrate);
+                    ref bestAudioBitrate,
+                    ref bestAudioFileSizeBytes);
             }
 
             if (videoCandidates.Count == 0)
@@ -1059,7 +1086,12 @@ public sealed class OnlineVideoResolver
                     string.IsNullOrEmpty(c.Ext) ? null : c.Ext,
                     codecShort,
                     FormatVideoSummary(c, codecShort, requiresLiveProxy),
-                    requiresLiveProxy));
+                    requiresLiveProxy,
+                    c.Fps,
+                    c.Bitrate,
+                    c.DynamicRange,
+                    c.FileSizeBytes,
+                    tierUsesSplitAudio ? null : c.Acodec));
             }
 
             string? splitAudioMeta = effectiveAudioUrl is not null
@@ -1076,6 +1108,9 @@ public sealed class OnlineVideoResolver
                 effectiveAudioHeaders,
                 effectiveAudioExt,
                 splitAudioMeta,
+                effectiveAudioUrl is not null ? bestAudioCodec : null,
+                effectiveAudioUrl is not null && bestAudioBitrate > 0 ? bestAudioBitrate : 0,
+                effectiveAudioUrl is not null ? bestAudioFileSizeBytes : null,
                 qualities);
         }
     }
@@ -1091,7 +1126,8 @@ public sealed class OnlineVideoResolver
         ref string? bestAudioCodec,
         ref IReadOnlyDictionary<string, string>? bestAudioHeaders,
         ref int bestAudioRank,
-        ref double bestAudioBitrate)
+        ref double bestAudioBitrate,
+        ref long? bestAudioFileSizeBytes)
     {
         if (!TryParseHttpUri(GetJsonString(el, "url"), out string validUrl, out Uri? formatUri))
         {
@@ -1153,6 +1189,7 @@ public sealed class OnlineVideoResolver
                     bestAudioExt = string.IsNullOrEmpty(ext) ? null : ext;
                     bestAudioCodec = acodec;
                     bestAudioHeaders = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
+                    bestAudioFileSizeBytes = ReadFileSizeBytes(el);
                 }
             }
             return;
@@ -1186,6 +1223,8 @@ public sealed class OnlineVideoResolver
         double fps = GetJsonDouble(el, "fps");
         double tbr = GetJsonDouble(el, "tbr");
         double bitrate = tbr > 0 ? tbr : GetJsonDouble(el, "vbr");
+        string resolvedRange = dynamicRange ?? (isHdr ? "HDR" : "SDR");
+        long? fileSizeBytes = ReadFileSizeBytes(el);
         bool isVideoOnly = string.Equals(acodec, "none", StringComparison.OrdinalIgnoreCase);
         bool isMp4OrM3u8 = isHls || string.Equals(ext, "mp4", StringComparison.OrdinalIgnoreCase);
         IReadOnlyDictionary<string, string>? headers = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
@@ -1201,6 +1240,8 @@ public sealed class OnlineVideoResolver
             ext,
             bitrate,
             isHdr,
+            resolvedRange,
+            fileSizeBytes,
             isVideoOnly,
             isHls,
             isMp4OrM3u8,
@@ -1449,6 +1490,152 @@ public sealed class OnlineVideoResolver
         return string.Create(
             CultureInfo.InvariantCulture,
             $"vcodec={vcodec} acodec={acodec} proto={proto} ext={ext} live={isLive}");
+    }
+
+    private static long? ReadFileSizeBytes(JsonElement el)
+    {
+        double exact = GetJsonDouble(el, "filesize");
+        if (exact > 0) return (long)Math.Round(exact);
+
+        double approx = GetJsonDouble(el, "filesize_approx");
+        return approx > 0 ? (long)Math.Round(approx) : null;
+    }
+
+    internal static OnlineVideoInfo FormatOnlineVideoInfo(
+        OnlineVideoResolution? resolution,
+        int activeHeight,
+        uint naturalWidth,
+        uint naturalHeight,
+        bool isActive,
+        bool isPaused,
+        bool isBuffering,
+        double bufferingProgress,
+        bool isLive)
+    {
+        ResolvedVideoQuality? activeQuality = null;
+        if (resolution?.Qualities is { Count: > 0 } qualities)
+        {
+            foreach (ResolvedVideoQuality q in qualities)
+            {
+                if (q.Height == activeHeight)
+                {
+                    activeQuality = q;
+                    break;
+                }
+            }
+            activeQuality ??= qualities[0];
+        }
+
+        uint w = naturalWidth;
+        uint h = naturalHeight;
+        if ((w == 0 || h == 0) && activeHeight > 0)
+        {
+            h = (uint)activeHeight;
+            w = (uint)Math.Round(activeHeight * 16.0 / 9.0);
+        }
+
+        double fps = activeQuality?.Fps ?? 0;
+        string resText = w > 0 && h > 0
+            ? (fps > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{w} × {h} @ {Math.Round(fps)} fps")
+                : string.Create(CultureInfo.InvariantCulture, $"{w} × {h}"))
+            : "—";
+
+        string? streamMeta = activeQuality?.StreamMeta ?? resolution?.StreamMeta;
+        string videoCodec = FormatFriendlyCodec(
+            activeQuality?.CodecShort ?? ExtractStreamMetaToken(streamMeta, "vcodec"));
+        bool usesSplitAudio = activeQuality?.UsesSplitAudio ?? !string.IsNullOrEmpty(resolution?.AudioStreamUrl);
+        string? rawAudioCodec = usesSplitAudio
+            ? resolution?.AudioCodec
+            : (activeQuality?.MuxedAudioCodec ?? resolution?.AudioCodec ?? ExtractStreamMetaToken(streamMeta, "acodec"));
+        string audioCodec = FormatFriendlyCodec(rawAudioCodec);
+        string codecsText = $"Video: {videoCodec} / Audio: {audioCodec}";
+
+        double vKbps = activeQuality?.VideoBitrateKbps ?? 0;
+        double aKbps = usesSplitAudio ? (resolution?.AudioBitrateKbps ?? 0) : 0;
+        string vRate = vKbps > 0 ? string.Create(CultureInfo.InvariantCulture, $"{Math.Round(vKbps):N0} kbps") : "—";
+        string aRate = aKbps > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{Math.Round(aKbps):N0} kbps")
+            : (!usesSplitAudio && audioCodec is not "None" and not "Unknown" ? "Muxed" : "—");
+        string bitrateText = $"Video: {vRate} / Audio: {aRate}";
+
+        int pct = (int)Math.Clamp(Math.Round(bufferingProgress * 100.0), 0.0, 100.0);
+        string bufferText = isBuffering
+            ? string.Create(CultureInfo.InvariantCulture, $"Buffering · {pct}%")
+            : (isPaused
+                ? string.Create(CultureInfo.InvariantCulture, $"Paused · {pct}%")
+                : (isActive ? string.Create(CultureInfo.InvariantCulture, $"Playing · {pct}%") : "Idle"));
+
+        string rangeText = !string.IsNullOrWhiteSpace(activeQuality?.DynamicRange)
+            ? activeQuality.DynamicRange
+            : (resolution != null || isActive ? "SDR" : "—");
+
+        string sizeText;
+        if (isLive)
+        {
+            sizeText = "Live";
+        }
+        else if (activeQuality?.FileSizeBytes is > 0)
+        {
+            long totalBytes = activeQuality.FileSizeBytes.Value + (usesSplitAudio ? (resolution?.AudioFileSizeBytes ?? 0) : 0);
+            double mb = totalBytes / (1024.0 * 1024.0);
+            sizeText = mb >= 1024.0
+                ? string.Create(CultureInfo.InvariantCulture, $"{mb / 1024.0:0.00} GB")
+                : string.Create(CultureInfo.InvariantCulture, $"{mb:0.0} MB");
+        }
+        else
+        {
+            sizeText = "—";
+        }
+
+        return new OnlineVideoInfo(resText, codecsText, bitrateText, bufferText, rangeText, sizeText);
+    }
+
+    private static string? ExtractStreamMetaToken(string? streamMeta, string key)
+    {
+        if (string.IsNullOrWhiteSpace(streamMeta)) return null;
+
+        string prefix = $"{key}=";
+        foreach (string token in streamMeta.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return token[prefix.Length..];
+            }
+        }
+        return null;
+    }
+
+    internal static string FormatFriendlyCodec(string? codec)
+    {
+        if (string.IsNullOrWhiteSpace(codec)) return "Unknown";
+
+        string c = codec.Trim();
+        if (string.Equals(c, "none", StringComparison.OrdinalIgnoreCase)) return "None";
+        if (c.StartsWith("av01", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("av1", StringComparison.OrdinalIgnoreCase)) return "AV1";
+        if (c.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("hevc", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("h265", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("h.265", StringComparison.OrdinalIgnoreCase)) return "HEVC (H.265)";
+        if (c.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("h264", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("h.264", StringComparison.OrdinalIgnoreCase)) return "AVC (H.264)";
+        if (c.StartsWith("vp09", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("vp9", StringComparison.OrdinalIgnoreCase)) return "VP9";
+        if (c.StartsWith("vp8", StringComparison.OrdinalIgnoreCase)) return "VP8";
+        if (c.StartsWith("opus", StringComparison.OrdinalIgnoreCase)) return "Opus";
+        if (c.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("aac", StringComparison.OrdinalIgnoreCase)) return "AAC";
+        if (c.StartsWith("vorbis", StringComparison.OrdinalIgnoreCase)) return "Vorbis";
+        if (c.StartsWith("ec-3", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("ec3", StringComparison.OrdinalIgnoreCase)) return "E-AC-3";
+        if (c.StartsWith("ac-3", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith("ac3", StringComparison.OrdinalIgnoreCase)) return "AC-3";
+        if (c.StartsWith("flac", StringComparison.OrdinalIgnoreCase)) return "FLAC";
+        if (c.StartsWith("mp3", StringComparison.OrdinalIgnoreCase)) return "MP3";
+        return c.ToUpperInvariant();
     }
 
     private static string FormatCodecShort(string? vcodec)

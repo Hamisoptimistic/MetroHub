@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              mc:Ignorable="d"
              Height="46"
              Focusable="False"
@@ -355,6 +356,105 @@
                     </Button.ContextMenu>
                     <TextBlock Text="&#xEA37;" Style="{StaticResource OverlayGlyphStyle}" />
                 </Button>
+
+                <Grid Margin="0,0,4,0">
+                    <Button x:Name="InfoButton"
+                            Style="{StaticResource WidgetMicroButtonStyle}"
+                            ToolTip="Video Info"
+                            AutomationProperties.Name="Video Info"
+                            PreviewMouseLeftButtonDown="OnInfoButtonPreviewMouseLeftButtonDown"
+                            Click="OnInfoButtonClick">
+                        <TextBlock Text="&#xE946;" Style="{StaticResource OverlayGlyphStyle}" />
+                    </Button>
+
+                    <ui:Flyout x:Name="InfoFlyout"
+                               Placement="Top"
+                               Padding="14,10"
+                               Background="{DynamicResource ContextMenuBackground}"
+                               BorderBrush="{DynamicResource ContextMenuBorderBrush}"
+                               Focusable="False"
+                               Opened="OnInfoFlyoutOpened"
+                               Closed="OnInfoFlyoutClosed">
+                        <ui:Flyout.Template>
+                            <ControlTemplate TargetType="{x:Type ui:Flyout}">
+                                <Grid>
+                                    <Popup x:Name="PART_Popup"
+                                           IsOpen="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                           Placement="{TemplateBinding Placement}"
+                                           PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                           StaysOpen="{TemplateBinding Popup.StaysOpen}"
+                                           VerticalOffset="-17"
+                                           PopupAnimation="{TemplateBinding Popup.PopupAnimation}"
+                                           AllowsTransparency="{TemplateBinding Window.AllowsTransparency}"
+                                           MinWidth="{TemplateBinding MinWidth}"
+                                           MinHeight="{TemplateBinding MinHeight}"
+                                           Focusable="False">
+                                        <Border x:Name="PopupBorder"
+                                                BorderThickness="1"
+                                                Padding="{TemplateBinding Padding}"
+                                                CornerRadius="{DynamicResource ContextMenuCornerRadius}"
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                Background="{TemplateBinding Background}"
+                                                SnapsToDevicePixels="True">
+                                            <ContentPresenter Content="{TemplateBinding Content}" />
+                                        </Border>
+                                    </Popup>
+                                </Grid>
+                            </ControlTemplate>
+                        </ui:Flyout.Template>
+                        <ui:Flyout.Resources>
+                            <Style x:Key="InfoLabelStyle" TargetType="TextBlock">
+                                <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+                                <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="Margin" Value="0,3" />
+                            </Style>
+                            <Style x:Key="InfoValueStyle" TargetType="TextBlock">
+                                <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+                                <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
+                                <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="Margin" Value="0,3" />
+                            </Style>
+                        </ui:Flyout.Resources>
+                        <Grid MinWidth="270">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoResolutionText" Grid.Row="0" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Codecs" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoCodecsText" Grid.Row="1" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Bitrate" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoBitrateText" Grid.Row="2" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Buffer" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoBufferText" Grid.Row="3" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Range" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoRangeText" Grid.Row="4" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="Size" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoSizeText" Grid.Row="5" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
+                        </Grid>
+                    </ui:Flyout>
+                </Grid>
 
                 <Button x:Name="OpenDialogButton"
                         Style="{StaticResource WidgetMicroButtonStyle}"

@@ -42,11 +42,12 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private bool _isAdjustingVolume;
     private bool _isQualityMenuOpen;
     private bool _isHistoryMenuOpen;
+    private bool _isInfoFlyoutOpen;
     private bool _suppressClosedTimestamp;
     private bool _closedEventObserved;
     private bool _ignoreNextClosedNotification;
     private long _lastMenuClosedTickMs;
-    private ContextMenu? _lastClosedMenu;
+    private object? _lastClosedMenu;
     private bool _isSyncingUi;
     private bool _isDisposed;
     private Storyboard? _liveWaveStoryboard;
@@ -61,7 +62,9 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         _isQualityMenuOpen ||
         QualityMenu.IsOpen ||
         _isHistoryMenuOpen ||
-        HistoryMenu.IsOpen;
+        HistoryMenu.IsOpen ||
+        _isInfoFlyoutOpen ||
+        InfoFlyout.IsOpen;
 
     public MediaControlOverlayControl()
     {
@@ -112,35 +115,42 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     public void CloseMenus()
     {
-        bool closedQualityAsync = CloseMenu(QualityMenu, ref _isQualityMenuOpen);
-        bool closedHistoryAsync = CloseMenu(HistoryMenu, ref _isHistoryMenuOpen);
+        bool closedQualityAsync = ClosePopup(() => QualityMenu.IsOpen, v => QualityMenu.IsOpen = v, ref _isQualityMenuOpen);
+        bool closedHistoryAsync = ClosePopup(() => HistoryMenu.IsOpen, v => HistoryMenu.IsOpen = v, ref _isHistoryMenuOpen);
+        bool closedInfoAsync = ClosePopup(() => InfoFlyout.IsOpen, v => InfoFlyout.IsOpen = v, ref _isInfoFlyoutOpen);
         _lastMenuClosedTickMs = 0;
         _lastClosedMenu = null;
+        NotifyAsyncPopupClosed(closedQualityAsync || closedHistoryAsync || closedInfoAsync);
+    }
 
-        if (closedQualityAsync || closedHistoryAsync)
+    private void CloseQualityMenu() =>
+        NotifyAsyncPopupClosed(ClosePopup(() => QualityMenu.IsOpen, v => QualityMenu.IsOpen = v, ref _isQualityMenuOpen));
+
+    private void NotifyAsyncPopupClosed(bool closedAsync)
+    {
+        if (!closedAsync) return;
+
+        // Popup/ContextMenu Closed may arrive asynchronously after IsOpen = false; ignore that stale notification.
+        _ignoreNextClosedNotification = true;
+        if (_isActive)
         {
-            // ContextMenu.Closed may arrive asynchronously after IsOpen = false; ignore that stale notification.
-            _ignoreNextClosedNotification = true;
-            if (_isActive)
-            {
-                InteractionCompleted?.Invoke();
-            }
+            InteractionCompleted?.Invoke();
         }
     }
 
-    private bool CloseMenu(ContextMenu menu, ref bool isOpen)
+    private bool ClosePopup(Func<bool> getOpen, Action<bool> setOpen, ref bool isOpen)
     {
-        bool wasOpen = isOpen || menu.IsOpen;
+        bool wasOpen = isOpen || getOpen();
         isOpen = false;
         bool closedEventFired = false;
 
-        if (menu.IsOpen)
+        if (getOpen())
         {
             _suppressClosedTimestamp = true;
             _closedEventObserved = false;
             try
             {
-                menu.IsOpen = false;
+                setOpen(false);
                 closedEventFired = _closedEventObserved;
             }
             finally
@@ -299,6 +309,11 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             SyncQualityControls(state.IsActive, state.AvailableQualities, state.ActiveQualityHeight);
             HistoryButton.IsEnabled = IsControlEnabled() &&
                                       _settingsProvider?.Invoke().OnlineVideoHistory is { Count: > 0 };
+            InfoButton.IsEnabled = IsControlEnabled() && state.IsActive;
+            if (InfoFlyout.IsOpen)
+            {
+                RefreshInfoFlyout();
+            }
         }
         finally
         {
@@ -440,7 +455,42 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         OpenTopMenu(HistoryMenu, HistoryButton, ref _isHistoryMenuOpen);
     }
 
-    private bool ShouldSuppressMenuReopen(ContextMenu menu)
+    private void OnInfoButtonPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!InfoFlyout.IsOpen) return;
+        e.Handled = true;
+        CloseMenus();
+    }
+
+    private void OnInfoButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (InfoFlyout.IsOpen)
+        {
+            CloseMenus();
+            return;
+        }
+
+        if (ShouldSuppressMenuReopen(InfoFlyout) || !IsControlEnabled()) return;
+
+        CloseMenus();
+        RefreshInfoFlyout();
+        _isInfoFlyoutOpen = true;
+        InfoFlyout.Show();
+    }
+
+    private void RefreshInfoFlyout()
+    {
+        if (_backdropManager == null) return;
+        OnlineVideoInfo info = _backdropManager.GetOnlineVideoInfo();
+        InfoResolutionText.Text = info.Resolution;
+        InfoCodecsText.Text = info.Codecs;
+        InfoBitrateText.Text = info.Bitrate;
+        InfoBufferText.Text = info.Buffer;
+        InfoRangeText.Text = info.Range;
+        InfoSizeText.Text = info.Size;
+    }
+
+    private bool ShouldSuppressMenuReopen(object menu)
     {
         // ContextMenu closes on outside mouse-down before Click fires; suppress instant reopen flicker.
         if (ReferenceEquals(_lastClosedMenu, menu) &&
@@ -474,13 +524,17 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void OnHistoryMenuClosed(object? sender, RoutedEventArgs e) => OnMenuClosed(HistoryMenu, ref _isHistoryMenuOpen);
 
+    private void OnInfoFlyoutOpened(Wpf.Ui.Controls.Flyout sender, RoutedEventArgs e) => OnMenuOpened(ref _isInfoFlyoutOpen);
+
+    private void OnInfoFlyoutClosed(Wpf.Ui.Controls.Flyout sender, RoutedEventArgs e) => OnMenuClosed(InfoFlyout, ref _isInfoFlyoutOpen);
+
     private void OnMenuOpened(ref bool isOpen)
     {
         isOpen = true;
         _ignoreNextClosedNotification = false;
     }
 
-    private void OnMenuClosed(ContextMenu menu, ref bool isOpen)
+    private void OnMenuClosed(object menu, ref bool isOpen)
     {
         isOpen = false;
         _closedEventObserved = true;
@@ -566,7 +620,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         {
             QualityButton.Visibility = Visibility.Collapsed;
             QualityButtonText.Text = string.Empty;
-            CloseMenus();
+            CloseQualityMenu();
             ClearQualityMenu();
             return;
         }

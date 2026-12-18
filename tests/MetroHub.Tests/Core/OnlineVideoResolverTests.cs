@@ -1175,4 +1175,39 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.NotNull(resolved);
         Assert.Equal("Amazon 4K (Live) The Living Heart", resolved.Title);
     }
+
+    [Fact]
+    public void FormatFriendlyCodec_And_ParseYtDlpJson_ExtractsBitrateRangeAndSize()
+    {
+        Assert.Equal("AV1", OnlineVideoResolver.FormatFriendlyCodec("av01.0.08M.08"));
+        Assert.Equal("HEVC (H.265)", OnlineVideoResolver.FormatFriendlyCodec("hev1.1.6.L120.90"));
+        Assert.Equal("AVC (H.264)", OnlineVideoResolver.FormatFriendlyCodec("avc1.64002a"));
+        Assert.Equal("VP9", OnlineVideoResolver.FormatFriendlyCodec("vp09.00.41.08"));
+        Assert.Equal("Opus", OnlineVideoResolver.FormatFriendlyCodec("opus"));
+        Assert.Equal("AAC", OnlineVideoResolver.FormatFriendlyCodec("mp4a.40.2"));
+        Assert.Equal("None", OnlineVideoResolver.FormatFriendlyCodec("none"));
+
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        const string json = """
+            {
+              "title": "Telemetry Test",
+              "formats": [
+                { "url": "https://cdn.example.com/v1080.mp4", "vcodec": "avc1.64002a", "acodec": "none", "width": 1920, "height": 1080, "fps": 60, "tbr": 4820.4, "dynamic_range": "SDR", "filesize": 209715200, "protocol": "https", "ext": "mp4" },
+                { "url": "https://cdn.example.com/a.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 192, "filesize_approx": 5242880, "protocol": "https", "ext": "m4a" }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(json, "example.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("mp4a.40.2", resolved.AudioCodec);
+        Assert.Equal(192, resolved.AudioBitrateKbps);
+        Assert.Equal(5242880L, resolved.AudioFileSizeBytes);
+        Assert.NotNull(resolved.Qualities);
+        ResolvedVideoQuality q = Assert.Single(resolved.Qualities);
+        Assert.Equal(60, q.Fps);
+        Assert.Equal(4820.4, q.VideoBitrateKbps);
+        Assert.Equal("SDR", q.DynamicRange);
+        Assert.Equal(209715200L, q.FileSizeBytes);
+    }
 }

@@ -85,6 +85,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _hasModifiedOwnerStyles;
     private int _savedOwnerCaptionBits;
     private int _savedOwnerWindowEdgeBit;
+    private double _lastBufferingProgress;
 
     public CompositionVideoBackdropHost(Window ownerWindow, Action<string, string>? onPlaybackFailed = null)
     {
@@ -101,6 +102,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     public bool LastCanSeek { get; private set; }
     public double LastOpenElapsedMs { get; private set; }
     public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
+    public double BufferingProgress => ReadBufferingProgress(_mediaPlayer?.PlaybackSession);
     public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
     public TimeSpan NaturalDuration => _mediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
     public bool CanSeek => _mediaPlayer?.PlaybackSession.CanSeek ?? false;
@@ -153,6 +155,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _loadGeneration++;
             _sourceSetTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
+            Volatile.Write(ref _lastBufferingProgress, 0.0);
             _lastObservedPosition = TimeSpan.Zero;
             string? previousPath = _loadedSourcePath;
             _loadedSourcePath = path;
@@ -429,6 +432,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
         _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
         _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
+        _mediaPlayer.PlaybackSession.BufferingProgressChanged += OnBufferingProgressChanged;
         SyncLoopTrackingSubscription();
 
         _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
@@ -700,6 +704,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         double elapsedMs = _sourceSetTimestamp > 0
             ? Stopwatch.GetElapsedTime(_sourceSetTimestamp).TotalMilliseconds
             : 0.0;
+        Volatile.Write(ref _lastBufferingProgress, 1.0);
 
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
@@ -737,6 +742,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     {
         Interlocked.Exchange(ref _bufferingStartedTimestamp, Stopwatch.GetTimestamp());
         int gen = _loadGeneration;
+        Volatile.Write(ref _lastBufferingProgress, 1.0);
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
             if (!_isDisposed && _isActive && gen == _loadGeneration)
@@ -755,6 +761,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             VideoWallpaperLog.Warn("Playback", "Stall", $"Buffered for {stallMs:0} ms");
         }
         int gen = _loadGeneration;
+        Volatile.Write(ref _lastBufferingProgress, 1.0);
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
             if (!_isDisposed && _isActive && gen == _loadGeneration)
@@ -762,6 +769,41 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 BufferingStateChanged?.Invoke(false);
             }
         }).FireAndForget("CompositionVideoBackdropHost.OnBufferingEnded");
+    }
+
+    private void OnBufferingProgressChanged(MediaPlaybackSession sender, object args)
+    {
+        try
+        {
+            Volatile.Write(ref _lastBufferingProgress, sender.BufferingProgress);
+        }
+        catch (Exception ex) when (ex is InvalidCastException or COMException)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.OnBufferingProgressChanged");
+        }
+    }
+
+    private double ReadBufferingProgress(MediaPlaybackSession? session)
+    {
+        if (session == null) return 0.0;
+
+        try
+        {
+            double progress = session.BufferingProgress;
+            Volatile.Write(ref _lastBufferingProgress, progress);
+            return progress;
+        }
+        catch (Exception ex) when (ex is InvalidCastException or COMException)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.BufferingProgress");
+            double cached = Volatile.Read(ref _lastBufferingProgress);
+            if (cached > 0.0) return cached;
+
+            return Safe.Try(
+                () => session.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering ? 0.0 : 1.0,
+                fallback: 1.0,
+                "CompositionVideoBackdropHost.BufferingFallback");
+        }
     }
 
     private void SyncLoopTrackingSubscription()
@@ -806,7 +848,8 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         double elapsedMs = _sourceSetTimestamp > 0
             ? Stopwatch.GetElapsedTime(_sourceSetTimestamp).TotalMilliseconds
             : 0.0;
-        double bufPct = sender.PlaybackSession.BufferingProgress * 100.0;
+        Volatile.Write(ref _lastBufferingProgress, 1.0);
+        double bufPct = ReadBufferingProgress(sender.PlaybackSession) * 100.0;
         string hrText = args.ExtendedErrorCode is { } ext ? $"0x{ext.HResult:X8}" : "none";
         string rawMessage = args.ErrorMessage ?? args.ExtendedErrorCode?.Message ?? "MediaPlayer failed";
         string errorMessage = $"{args.Error} (hr={hrText}, {elapsedMs:0}ms, buf={bufPct:0}%): {rawMessage}";
@@ -959,6 +1002,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
             _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
             _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;
+            _mediaPlayer.PlaybackSession.BufferingProgressChanged -= OnBufferingProgressChanged;
             ReleaseMediaSource();
         }
         VideoOpened = null;
@@ -1034,7 +1078,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 }
 
                 MediaPlaybackState state = _mediaPlayer?.PlaybackSession.PlaybackState ?? MediaPlaybackState.None;
-                double bufPct = (_mediaPlayer?.PlaybackSession.BufferingProgress ?? 0.0) * 100.0;
+                double bufPct = ReadBufferingProgress(_mediaPlayer?.PlaybackSession) * 100.0;
                 VideoWallpaperLog.Warn("Playback", "Stall", $"c{gen} still waiting for MediaOpened after 6000ms (state={state}, buf={bufPct:0}%)  source={VideoWallpaperLog.SummarizeUrl(path)}");
             }).FireAndForget("CompositionVideoBackdropHost.OpenWatchdog");
         }, token).FireAndForget("CompositionVideoBackdropHost.OpenWatchdogTimer");
