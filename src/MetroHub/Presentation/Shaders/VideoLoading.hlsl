@@ -1,52 +1,38 @@
-// VideoLoading (16-Dot Kinetic SDF Overlay for 360x360 supersampled ShaderHost)
+// VideoLoading (Kinetic Ring SDF Overlay for 360x360 supersampled ShaderHost)
 
 sampler2D InputSampler : register(s0);
 float4 FrameState : register(c0);      // X=Time, Y=AspectRatio
 float4 AtmosphereColor : register(c3); // RGB=AccentColor
-float4 Dots[16] : register(c4);        // X=PosX, Y=PosY, Z=Alpha, W=RadiusScale
-float4 DotAccent[4] : register(c20);   // Packed AccentMix (4 dots per float4)
+
+float circle(float2 uv, float blur)
+{
+    return smoothstep(0.0, blur, 1.0 - length(uv));
+}
 
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
-    float2 p = (uv - 0.5) * 1.25;
-    float baseRadius = 0.042;
-    float feather = 0.003;
+    float2 p = float2(uv.x - 0.5, 0.5 - uv.y);
 
-    float3 dotRgb = float3(0.0, 0.0, 0.0);
-    float dotAlpha = 0.0;
-    float haloGlow = 0.0;
+    float circleWhite = circle(p * 2.45, 1.0);
+    float circleBlack = circle(p * 2.86, 0.7);
+    float c = (circleWhite - circleBlack) * 6.0;
 
-    [unroll]
-    for (int i = 0; i < 16; ++i)
-    {
-        float4 dotData = Dots[i];
-        float a = dotData.z;
-        float rScale = dotData.w;
-        float acc = DotAccent[i / 4][i % 4];
+    float t = FrameState.x * 5.0;
+    c -= circle(float2(p.x - sin(t) * 0.85, 1.8 * p.y - cos(t) * 0.65) * 0.8, 1.0);
+    c = max(c, 0.0);
 
-        if (a > 0.005 && rScale > 0.01)
-        {
-            float r = baseRadius * rScale;
-            float d = length(p - dotData.xy);
-            float m = saturate((1.0 - smoothstep(r - feather, r + feather, d)) * a);
+    float3 accent = AtmosphereColor.rgb;
+    float3 midTint = lerp(accent, float3(1.0, 1.0, 1.0), 0.45);
 
-            float g = saturate(1.0 - d * 5.0);
-            haloGlow += g * g * g * a * (0.015 + 0.025 * acc);
-
-            float3 ink = lerp(float3(0.95, 0.96, 0.99), AtmosphereColor.rgb, acc);
-            dotRgb = dotRgb * (1.0 - m) + ink * m;
-            dotAlpha = saturate(dotAlpha + m * (1.0 - dotAlpha));
-        }
-    }
+    float3 col = c * accent;
+    col += smoothstep(0.2, 0.7, c) * midTint;
+    col += smoothstep(0.4, 0.55, c);
+    col = saturate(col);
 
     float2 edgeDist = abs(uv - 0.5) * 2.0;
     float edgeFade = 1.0 - smoothstep(0.84, 1.0, max(edgeDist.x, edgeDist.y));
+    col *= edgeFade;
 
-    float3 haloTint = lerp(float3(0.85, 0.90, 1.0), AtmosphereColor.rgb, 0.35);
-    float haloA = saturate(haloGlow) * edgeFade;
-    float dotA = dotAlpha * edgeFade;
-
-    float3 premulRgb = haloTint * haloA * (1.0 - dotA) + dotRgb * edgeFade;
-    float finalA = saturate(dotA + haloA * (1.0 - dotA));
-    return float4(premulRgb, finalA);
+    float alpha = saturate(max(col.r, max(col.g, col.b)));
+    return float4(col, alpha);
 }

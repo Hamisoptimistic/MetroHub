@@ -919,7 +919,7 @@ public sealed class BackdropShaderEffectTests
     }
 
     [Fact]
-    public void VideoLoading_BytecodeLoads_AndDriverPopulatesDotRegisters()
+    public void VideoLoading_BytecodeLoads_AndDriverUpdatesFrameState()
     {
         WpfTestHost.RunSta(() =>
         {
@@ -933,15 +933,8 @@ public sealed class BackdropShaderEffectTests
             driver.Attach(effect);
             driver.Tick();
 
-            var firstDot = (Point4D)effect.GetValue(MetroShaderEffect.DropProperties[0]);
-            Assert.InRange(firstDot.X, -1.0, 1.0);
-            Assert.InRange(firstDot.Y, -1.0, 1.0);
-            Assert.InRange(firstDot.Z, 0.0, 1.0);
-            Assert.InRange(firstDot.W, 0.25, 1.0);
-
-            var accentPack = (Point4D)effect.GetValue(MetroShaderEffect.DropProperties[16]);
-            Assert.InRange(accentPack.X, 0.0, 1.0);
-            Assert.InRange(accentPack.W, 0.0, 1.0);
+            Assert.True(effect.FrameState.X >= 0.0);
+            Assert.True(effect.AtmosphereColor.W > 0.0);
         });
     }
 

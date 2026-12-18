@@ -414,7 +414,7 @@ public class MetroShaderEffect : ShaderEffect
                     AtmosphereColor = new Point4D(1.0, 1.0, 1.0, 4.0)
                 },
             _ when string.Equals(effectName, "VideoLoading", StringComparison.OrdinalIgnoreCase) =>
-                new MetroShaderEffect("VideoLoading", new Point4D(0, 0, 0, 0), ShaderFeatures.LoadingDots),
+                new MetroShaderEffect("VideoLoading", new Point4D(0, 0, 0, 0)),
             _ => null
         };
 
