@@ -1142,7 +1142,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
     public void SanitizeTitle_StripsEmojisAndSymbols_PreservesAccentsAndCjk()
     {
         Assert.Equal(
-            "Mambo Beach | Curac\u0327ao | LIVE Cam",
+            "Mambo Beach | Cura\u00E7ao | LIVE Cam",
             OnlineVideoResolver.SanitizeTitle("🌴 Mambo Beach | Curac\u0327ao | LIVE Cam"));
         Assert.Equal(
             "BAR CAM LIVE | $100",
@@ -1419,7 +1419,11 @@ public sealed class OnlineVideoResolverTests : IDisposable
     [InlineData("https://www.youtube.com/watch?v=abc", true, "https://www.youtube.com/watch?v=abc")]
     [InlineData("http://cdn.example.com/loop.mp4", true, "http://cdn.example.com/loop.mp4")]
     [InlineData("youtube.com/watch?v=abc", true, "https://youtube.com/watch?v=abc")]
+    [InlineData("music.youtube.com/watch?v=abc", true, "https://music.youtube.com/watch?v=abc")]
     [InlineData("youtu.be/dQw4w9WgXcQ", true, "https://youtu.be/dQw4w9WgXcQ")]
+    [InlineData("twitch.tv/lofi", true, "https://twitch.tv/lofi")]
+    [InlineData("bilibili.com/video/BV1", true, "https://bilibili.com/video/BV1")]
+    [InlineData("vimeo.com/12345", true, "https://vimeo.com/12345")]
     [InlineData("www.vimeo.com/12345", true, "https://www.vimeo.com/12345")]
     [InlineData("4k tokyo rain walk", false, "")]
     [InlineData("youtube.com tutorial", false, "")]
@@ -1432,17 +1436,19 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
-    public void BuildSearchStartInfo_UsesFlatPlaylistAndSeparatorWithoutJsRuntimes()
+    public void BuildSearchStartInfo_UsesFlatPlaylistSanitizesNewlinesAndSeparatorWithoutJsRuntimes()
     {
-        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo("-tokyo rain 4k", fetchCount: 20);
+        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo("  -tokyo\r\nrain\t\t4k  ", fetchCount: 30);
         Assert.Contains("--flat-playlist", psi.ArgumentList);
+        Assert.Contains("--extractor-args", psi.ArgumentList);
+        Assert.Contains("youtubetab:approximate_date", psi.ArgumentList);
         Assert.Contains("--dump-single-json", psi.ArgumentList);
         Assert.DoesNotContain("--js-runtimes", psi.ArgumentList);
         Assert.DoesNotContain("--no-js-runtimes", psi.ArgumentList);
 
         int sepIndex = psi.ArgumentList.IndexOf("--");
         Assert.True(sepIndex >= 0 && sepIndex + 1 == psi.ArgumentList.Count - 1);
-        Assert.Equal("ytsearch20:-tokyo rain 4k", psi.ArgumentList[sepIndex + 1]);
+        Assert.Equal("ytsearch30:-tokyo rain 4k", psi.ArgumentList[sepIndex + 1]);
     }
 
     [Fact]
@@ -1457,11 +1463,13 @@ public sealed class OnlineVideoResolverTests : IDisposable
                   "id": "vid123",
                   "url": "vid123",
                   "title": "Tokyo Rain 4K",
-                  "duration": 3725,
+                  "duration": 3725.0,
                   "channel": "Walks",
                   "live_status": "not_live",
                   "thumbnails": [
                     { "url": "https://i.ytimg.com/vi/vid123/default.jpg", "width": 168 },
+                    { "url": "https://i.ytimg.com/vi_webp/vid123/mqdefault.webp", "width": 320 },
+                    { "url": "https://i.ytimg.com/vi/vid123/hqdefault.jpg", "width": 480 },
                     { "url": "https://i.ytimg.com/vi/vid123/mqdefault.jpg", "width": 320 },
                     { "url": "https://i.ytimg.com/vi/vid123/hq720.jpg", "width": 1280 }
                   ]
@@ -1479,6 +1487,10 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 },
                 { "_type": "url", "id": "vid123", "url": "https://www.youtube.com/watch?v=vid123", "title": "Duplicate" },
                 { "_type": "url", "id": "short1", "url": "https://www.youtube.com/shorts/short1", "title": "Vertical Short" },
+                { "_type": "url", "id": "short2", "url": "short2", "webpage_url": "https://www.youtube.com/shorts/short2", "title": "Webpage Short" },
+                { "_type": "url", "id": "chan1", "url": "https://www.youtube.com/c/SomeChannel", "title": "Channel C" },
+                { "_type": "url", "id": "usr1", "url": "https://www.youtube.com/user/SomeUser", "title": "Channel User" },
+                { "_type": "url", "id": "lst1", "url": "https://www.youtube.com/watch?v=abc&list=PL999", "title": "Playlist Entry" },
                 { "_type": "url", "id": "priv1", "title": "[Private video]" },
                 { "_type": "url", "id": "del1", "title": "[Deleted video]" },
                 { "_type": "url", "id": "up1", "title": "Upcoming Stream", "live_status": "is_upcoming" },
@@ -1503,7 +1515,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Null(results[1].Duration);
         Assert.Equal("LiveCam", results[1].Channel);
         Assert.True(results[1].IsLive);
-        Assert.Equal("https://i.ytimg.com/vi/live123/hqdefault.jpg", results[1].ThumbnailUrl);
+        Assert.Equal("https://i.ytimg.com/vi/live123/mqdefault.jpg", results[1].ThumbnailUrl);
 
         Assert.Empty(OnlineVideoResolver.ParseSearchResultsJson("not json"));
         Assert.Single(OnlineVideoResolver.ParseSearchResultsJson(json, maxResults: 1));
@@ -1531,5 +1543,97 @@ public sealed class OnlineVideoResolverTests : IDisposable
         var ex2 = await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.SearchYouTubeAsync("rain walk again"));
         Assert.Equal(OnlineVideoResolver.BotBlockMessage, ex2.Message);
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void SanitizeTitle_FlattensUnicodeFancyFontsAndFormatChars_AndSanitizesSearchChannel()
+    {
+        Assert.Equal("lilslowgod.", OnlineVideoResolver.SanitizeTitle("𝖑𝖎𝖑𝖘𝖑𝖔𝖜𝖌𝖔𝖉."));
+        Assert.Equal("4K Tokyo 雨", OnlineVideoResolver.SanitizeTitle("４Ｋ\u3000Ｔｏｋｙｏ\u200E 雨"));
+
+        const string json = """
+            {
+              "entries": [
+                {
+                  "_type": "url",
+                  "ie_key": "Youtube",
+                  "id": "abc123",
+                  "url": "abc123",
+                  "title": "ＧＴＡ\u200E ＩＶ Theme",
+                  "channel": "𝖑𝖎𝖑𝖘𝖑𝖔𝖜𝖌𝖔𝖉."
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseSearchResultsJson(json);
+        Assert.Single(results);
+        Assert.Equal("GTA IV Theme", results[0].Title);
+        Assert.Equal("lilslowgod.", results[0].Channel);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-5, null)]
+    [InlineData(1, "1 view")]
+    [InlineData(850, "850 views")]
+    [InlineData(146658, "146.7K views")]
+    [InlineData(44538097, "44.5M views")]
+    [InlineData(2000000000, "2B views")]
+    public void FormatViewCount_FormatsCompactLabels(long count, string? expected)
+    {
+        Assert.Equal(expected, OnlineVideoResolver.FormatViewCount(count));
+    }
+
+    [Fact]
+    public void FormatRelativeAge_FormatsExpectedUnitsAndRejectsInvalid()
+    {
+        var now = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal("Just now", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddSeconds(-30)).ToUnixTimeSeconds(), now));
+        Assert.Equal("15 minutes ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddMinutes(-15)).ToUnixTimeSeconds(), now));
+        Assert.Equal("1 hour ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddHours(-1)).ToUnixTimeSeconds(), now));
+        Assert.Equal("5 days ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddDays(-5)).ToUnixTimeSeconds(), now));
+        Assert.Equal("3 months ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddDays(-95)).ToUnixTimeSeconds(), now));
+        Assert.Equal("1 year ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddDays(-400)).ToUnixTimeSeconds(), now));
+        Assert.Equal("16 years ago", OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(new DateTime(2010, 12, 19, 0, 0, 0, DateTimeKind.Utc)).ToUnixTimeSeconds(), now));
+        Assert.Null(OnlineVideoResolver.FormatRelativeAge(0, now));
+        Assert.Null(OnlineVideoResolver.FormatRelativeAge(new DateTimeOffset(now.AddDays(2)).ToUnixTimeSeconds(), now));
+    }
+
+    [Fact]
+    public void ParseSearchResultsJson_ReadsViewCountAndSkipsAgeForLive()
+    {
+        const string json = """
+            {
+              "entries": [
+                {
+                  "_type": "url",
+                  "ie_key": "Youtube",
+                  "id": "vod1",
+                  "url": "vod1",
+                  "title": "GTA IV Theme",
+                  "view_count": 44538097,
+                  "timestamp": 1292716800
+                },
+                {
+                  "_type": "url",
+                  "ie_key": "Youtube",
+                  "id": "live1",
+                  "url": "live1",
+                  "title": "Lofi Live",
+                  "live_status": "is_live",
+                  "view_count": 15200,
+                  "timestamp": 1702944000
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseSearchResultsJson(json);
+        Assert.Equal(2, results.Count);
+        Assert.Equal("44.5M views", results[0].ViewCount);
+        Assert.NotNull(results[0].UploadedAgo);
+        Assert.Equal("15.2K views", results[1].ViewCount);
+        Assert.Null(results[1].UploadedAgo);
     }
 }

@@ -28,7 +28,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         bool isActive = false,
         string? qualityLabel = null,
         string? codecLabel = null,
-        bool isSearchResult = false)
+        bool isSearchResult = false,
+        string? metaLine = null)
     {
         Url = url;
         Title = title;
@@ -40,6 +41,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         QualityLabel = qualityLabel;
         CodecLabel = codecLabel;
         IsSearchResult = isSearchResult;
+        MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
     }
 
@@ -52,9 +54,11 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public string? QualityLabel { get; }
     public string? CodecLabel { get; }
     public bool IsSearchResult { get; }
+    public string? MetaLine { get; }
 
     public bool HasDuration => !IsLive && !string.IsNullOrWhiteSpace(Duration);
     public bool HasChannel => !string.IsNullOrWhiteSpace(Channel);
+    public bool HasMetaLine => !string.IsNullOrWhiteSpace(MetaLine);
     public bool HasQuality => !string.IsNullOrWhiteSpace(QualityLabel);
     public bool HasCodec => !string.IsNullOrWhiteSpace(CodecLabel);
     public bool HasThumbnail => Thumbnail is not null;
@@ -113,6 +117,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private volatile bool _disposed;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInputText))]
     private string _inputUrl = string.Empty;
 
     [ObservableProperty]
@@ -155,6 +160,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public ObservableCollection<OnlineVideoCardItem> ActiveItems => IsShowingSearchResults ? SearchResults : HistoryItems;
 
     public bool IsNotResolving => !IsResolving;
+    public bool HasInputText => !string.IsNullOrWhiteSpace(InputUrl);
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasPreview => Preview is not null;
     public bool HasResolvingSourceIcon => ResolvingSourceIcon is not null;
@@ -371,7 +377,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                     r.Duration,
                     r.Channel,
                     r.IsLive,
-                    isSearchResult: true);
+                    isSearchResult: true,
+                    metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo));
                 SearchResults.Add(card);
                 cards.Add(card);
             }
@@ -799,6 +806,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     }
 
     internal static string FormatResolveError(Exception ex) => OnlineVideoResolver.FormatResolveError(ex);
+
+    internal static string? FormatMetaLine(string? viewCount, string? uploadedAgo)
+    {
+        bool hasViews = !string.IsNullOrWhiteSpace(viewCount);
+        bool hasAge = !string.IsNullOrWhiteSpace(uploadedAgo);
+        if (hasViews && hasAge) return $"{viewCount} · {uploadedAgo}";
+        if (hasViews) return viewCount;
+        if (hasAge) return uploadedAgo;
+        return null;
+    }
 
     internal static string FormatSearchError(Exception ex)
     {

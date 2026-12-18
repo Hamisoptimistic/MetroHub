@@ -62,7 +62,9 @@ public sealed record OnlineVideoSearchResult(
     string? ThumbnailUrl = null,
     string? Duration = null,
     string? Channel = null,
-    bool IsLive = false);
+    bool IsLive = false,
+    string? ViewCount = null,
+    string? UploadedAgo = null);
 
 public readonly record struct OnlineVideoInfo(
     string Resolution,
@@ -341,8 +343,9 @@ public sealed class OnlineVideoResolver
         return resolved;
     }
 
-    private const int SearchFetchCount = 20;
+    private const int SearchFetchCount = 30;
     internal const int MaxSearchResults = 18;
+    private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
 
     public async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchYouTubeAsync(
@@ -351,7 +354,7 @@ public sealed class OnlineVideoResolver
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        string trimmedQuery = query?.Trim() ?? string.Empty;
+        string trimmedQuery = SanitizeSearchQuery(query);
         if (trimmedQuery.Length == 0)
         {
             return [];
@@ -376,7 +379,7 @@ public sealed class OnlineVideoResolver
         {
             (exitCode, stdout, stderr) = _processRunner is not null
                 ? await _processRunner(psi, ct).ConfigureAwait(false)
-                : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
+                : await RunProcessAsync(psi, SearchTimeout, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -408,6 +411,39 @@ public sealed class OnlineVideoResolver
         return results;
     }
 
+    internal static string SanitizeSearchQuery(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(query.Length);
+        bool prevSpace = true;
+        foreach (char c in query)
+        {
+            if (c is '\r' or '\n' or '\t' || char.IsWhiteSpace(c))
+            {
+                if (!prevSpace)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+            prevSpace = false;
+        }
+
+        if (sb.Length > 0 && sb[^1] == ' ')
+        {
+            sb.Length--;
+        }
+
+        return sb.ToString();
+    }
+
     internal static bool TryNormalizeInputUrl(string? input, out string normalizedUrl)
     {
         normalizedUrl = string.Empty;
@@ -426,7 +462,11 @@ public sealed class OnlineVideoResolver
             trimmed.StartsWith("youtube.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("www.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("m.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("music.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("youtu.be/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("twitch.tv/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("bilibili.com/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("vimeo.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("www.", StringComparison.OrdinalIgnoreCase);
 
         if (isBareWebUrl && TryParseHttpUri("https://" + trimmed, out normalizedUrl, out _))
@@ -440,6 +480,7 @@ public sealed class OnlineVideoResolver
 
     internal static ProcessStartInfo BuildSearchStartInfo(string query, int fetchCount = SearchFetchCount)
     {
+        string sanitized = SanitizeSearchQuery(query);
         var psi = new ProcessStartInfo
         {
             FileName = AppPaths.YtDlpExePath,
@@ -454,11 +495,13 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--encoding");
         psi.ArgumentList.Add("utf-8");
         psi.ArgumentList.Add("--flat-playlist");
+        psi.ArgumentList.Add("--extractor-args");
+        psi.ArgumentList.Add("youtubetab:approximate_date");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
         psi.ArgumentList.Add("--dump-single-json");
         psi.ArgumentList.Add("--");
-        psi.ArgumentList.Add($"ytsearch{fetchCount}:{query.Trim()}");
+        psi.ArgumentList.Add($"ytsearch{fetchCount}:{sanitized}");
         return psi;
     }
 
@@ -531,7 +574,7 @@ public sealed class OnlineVideoResolver
                     continue;
                 }
 
-                string? videoUrl = ResolveSearchEntryUrl(entry);
+                string? videoUrl = ResolveSearchEntryUrl(entry, out string? videoId);
                 if (videoUrl is null || !seenUrls.Add(videoUrl))
                 {
                     continue;
@@ -548,44 +591,78 @@ public sealed class OnlineVideoResolver
                 string? duration = isLive
                     ? null
                     : GetJsonString(entry, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(entry, "duration"));
-                string? channel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
-                                  GetJsonString(entry, "uploader", normalizeNaNone: true);
-                string? thumbnailUrl = SelectSearchThumbnailUrl(entry);
+                string? rawChannel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
+                                     GetJsonString(entry, "uploader", normalizeNaNone: true);
+                string? channel = SanitizeTextOrNull(rawChannel);
+                string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId);
+                string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
+                string? uploadedAgo = isLive ? null : FormatRelativeAge(GetJsonDouble(entry, "timestamp"));
 
-                results.Add(new OnlineVideoSearchResult(videoUrl, title, thumbnailUrl, duration, channel, isLive));
+                results.Add(new OnlineVideoSearchResult(videoUrl, title, thumbnailUrl, duration, channel, isLive, viewCount, uploadedAgo));
             }
 
             return results;
         }
     }
 
-    private static string? ResolveSearchEntryUrl(JsonElement entry)
+    private static string? ResolveSearchEntryUrl(JsonElement entry, out string? videoId)
     {
-        string? rawUrl = GetJsonString(entry, "url", normalizeNaNone: true);
-        if (TryParseHttpUri(rawUrl, out string validUrl, out Uri? uri))
+        videoId = null;
+        string? webpageUrl = GetJsonString(entry, "webpage_url", normalizeNaNone: true);
+        if (IsDisallowedSearchUrl(webpageUrl))
         {
-            string path = uri!.AbsolutePath;
-            if (path.StartsWith("/shorts/", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/channel/", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/@", StringComparison.Ordinal) ||
-                path.StartsWith("/playlist", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
+            return null;
+        }
 
+        string? rawUrl = GetJsonString(entry, "url", normalizeNaNone: true);
+        if (IsDisallowedSearchUrl(rawUrl))
+        {
+            return null;
+        }
+
+        string? rawId = GetJsonString(entry, "id", normalizeNaNone: true);
+        if (!string.IsNullOrWhiteSpace(rawId) && rawId.IndexOfAny([' ', '/', '?', '&', '#']) < 0)
+        {
+            videoId = rawId;
+        }
+
+        if (TryParseHttpUri(rawUrl, out string validUrl, out _))
+        {
             return validUrl;
         }
 
-        string? id = GetJsonString(entry, "id", normalizeNaNone: true) ?? rawUrl;
+        string? id = videoId ?? rawUrl;
         if (string.IsNullOrWhiteSpace(id) || id.IndexOfAny([' ', '/', '?', '&', '#']) >= 0)
         {
             return null;
         }
 
+        videoId = id;
         return $"https://www.youtube.com/watch?v={id}";
     }
 
-    private static string? SelectSearchThumbnailUrl(JsonElement entry)
+    private static bool IsDisallowedSearchUrl(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        if (candidate.Contains("/shorts/", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Contains("/channel/", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Contains("/c/", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Contains("/user/", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Contains("/@", StringComparison.Ordinal) ||
+            candidate.Contains("/playlist", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Contains("list=", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? SelectSearchThumbnailUrl(JsonElement entry, string? videoId)
     {
         string? bestMidUrl = null;
         int bestMidWidth = int.MaxValue;
@@ -601,7 +678,8 @@ public sealed class OnlineVideoResolver
                     continue;
                 }
 
-                if (!TryParseHttpUri(GetJsonString(thumb, "url"), out string thumbUrl, out _))
+                if (!TryParseHttpUri(GetJsonString(thumb, "url"), out string thumbUrl, out _) ||
+                    IsUnwantedSearchThumbnail(thumbUrl))
                 {
                     continue;
                 }
@@ -631,10 +709,21 @@ public sealed class OnlineVideoResolver
             return bestFallbackUrl;
         }
 
-        return TryParseHttpUri(GetJsonString(entry, "thumbnail", normalizeNaNone: true), out string topLevelThumb, out _)
-            ? topLevelThumb
+        if (TryParseHttpUri(GetJsonString(entry, "thumbnail", normalizeNaNone: true), out string topLevelThumb, out _) &&
+            !IsUnwantedSearchThumbnail(topLevelThumb))
+        {
+            return topLevelThumb;
+        }
+
+        return !string.IsNullOrWhiteSpace(videoId)
+            ? $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg"
             : null;
     }
+
+    private static bool IsUnwantedSearchThumbnail(string url) =>
+        url.Contains(".webp", StringComparison.OrdinalIgnoreCase) ||
+        url.Contains("/vi_webp/", StringComparison.OrdinalIgnoreCase) ||
+        url.Contains("/hqdefault.jpg", StringComparison.OrdinalIgnoreCase);
 
     internal static DateTime? TryExtractUrlExpiryUtc(string? url)
     {
@@ -1387,11 +1476,16 @@ public sealed class OnlineVideoResolver
     {
         if (string.IsNullOrWhiteSpace(title)) return string.Empty;
 
-        var sb = new StringBuilder(title.Length);
+        string normalized = Safe.Try(
+            () => title.Normalize(NormalizationForm.FormKC),
+            fallback: title,
+            "OnlineVideoResolver.NormalizeTitle");
+
+        var sb = new StringBuilder(normalized.Length);
         Span<char> utf16 = stackalloc char[2];
         bool prevSpace = true;
 
-        foreach (Rune rune in title.EnumerateRunes())
+        foreach (Rune rune in normalized.EnumerateRunes())
         {
             if (Rune.IsWhiteSpace(rune))
             {
@@ -1422,6 +1516,13 @@ public sealed class OnlineVideoResolver
         return len == 0 ? title.Trim() : sb.ToString(0, len);
     }
 
+    private static string? SanitizeTextOrNull(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        string sanitized = SanitizeTitle(text);
+        return string.IsNullOrWhiteSpace(sanitized) ? null : sanitized;
+    }
+
     private static bool IsSkippedTitleRune(Rune rune)
     {
         int cp = rune.Value;
@@ -1434,7 +1535,7 @@ public sealed class OnlineVideoResolver
         }
 
         UnicodeCategory cat = Rune.GetUnicodeCategory(rune);
-        return cat is UnicodeCategory.OtherSymbol or UnicodeCategory.Control;
+        return cat is UnicodeCategory.OtherSymbol or UnicodeCategory.Control or UnicodeCategory.Format;
     }
 
     internal static string DeriveDirectTitle(string url)
@@ -1579,7 +1680,7 @@ public sealed class OnlineVideoResolver
             }
             string? thumbnailUrl = GetJsonString(root, "thumbnail", normalizeNaNone: true);
             string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(root, "duration"));
-            string? channel = GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true);
+            string? channel = SanitizeTextOrNull(GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true));
             bool isLive = GetJsonBool(root, "is_live");
 
             IReadOnlyDictionary<string, string>? rootHeaders = ReadSanitizedHeaders(root, baseHeaders: null);
@@ -2366,6 +2467,54 @@ public sealed class OnlineVideoResolver
 
         return prop.TryGetDouble(out double dblVal) && double.IsFinite(dblVal)
             ? (int)Math.Round(dblVal)
+            : 0;
+    }
+
+    internal static string? FormatViewCount(long count)
+    {
+        if (count <= 0) return null;
+        if (count >= 1_000_000_000L) return string.Create(CultureInfo.InvariantCulture, $"{count / 1_000_000_000.0:0.#}B views");
+        if (count >= 1_000_000L) return string.Create(CultureInfo.InvariantCulture, $"{count / 1_000_000.0:0.#}M views");
+        if (count >= 1_000L) return string.Create(CultureInfo.InvariantCulture, $"{count / 1_000.0:0.#}K views");
+        return count == 1 ? "1 view" : string.Create(CultureInfo.InvariantCulture, $"{count} views");
+    }
+
+    internal static string? FormatRelativeAge(double unixSeconds, DateTime? utcNow = null)
+    {
+        if (unixSeconds <= 0 || !double.IsFinite(unixSeconds) || unixSeconds > 4102444800.0)
+        {
+            return null;
+        }
+
+        TimeSpan age = (utcNow ?? DateTime.UtcNow) - DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds).UtcDateTime;
+        if (age.TotalSeconds < 0) return null;
+        if (age.TotalMinutes < 1) return "Just now";
+        if (age.TotalHours < 1) return FormatUnit((int)age.TotalMinutes, "minute");
+        if (age.TotalDays < 1) return FormatUnit((int)age.TotalHours, "hour");
+        if (age.TotalDays < 30) return FormatUnit((int)age.TotalDays, "day");
+        if (age.TotalDays < 365) return FormatUnit((int)(age.TotalDays / 30), "month");
+        return FormatUnit((int)(age.TotalDays / 365), "year");
+
+        static string FormatUnit(int value, string unit) =>
+            value == 1
+                ? $"1 {unit} ago"
+                : string.Create(CultureInfo.InvariantCulture, $"{value} {unit}s ago");
+    }
+
+    private static long GetJsonLong(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        if (prop.TryGetInt64(out long longVal))
+        {
+            return longVal;
+        }
+
+        return prop.TryGetDouble(out double dblVal) && double.IsFinite(dblVal)
+            ? (long)Math.Round(dblVal)
             : 0;
     }
 

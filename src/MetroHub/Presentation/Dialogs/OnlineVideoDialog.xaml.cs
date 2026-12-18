@@ -29,11 +29,21 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     public static void Show(Window? owner)
     {
+        Window? effectiveOwner = owner ?? Application.Current?.MainWindow;
         var dlg = new OnlineVideoDialog
         {
-            Owner = owner ?? Application.Current?.MainWindow
+            Owner = effectiveOwner
         };
+        dlg.ApplyResponsiveSize(effectiveOwner);
         dlg.ShowDialog();
+    }
+
+    private void ApplyResponsiveSize(Window? owner)
+    {
+        double availW = owner is { ActualWidth: > 400 } ? owner.ActualWidth : SystemParameters.WorkArea.Width;
+        double availH = owner is { ActualHeight: > 300 } ? owner.ActualHeight : SystemParameters.WorkArea.Height;
+        Width = Math.Min(1060, Math.Max(780, Math.Round(availW * 0.88)));
+        Height = Math.Min(700, Math.Max(520, Math.Round(availH * 0.88)));
     }
 
     protected override void OnClosed(EventArgs e)

@@ -10,8 +10,8 @@
                      mc:Ignorable="d"
                      d:DataContext="{d:DesignInstance dialogs:OnlineVideoDialogViewModel}"
                      Title="MetroTube"
-                     Width="780"
-                     Height="600"
+                     Width="1060"
+                     Height="700"
                      FontSize="{DynamicResource TypeBodyFontSize}"
                      KeyboardNavigation.TabNavigation="Cycle">
 
@@ -36,7 +36,7 @@
                             Style="{DynamicResource ModalDismissButtonStyle}"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
-                            Margin="0,10,10,0"
+                            Margin="0,18,16,0"
                             Panel.ZIndex="100"
                             ToolTip="Close (Esc)" />
                 </Grid>
@@ -46,15 +46,6 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
-
-        <LinearGradientBrush x:Key="CardBottomScrimBrush"
-                             StartPoint="0,0"
-                             EndPoint="0,1"
-                             po:Freeze="True">
-            <GradientStop Offset="0.0" Color="#000B0C10" />
-            <GradientStop Offset="0.45" Color="#A60B0C10" />
-            <GradientStop Offset="1.0" Color="#EB0B0C10" />
-        </LinearGradientBrush>
 
         <DataTemplate x:Key="OnlineVideoThumbnailFallbackTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
             <Grid IsHitTestVisible="False">
@@ -190,79 +181,153 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="24,28,24,24">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <StackPanel Grid.Row="0"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Margin="0,0,0,18">
-            <Image Source="{StaticResource MetroTubeVectorImage}"
-                   Width="40"
-                   Height="40"
-                   Stretch="Uniform"
-                   VerticalAlignment="Center"
-                   Margin="0,0,10,0"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-            <TextBlock Text="MetroTube"
-                       FontFamily="{DynamicResource AppDisplayFontFamily}"
-                       FontSize="26"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       VerticalAlignment="Center"
-                       Margin="0,-1,0,1" />
-        </StackPanel>
+        <!-- Compact Single Top Bar -->
+        <Border Grid.Row="0"
+                BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="24,16,64,16">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-        <!-- Top Search Bar & Inline Error -->
-        <StackPanel Grid.Row="1" Margin="0,0,0,16">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="0,0,28,0">
+                        <Image Source="{StaticResource MetroTubeVectorImage}"
+                               Width="28"
+                               Height="28"
+                               Stretch="Uniform"
+                               VerticalAlignment="Center"
+                               Margin="0,0,9,0"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="MetroTube"
+                                   FontFamily="{DynamicResource AppDisplayFontFamily}"
+                                   FontSize="19"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,-1,0,1" />
+                    </StackPanel>
 
-                <TextBox x:Name="UrlInputBox"
-                         Grid.Column="0"
-                         controls:InputHelper.Icon="Search24"
-                         controls:InputHelper.Placeholder="Search YouTube or paste URL..."
-                         Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
-                         PreviewKeyDown="OnUrlInputKeyDown"
-                         VerticalAlignment="Center" />
+                    <Grid Grid.Column="1"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                <Button x:Name="SearchButton"
-                        Grid.Column="1"
-                        Content="Search"
-                        Style="{DynamicResource AccentButtonStyle}"
-                        Height="36"
-                        MinWidth="90"
-                        Click="OnSearchClick"
-                        Margin="8,0,0,0"
-                        VerticalAlignment="Center" />
-            </Grid>
+                        <Border Grid.Column="0"
+                                Height="36"
+                                CornerRadius="{DynamicResource ControlCornerRadius}"
+                                Padding="10,0"
+                                VerticalAlignment="Center">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="Background" Value="#1CFFFFFF" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter Property="Background" Value="#22FFFFFF" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBox x:Name="UrlInputBox"
+                                     controls:InputHelper.Icon="Search24"
+                                     controls:InputHelper.IsBorderless="True"
+                                     controls:InputHelper.Placeholder="Search YouTube or paste URL..."
+                                     Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
+                                     PreviewKeyDown="OnUrlInputKeyDown"
+                                     VerticalAlignment="Center" />
+                        </Border>
 
-            <TextBlock Text="{Binding ErrorText}"
-                       FontSize="{DynamicResource TypeBodyFontSize}"
-                       Foreground="{DynamicResource StatusErrorBrush}"
-                       TextWrapping="Wrap"
-                       Margin="0,6,0,0"
-                       Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
-        </StackPanel>
+                        <Button x:Name="SearchButton"
+                                Grid.Column="1"
+                                Width="40"
+                                Height="36"
+                                Margin="8,0,0,0"
+                                Cursor="Hand"
+                                FocusVisualStyle="{x:Null}"
+                                ToolTip="Search"
+                                Click="OnSearchClick"
+                                VerticalAlignment="Center">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="BtnBorder"
+                                            Background="#1CFFFFFF"
+                                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                                            SnapsToDevicePixels="True">
+                                        <TextBlock x:Name="BtnIcon"
+                                                   FontFamily="{DynamicResource AppIconFontFamily}"
+                                                   Text="&#xF78B;"
+                                                   FontSize="14"
+                                                   Foreground="#F5FFFFFF"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#28FFFFFF" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding HasInputText}" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                            <Setter TargetName="BtnIcon" Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
+                                        </DataTrigger>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasInputText}" Value="True" />
+                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource SystemAccentColorSecondaryBrush}" />
+                                        </MultiDataTrigger>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasInputText}" Value="True" />
+                                                <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource SystemAccentColorTertiaryBrush}" />
+                                        </MultiDataTrigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+                </Grid>
 
-        <!-- Preview Card (Loading Skeleton + Resolved Preview) -->
-        <Border Grid.Row="2"
+                <TextBlock Text="{Binding ErrorText}"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
+                           Foreground="{DynamicResource StatusErrorBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0"
+                           Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Preview Card (Pinned Above ScrollViewer) -->
+        <Border Grid.Row="1"
                 Background="{DynamicResource SurfaceGlassBrush}"
                 BorderBrush="{DynamicResource SurfaceBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="{DynamicResource ControlCornerRadius}"
-                Margin="0,0,0,16"
+                Margin="24,16,24,0"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding ShowPreviewCard, Converter={StaticResource BoolToVis}}">
             <Grid controls:ClipHelper.IsCornerClipped="True"
@@ -590,8 +655,8 @@
         </Border>
 
         <!-- Grid Heading (Recent / Results) -->
-        <Grid Grid.Row="3"
-              Margin="0,0,0,10"
+        <Grid Grid.Row="2"
+              Margin="24,18,24,12"
               Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -618,198 +683,309 @@
                     Visibility="{Binding ShowClearResultsButton, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
-        <!-- Cards Grid (Recent or Search Results) -->
-        <ScrollViewer Grid.Row="4"
+        <!-- Wide 4-Col Lightweight Grid (Recent or Search Results) -->
+        <ScrollViewer Grid.Row="3"
                       Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
                       controls:AutoHideScrollBehavior.IsEnabled="True"
                       controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
-                      Margin="0,0,-8,0"
-                      Padding="0,0,8,0">
+                      Margin="24,0,16,0"
+                      Padding="0,0,8,20">
             <Grid>
-                <!-- Search Loading Skeletons -->
-                <controls:SpacedUniformGrid Columns="3"
-                                            ColumnGap="14"
-                                            RowGap="14"
+                <!-- Search Loading Skeletons (8 lightweight 4-col placeholders) -->
+                <controls:SpacedUniformGrid Columns="4"
+                                            ColumnGap="16"
+                                            RowGap="20"
                                             VerticalAlignment="Top"
                                             Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel>
+                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
                 </controls:SpacedUniformGrid>
 
                 <ItemsControl ItemsSource="{Binding ActiveItems}"
                               Visibility="{Binding ShowGridItems, Converter={StaticResource BoolToVis}}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <controls:SpacedUniformGrid Columns="3" ColumnGap="14" RowGap="14" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="{x:Type dialogs:OnlineVideoCardItem}">
-                        <Border x:Name="CardBorder"
-                                Height="132"
-                                Background="{DynamicResource SurfaceInsetWellBrush}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                Cursor="Hand"
-                                ToolTip="{Binding Title}"
-                                MouseLeftButtonUp="OnHistoryCardClick"
-                                SnapsToDevicePixels="True"
-                                UseLayoutRounding="True">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="BorderThickness" Value="0" />
-                                    <Setter Property="BorderBrush" Value="Transparent" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                            <Setter Property="BorderThickness" Value="2" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <Grid controls:ClipHelper.IsCornerClipped="True"
-                                  controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                  controls:ClipHelper.BorderThickness="0">
-                                <!-- Fallback Favicon / Icon when Thumbnail is Pending/Missing -->
-                                <ContentControl Content="{Binding}"
-                                                ContentTemplate="{StaticResource OnlineVideoThumbnailFallbackTemplate}"
-                                                Focusable="False"
-                                                IsHitTestVisible="False" />
-
-                                <!-- Full-Bleed Thumbnail -->
-                                <Image Source="{Binding Thumbnail}"
-                                       Stretch="UniformToFill"
-                                       RenderOptions.BitmapScalingMode="Linear" />
-
-                                <!-- Bottom Gradient Scrim: Title + Channel -->
-                                <Border VerticalAlignment="Bottom"
-                                        Background="{StaticResource CardBottomScrimBrush}"
-                                        Padding="12,26,12,10"
-                                        IsHitTestVisible="False">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Title}"
-                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Channel}"
-                                                   FontSize="11"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   Opacity="0.85"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,2,0,0"
-                                                   Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Top-Right Status Pill (● LIVE or Duration; fades out on hover) -->
-                                <Grid HorizontalAlignment="Right"
-                                      VerticalAlignment="Top"
-                                      Margin="8"
-                                      IsHitTestVisible="False">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Opacity" Value="1" />
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <controls:SpacedUniformGrid Columns="4" ColumnGap="16" RowGap="20" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type dialogs:OnlineVideoCardItem}">
+                            <StackPanel x:Name="CardRoot"
+                                        Background="Transparent"
+                                        Cursor="Hand"
+                                        ToolTip="{Binding Title}"
+                                        MouseLeftButtonUp="OnHistoryCardClick">
+                                <!-- Lightweight 16:9 Thumbnail (no scrim, no ContentControl, no transforms) -->
+                                <Border Height="135"
+                                        Background="{DynamicResource SurfaceInsetWellBrush}"
+                                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                                        SnapsToDevicePixels="True"
+                                        UseLayoutRounding="True">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="BorderThickness" Value="0" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
-                                                    <Setter Property="Opacity" Value="0" />
+                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="BorderBrush" Value="#4DFFFFFF" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                    <Setter Property="BorderThickness" Value="2" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
-                                    </Grid.Style>
+                                    </Border.Style>
+                                    <Grid controls:ClipHelper.IsCornerClipped="True"
+                                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                                          controls:ClipHelper.BorderThickness="0">
+                                        <!-- Fallback Icon / Favicon (flat siblings, only shown when Thumbnail is null) -->
+                                        <ui:SymbolIcon Symbol="Video24"
+                                                       FontSize="24"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Opacity="0.45"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       IsHitTestVisible="False">
+                                            <ui:SymbolIcon.Style>
+                                                <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding HasSourceIcon}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:SymbolIcon.Style>
+                                        </ui:SymbolIcon>
 
-                                    <Border Padding="7,3"
-                                            Background="#CC0B0C10"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse Width="6"
-                                                     Height="6"
-                                                     Fill="{DynamicResource StatusDangerBrush}"
-                                                     Margin="0,0,5,0"
-                                                     VerticalAlignment="Center" />
-                                            <TextBlock Text="LIVE"
+                                        <Image Source="{Binding SourceIcon}"
+                                               Width="32"
+                                               Height="32"
+                                               Stretch="Uniform"
+                                               Opacity="0.8"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                <Condition Binding="{Binding HasSourceIcon}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
+
+                                        <Image Source="{Binding Thumbnail}"
+                                               Stretch="UniformToFill"
+                                               RenderOptions.BitmapScalingMode="Linear" />
+
+                                        <!-- Bottom-Right LIVE Pill -->
+                                        <Border HorizontalAlignment="Right"
+                                                VerticalAlignment="Bottom"
+                                                Margin="6"
+                                                Padding="6,2"
+                                                Background="#D60B0C10"
+                                                CornerRadius="2"
+                                                IsHitTestVisible="False"
+                                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="5"
+                                                         Height="5"
+                                                         Fill="{DynamicResource StatusDangerBrush}"
+                                                         Margin="0,0,4,0"
+                                                         VerticalAlignment="Center" />
+                                                <TextBlock Text="LIVE"
+                                                           FontSize="10"
+                                                           FontWeight="Bold"
+                                                           LineHeight="12"
+                                                           LineStackingStrategy="BlockLineHeight"
+                                                           Foreground="#FFFFFF" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Bottom-Right Duration Pill -->
+                                        <Border HorizontalAlignment="Right"
+                                                VerticalAlignment="Bottom"
+                                                Margin="6"
+                                                Padding="5,2"
+                                                Background="#D60B0C10"
+                                                CornerRadius="2"
+                                                IsHitTestVisible="False"
+                                                Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding Duration}"
                                                        FontSize="10"
-                                                       FontWeight="Bold"
+                                                       FontWeight="SemiBold"
                                                        LineHeight="12"
                                                        LineStackingStrategy="BlockLineHeight"
-                                                       Foreground="#FFFFFF"
+                                                       Foreground="#FFFFFFFF" />
+                                        </Border>
+
+                                        <!-- Top-Right Hover-Only Remove Button (Recent only) -->
+                                        <Button Width="24"
+                                                Height="24"
+                                                Margin="0,6,6,0"
+                                                Padding="0"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                ToolTip="Remove"
+                                                Cursor="Hand"
+                                                Click="OnRemoveCardClick">
+                                            <Button.Resources>
+                                                <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
+                                                <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
+                                            </Button.Resources>
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                                    <Setter Property="Background" Value="#CC0D0D11" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                    <Setter Property="Opacity" Value="0" />
+                                                    <Setter Property="IsHitTestVisible" Value="False" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSearchResult}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                            <Setter Property="Opacity" Value="1" />
+                                                            <Setter Property="IsHitTestVisible" Value="True" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <TextBlock Text="×"
+                                                       FontSize="15"
+                                                       LineHeight="15"
+                                                       HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Border>
+                                        </Button>
+                                    </Grid>
+                                </Border>
 
-                                    <Border Padding="6,3"
-                                            Background="#B80B0C10"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="{Binding Duration}"
-                                                   FontSize="10"
-                                                   FontWeight="SemiBold"
-                                                   LineHeight="12"
-                                                   LineStackingStrategy="BlockLineHeight"
-                                                   Foreground="#FFFFFFFF"
-                                                   VerticalAlignment="Center" />
-                                    </Border>
-                                </Grid>
-
-                                <!-- Top-Right Hover-Only Remove Button -->
-                                <Button Width="24"
-                                        Height="24"
-                                        Margin="0,8,8,0"
-                                        Padding="0"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        ToolTip="Remove"
-                                        Cursor="Hand"
-                                        Click="OnRemoveCardClick">
-                                    <Button.Resources>
-                                        <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
-                                        <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
-                                    </Button.Resources>
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                            <Setter Property="Background" Value="#CC0D0D11" />
-                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                            <Setter Property="Opacity" Value="0" />
-                                            <Setter Property="IsHitTestVisible" Value="False" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsSearchResult}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
-                                                    <Setter Property="Opacity" Value="1" />
-                                                    <Setter Property="IsHitTestVisible" Value="True" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                    <TextBlock Text="×"
-                                               FontSize="15"
-                                               LineHeight="15"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                </Button>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
+                                <!-- Clean Unobstructed Metadata Below Thumbnail -->
+                                <TextBlock Text="{Binding Title}"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           LineHeight="18"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxHeight="36"
+                                           Margin="1,7,1,0" />
+                                <TextBlock Text="{Binding Channel}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="1,2,1,0"
+                                           Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding MetaLine}"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Opacity="0.82"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="1,1,1,0"
+                                           Visibility="{Binding HasMetaLine, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </Grid>
         </ScrollViewer>

@@ -795,8 +795,8 @@ public class OnlineVideoDialogViewModelTests
                     lastSearchQuery = query;
                     return Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
                     [
-                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r1", "Tokyo Rain", "https://i.ytimg.com/vi/r1/mqdefault.jpg", "10:00", "Walks", false),
-                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r2", "Kyoto Live", null, null, "LiveCam", true)
+                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r1", "Tokyo Rain", "https://i.ytimg.com/vi/r1/mqdefault.jpg", "10:00", "Walks", false, "1.2M views", "3 months ago"),
+                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r2", "Kyoto Live", null, null, "LiveCam", true, "15K views", null)
                     ]);
                 },
                 (_, _) =>
@@ -818,7 +818,11 @@ public class OnlineVideoDialogViewModelTests
             Assert.Equal(2, vm.SearchResults.Count);
             Assert.Same(vm.SearchResults, vm.ActiveItems);
             Assert.True(vm.SearchResults[0].IsSearchResult);
+            Assert.Equal("1.2M views · 3 months ago", vm.SearchResults[0].MetaLine);
+            Assert.True(vm.SearchResults[0].HasMetaLine);
             Assert.True(vm.SearchResults[1].IsLive);
+            Assert.Equal("15K views", vm.SearchResults[1].MetaLine);
+            Assert.False(vm.HistoryItems[0].HasMetaLine);
 
             for (int i = 0; i < 40 && vm.SearchResults[0].Thumbnail is null; i++)
             {
@@ -930,6 +934,24 @@ public class OnlineVideoDialogViewModelTests
         {
             current.OnlineVideoHistory = originalHistory;
         }
+    }
+
+    [Fact]
+    public void OnlineVideoDialog_LoadsXamlWithoutTemplateErrors()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (_, _, _, _) => Task.FromResult(new OnlineVideoResolution("https://stream.example.com/v.mp4", "Test", IsDirect: false)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null));
+
+            var dlg = new OnlineVideoDialog(vm);
+            dlg.ApplyTemplate();
+            Assert.True(dlg.Width > 0);
+            Assert.True(dlg.Height > 0);
+            dlg.Close();
+        });
     }
 
     private static BitmapImage CreateFrozenTestBitmap()
