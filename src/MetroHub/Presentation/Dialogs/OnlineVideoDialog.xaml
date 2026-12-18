@@ -179,6 +179,51 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Shared indeterminate accent sweep bar (starts/stops on visibility; zero layout height when overlaid) -->
+        <Style x:Key="AccentProgressSweepStyle" TargetType="Control">
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Height" Value="2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Control">
+                        <Rectangle x:Name="PART_Sweep"
+                                   Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Offset="0.0" Color="#00000000" />
+                                    <GradientStop Offset="0.35" Color="#FFFFFFFF" />
+                                    <GradientStop Offset="0.65" Color="#FFFFFFFF" />
+                                    <GradientStop Offset="1.0" Color="#00000000" />
+                                    <LinearGradientBrush.RelativeTransform>
+                                        <TranslateTransform X="-1" />
+                                    </LinearGradientBrush.RelativeTransform>
+                                </LinearGradientBrush>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="ProgressSweepStoryboard">
+                                        <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
+                                            <DoubleAnimation Storyboard.TargetName="PART_Sweep"
+                                                             Storyboard.TargetProperty="(UIElement.OpacityMask).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
+                                                             From="-1"
+                                                             To="1"
+                                                             Duration="0:0:1.2" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="ProgressSweepStoryboard" />
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -190,11 +235,8 @@
         </Grid.RowDefinitions>
 
         <!-- Compact Single Top Bar -->
-        <Border Grid.Row="0"
-                BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="24,16,64,16">
-            <StackPanel>
+        <Grid Grid.Row="0">
+            <StackPanel Margin="24,16,64,16">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -319,7 +361,15 @@
                            Margin="0,8,0,0"
                            Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
-        </Border>
+
+            <!-- Shared Hairline Divider + Zero-Shift Search Progress Overlay -->
+            <Border VerticalAlignment="Bottom"
+                    Style="{StaticResource WidgetHairlineDividerStyle}" />
+            <Control Style="{StaticResource AccentProgressSweepStyle}"
+                     Height="2"
+                     VerticalAlignment="Bottom"
+                     Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}" />
+        </Grid>
 
         <!-- Preview Card (Pinned Above ScrollViewer) -->
         <Border Grid.Row="1"
@@ -333,12 +383,7 @@
             <Grid controls:ClipHelper.IsCornerClipped="True"
                   controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                   controls:ClipHelper.BorderThickness="0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0" Margin="14">
+                <Grid Margin="14" Height="108">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="176" />
                         <ColumnDefinition Width="*" />
@@ -347,6 +392,7 @@
                     <Border Grid.Column="0"
                             Width="176"
                             Height="99"
+                            VerticalAlignment="Center"
                             Background="{DynamicResource SurfaceInsetWellBrush}"
                             BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
                             BorderThickness="1"
@@ -610,47 +656,11 @@
                     </Grid>
                 </Grid>
 
-                <!-- Bottom Indeterminate Accent Bar -->
-                <Border Grid.Row="1"
-                        Height="3"
-                        Background="{DynamicResource SurfaceGlassSubtleBrush}"
-                        Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}">
-                    <Rectangle Height="3"
-                               Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
-                        <Rectangle.OpacityMask>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Offset="0.0" Color="#00000000" />
-                                <GradientStop Offset="0.35" Color="#FFFFFFFF" />
-                                <GradientStop Offset="0.65" Color="#FFFFFFFF" />
-                                <GradientStop Offset="1.0" Color="#00000000" />
-                                <LinearGradientBrush.RelativeTransform>
-                                    <TranslateTransform X="-1" />
-                                </LinearGradientBrush.RelativeTransform>
-                            </LinearGradientBrush>
-                        </Rectangle.OpacityMask>
-                        <Rectangle.Style>
-                            <Style TargetType="Rectangle">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsResolving}" Value="True">
-                                        <DataTrigger.EnterActions>
-                                            <BeginStoryboard x:Name="ProgressSweepStoryboard">
-                                                <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
-                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.OpacityMask).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
-                                                                     From="-1"
-                                                                     To="1"
-                                                                     Duration="0:0:1.2" />
-                                                </Storyboard>
-                                            </BeginStoryboard>
-                                        </DataTrigger.EnterActions>
-                                        <DataTrigger.ExitActions>
-                                            <StopStoryboard BeginStoryboardName="ProgressSweepStoryboard" />
-                                        </DataTrigger.ExitActions>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Rectangle.Style>
-                    </Rectangle>
-                </Border>
+                <!-- Bottom Indeterminate Accent Bar (Overlaid — 0px layout shift) -->
+                <Control Style="{StaticResource AccentProgressSweepStyle}"
+                         Height="3"
+                         VerticalAlignment="Bottom"
+                         Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
             </Grid>
         </Border>
 

@@ -34,14 +34,15 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         {
             Owner = effectiveOwner
         };
-        dlg.ApplyResponsiveSize(effectiveOwner);
+        dlg.ApplyResponsiveSize();
         dlg.ShowDialog();
     }
 
-    private void ApplyResponsiveSize(Window? owner)
+    private void ApplyResponsiveSize()
     {
-        double availW = owner is { ActualWidth: > 400 } ? owner.ActualWidth : SystemParameters.WorkArea.Width;
-        double availH = owner is { ActualHeight: > 300 } ? owner.ActualHeight : SystemParameters.WorkArea.Height;
+        Window? screenRef = Application.Current?.MainWindow;
+        double availW = screenRef is { ActualWidth: > 400 } ? screenRef.ActualWidth : SystemParameters.WorkArea.Width;
+        double availH = screenRef is { ActualHeight: > 300 } ? screenRef.ActualHeight : SystemParameters.WorkArea.Height;
         Width = Math.Min(1060, Math.Max(780, Math.Round(availW * 0.88)));
         Height = Math.Min(700, Math.Max(520, Math.Round(availH * 0.88)));
     }

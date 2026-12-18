@@ -950,6 +950,27 @@ public class OnlineVideoDialogViewModelTests
             dlg.ApplyTemplate();
             Assert.True(dlg.Width > 0);
             Assert.True(dlg.Height > 0);
+
+            // Verify Preview Card height stays identical across loading skeleton, 1-line title, and 2-line title
+            var previewBorder = (System.Windows.Controls.Border)((System.Windows.Controls.Grid)dlg.Content).Children[1];
+            double MeasurePreviewHeight()
+            {
+                previewBorder.Measure(new Size(1000, 400));
+                return Math.Round(previewBorder.DesiredSize.Height, 1);
+            }
+
+            vm.IsResolving = true;
+            double loadingHeight = MeasurePreviewHeight();
+
+            vm.IsResolving = false;
+            vm.Preview = new OnlineVideoCardItem("https://youtu.be/a", "Short Title", channel: "Chan", qualityLabel: "4K", codecLabel: "AV1");
+            double oneLineHeight = MeasurePreviewHeight();
+
+            vm.Preview = new OnlineVideoCardItem("https://youtu.be/b", "A Very Long Two Line Video Title That Wraps Across The Full Width Of The Preview Card Easily", channel: "Chan", qualityLabel: "4K", codecLabel: "AV1");
+            double twoLineHeight = MeasurePreviewHeight();
+
+            Assert.Equal(loadingHeight, oneLineHeight);
+            Assert.Equal(loadingHeight, twoLineHeight);
             dlg.Close();
         });
     }
