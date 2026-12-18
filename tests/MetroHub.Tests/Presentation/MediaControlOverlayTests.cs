@@ -601,4 +601,85 @@ public class MediaControlOverlayTests
             Assert.False(state.IsBehindLive);
         });
     }
+
+    [Fact]
+    public void MediaControlOverlayControl_HistoryPopup_ListsAllItemsAndSelectsVideo()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var history = new List<OnlineVideoHistoryItem>();
+            for (int i = 0; i < 25; i++)
+            {
+                history.Add(new OnlineVideoHistoryItem(
+                    $"https://example.com/watch?v={i}",
+                    i == 0
+                        ? "🌴 Video_0_With_A_Very_Long_Title_For_Ellipsis_Check 🎬"
+                        : $"Video_{i}_With_A_Very_Long_Title_For_Ellipsis_Check"));
+            }
+
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                ShowMediaControlOverlay = true,
+                OnlineVideoUrl = history[0].Url,
+                OnlineVideoHistory = history
+            };
+
+            var window = new Window
+            {
+                Width = 800,
+                Height = 60,
+                Left = -10000,
+                Top = -10000,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = WindowStyle.None
+            };
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            window.Content = overlay;
+            window.Show();
+            try
+            {
+                overlay.Attach(mgr, () => settings, () => { });
+                overlay.SetActive(true);
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                var historyButton = Assert.IsType<Button>(overlay.FindName("HistoryButton"));
+                var historyMenu = Assert.IsType<ContextMenu>(overlay.FindName("HistoryMenu"));
+                Assert.True(historyButton.IsEnabled);
+
+                historyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                Assert.True(historyMenu.IsOpen);
+                Assert.True(overlay.IsInteracting);
+                Assert.Equal(25, historyMenu.Items.Count);
+
+                var firstItem = Assert.IsType<MenuItem>(historyMenu.Items[0]);
+                var lastItem = Assert.IsType<MenuItem>(historyMenu.Items[24]);
+                Assert.True(firstItem.IsChecked);
+                Assert.False(lastItem.IsChecked);
+                var headerBlock = Assert.IsType<TextBlock>(firstItem.Header);
+                Assert.Equal("Video_0_With_A_Very_Long_Title_For_Ellipsis_Check", headerBlock.Text);
+                Assert.Equal(TextTrimming.CharacterEllipsis, headerBlock.TextTrimming);
+
+                lastItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+                Assert.False(historyMenu.IsOpen);
+                Assert.False(overlay.IsInteracting);
+                Assert.Equal(history[24].Url, settings.OnlineVideoUrl);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

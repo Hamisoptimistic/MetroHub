@@ -1137,4 +1137,42 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.False(File.Exists(Path.Combine(targetDir, "_internal", "stale.dll")));
         Assert.False(File.Exists(legacyExe));
     }
+
+    [Fact]
+    public void SanitizeTitle_StripsEmojisAndSymbols_PreservesAccentsAndCjk()
+    {
+        Assert.Equal(
+            "Mambo Beach | Curac\u0327ao | LIVE Cam",
+            OnlineVideoResolver.SanitizeTitle("🌴 Mambo Beach | Curac\u0327ao | LIVE Cam"));
+        Assert.Equal(
+            "BAR CAM LIVE | $100",
+            OnlineVideoResolver.SanitizeTitle("BAR CAM 🪩❤️🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F👍🏽 LIVE | $100 ♡"));
+        Assert.Equal(
+            "Tokyo Live Camera 東京ライブカメラ",
+            OnlineVideoResolver.SanitizeTitle("Tokyo Live Camera 東京ライブカメラ 🎬"));
+        Assert.Equal(
+            "1. Chill Vibes",
+            OnlineVideoResolver.SanitizeTitle("1️⃣. Chill Vibes"));
+        Assert.Equal(
+            "🎬🌴",
+            OnlineVideoResolver.SanitizeTitle("  🎬🌴  "));
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_SanitizesResolvedTitle()
+    {
+        var caps = new HardwareVideoCapabilities(true, true, true, true, true, true, true);
+        const string json = """
+            {
+              "title": "🌴 Amazon 4K (Live) 🌎 The Living Heart ♡",
+              "formats": [
+                { "url": "https://cdn.example.com/1080.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(json, "example.com", maxHeight: 1080, caps);
+        Assert.NotNull(resolved);
+        Assert.Equal("Amazon 4K (Live) The Living Heart", resolved.Title);
+    }
 }

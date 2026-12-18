@@ -241,6 +241,24 @@ public sealed class BackdropManager : IDisposable
         return true;
     }
 
+    public bool SelectOnlineVideo(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+
+        var settings = _settingsProvider();
+        if (!IsOnlineVideoBackdrop(settings.BackdropType)) return false;
+
+        string trimmed = url.Trim();
+        if (string.Equals(settings.OnlineVideoUrl?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        settings.OnlineVideoUrl = trimmed;
+        SettingsService.Instance.NotifyChanged(nameof(AppSettings.OnlineVideoUrl));
+        return true;
+    }
+
     public bool SelectOnlineVideoQuality(int height)
     {
         var settings = _settingsProvider();

@@ -740,6 +740,60 @@ public sealed class OnlineVideoResolver
         return false;
     }
 
+    internal static string SanitizeTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return string.Empty;
+
+        var sb = new StringBuilder(title.Length);
+        Span<char> utf16 = stackalloc char[2];
+        bool prevSpace = true;
+
+        foreach (Rune rune in title.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune))
+            {
+                if (!prevSpace)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+
+            if (IsSkippedTitleRune(rune))
+            {
+                continue;
+            }
+
+            int written = rune.EncodeToUtf16(utf16);
+            sb.Append(utf16[..written]);
+            prevSpace = false;
+        }
+
+        int len = sb.Length;
+        while (len > 0 && sb[len - 1] == ' ')
+        {
+            len--;
+        }
+
+        return len == 0 ? title.Trim() : sb.ToString(0, len);
+    }
+
+    private static bool IsSkippedTitleRune(Rune rune)
+    {
+        int cp = rune.Value;
+        if (cp is 0x200B or 0x200D or 0x20E3 or 0xFE0E or 0xFE0F ||
+            (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
+            (cp >= 0xE0020 && cp <= 0xE007F) ||
+            (cp >= 0xE0100 && cp <= 0xE01EF))
+        {
+            return true;
+        }
+
+        UnicodeCategory cat = Rune.GetUnicodeCategory(rune);
+        return cat is UnicodeCategory.OtherSymbol or UnicodeCategory.Control;
+    }
+
     internal static string DeriveDirectTitle(string url)
     {
         if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out Uri? uri))
@@ -865,8 +919,13 @@ public sealed class OnlineVideoResolver
                 return null;
             }
 
-            string title = GetJsonString(root, "title", normalizeNaNone: true)
+            string rawTitle = GetJsonString(root, "title", normalizeNaNone: true)
                 ?? (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
+            string title = SanitizeTitle(rawTitle);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle;
+            }
             string? thumbnailUrl = GetJsonString(root, "thumbnail", normalizeNaNone: true);
             string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(root, "duration"));
             string? channel = GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true);

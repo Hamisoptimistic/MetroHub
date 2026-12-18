@@ -298,6 +298,64 @@
                                VerticalAlignment="Center" />
                 </Button>
 
+                <Button x:Name="HistoryButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        Margin="0,0,4,0"
+                        ToolTip="Video History"
+                        AutomationProperties.Name="Video History"
+                        PreviewMouseLeftButtonDown="OnHistoryButtonPreviewMouseLeftButtonDown"
+                        Click="OnHistoryButtonClick">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="HistoryMenu"
+                                     Placement="Top"
+                                     VerticalOffset="-8"
+                                     MinWidth="220"
+                                     MaxWidth="320"
+                                     Focusable="False"
+                                     Opened="OnHistoryMenuOpened"
+                                     Closed="OnHistoryMenuClosed">
+                            <ContextMenu.Template>
+                                <ControlTemplate TargetType="{x:Type ContextMenu}">
+                                    <Border x:Name="Border"
+                                            BorderThickness="1"
+                                            Padding="0,3,0,3"
+                                            CornerRadius="{DynamicResource ContextMenuCornerRadius}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            Background="{TemplateBinding Background}">
+                                        <ScrollViewer Style="{StaticResource FloatingScrollViewerStyle}"
+                                                      controls:AutoHideScrollBehavior.IsEnabled="True"
+                                                      CanContentScroll="False"
+                                                      HorizontalScrollBarVisibility="Disabled"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      MaxHeight="414">
+                                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                        </ScrollViewer>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsOpen" Value="True">
+                                            <Trigger.EnterActions>
+                                                <BeginStoryboard>
+                                                    <Storyboard>
+                                                        <DoubleAnimation Storyboard.TargetName="Border"
+                                                                         Storyboard.TargetProperty="Opacity"
+                                                                         From="0.0" To="1.0"
+                                                                         Duration="{StaticResource FluentDurationFast}">
+                                                            <DoubleAnimation.EasingFunction>
+                                                                <CircleEase EasingMode="EaseOut" />
+                                                            </DoubleAnimation.EasingFunction>
+                                                        </DoubleAnimation>
+                                                    </Storyboard>
+                                                </BeginStoryboard>
+                                            </Trigger.EnterActions>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ContextMenu.Template>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                    <TextBlock Text="&#xEA37;" Style="{StaticResource OverlayGlyphStyle}" />
+                </Button>
+
                 <Button x:Name="OpenDialogButton"
                         Style="{StaticResource WidgetMicroButtonStyle}"
                         ToolTip="Video Library"

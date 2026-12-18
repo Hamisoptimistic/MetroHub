@@ -41,10 +41,12 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private bool _isSeeking;
     private bool _isAdjustingVolume;
     private bool _isQualityMenuOpen;
+    private bool _isHistoryMenuOpen;
     private bool _suppressClosedTimestamp;
     private bool _closedEventObserved;
     private bool _ignoreNextClosedNotification;
     private long _lastMenuClosedTickMs;
+    private ContextMenu? _lastClosedMenu;
     private bool _isSyncingUi;
     private bool _isDisposed;
     private Storyboard? _liveWaveStoryboard;
@@ -53,12 +55,19 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     public event Action? InteractionCompleted;
 
-    public bool IsInteracting => _isSeeking || _isAdjustingVolume || _isQualityMenuOpen || QualityMenu.IsOpen;
+    public bool IsInteracting =>
+        _isSeeking ||
+        _isAdjustingVolume ||
+        _isQualityMenuOpen ||
+        QualityMenu.IsOpen ||
+        _isHistoryMenuOpen ||
+        HistoryMenu.IsOpen;
 
     public MediaControlOverlayControl()
     {
         InitializeComponent();
         QualityMenu.PlacementTarget = QualityButton;
+        HistoryMenu.PlacementTarget = HistoryButton;
     }
 
     public void Attach(
@@ -103,27 +112,12 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     public void CloseMenus()
     {
-        bool wasOpen = _isQualityMenuOpen || QualityMenu.IsOpen;
-        _isQualityMenuOpen = false;
+        bool closedQualityAsync = CloseMenu(QualityMenu, ref _isQualityMenuOpen);
+        bool closedHistoryAsync = CloseMenu(HistoryMenu, ref _isHistoryMenuOpen);
         _lastMenuClosedTickMs = 0;
-        bool closedEventFired = false;
+        _lastClosedMenu = null;
 
-        if (QualityMenu.IsOpen)
-        {
-            _suppressClosedTimestamp = true;
-            _closedEventObserved = false;
-            try
-            {
-                QualityMenu.IsOpen = false;
-                closedEventFired = _closedEventObserved;
-            }
-            finally
-            {
-                _suppressClosedTimestamp = false;
-            }
-        }
-
-        if (wasOpen && !closedEventFired)
+        if (closedQualityAsync || closedHistoryAsync)
         {
             // ContextMenu.Closed may arrive asynchronously after IsOpen = false; ignore that stale notification.
             _ignoreNextClosedNotification = true;
@@ -132,6 +126,30 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
                 InteractionCompleted?.Invoke();
             }
         }
+    }
+
+    private bool CloseMenu(ContextMenu menu, ref bool isOpen)
+    {
+        bool wasOpen = isOpen || menu.IsOpen;
+        isOpen = false;
+        bool closedEventFired = false;
+
+        if (menu.IsOpen)
+        {
+            _suppressClosedTimestamp = true;
+            _closedEventObserved = false;
+            try
+            {
+                menu.IsOpen = false;
+                closedEventFired = _closedEventObserved;
+            }
+            finally
+            {
+                _suppressClosedTimestamp = false;
+            }
+        }
+
+        return wasOpen && !closedEventFired;
     }
 
     public void Dispose()
@@ -169,6 +187,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         SetActive(false);
         ClearQualityMenu();
+        ClearMenuItems(HistoryMenu, OnHistoryOptionClick);
 
         if (_backdropManager != null)
         {
@@ -278,6 +297,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             }
 
             SyncQualityControls(state.IsActive, state.AvailableQualities, state.ActiveQualityHeight);
+            HistoryButton.IsEnabled = IsControlEnabled() &&
+                                      _settingsProvider?.Invoke().OnlineVideoHistory is { Count: > 0 };
         }
         finally
         {
@@ -393,32 +414,75 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             return;
         }
 
-        // ContextMenu closes on outside mouse-down before Click fires; suppress instant reopen flicker.
-        if (_lastMenuClosedTickMs > 0 &&
-            Environment.TickCount64 - _lastMenuClosedTickMs < QualityMenuReopenGuardMs)
+        if (ShouldSuppressMenuReopen(QualityMenu)) return;
+
+        OpenTopMenu(QualityMenu, QualityButton, ref _isQualityMenuOpen);
+    }
+
+    private void OnHistoryButtonPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!HistoryMenu.IsOpen) return;
+        e.Handled = true;
+        CloseMenus();
+    }
+
+    private void OnHistoryButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (HistoryMenu.IsOpen)
         {
-            _lastMenuClosedTickMs = 0;
+            CloseMenus();
             return;
         }
 
-        if (QualityMenu.Items.Count > 0)
-        {
-            QualityMenu.PlacementTarget = QualityButton;
-            QualityMenu.Placement = PlacementMode.Top;
-            _isQualityMenuOpen = true;
-            QualityMenu.IsOpen = true;
-        }
+        if (ShouldSuppressMenuReopen(HistoryMenu)) return;
+
+        RebuildHistoryMenu();
+        OpenTopMenu(HistoryMenu, HistoryButton, ref _isHistoryMenuOpen);
     }
 
-    private void OnQualityMenuOpened(object? sender, RoutedEventArgs e)
+    private bool ShouldSuppressMenuReopen(ContextMenu menu)
     {
-        _isQualityMenuOpen = true;
+        // ContextMenu closes on outside mouse-down before Click fires; suppress instant reopen flicker.
+        if (ReferenceEquals(_lastClosedMenu, menu) &&
+            _lastMenuClosedTickMs > 0 &&
+            Environment.TickCount64 - _lastMenuClosedTickMs < QualityMenuReopenGuardMs)
+        {
+            _lastMenuClosedTickMs = 0;
+            _lastClosedMenu = null;
+            return true;
+        }
+
+        return false;
+    }
+
+    private void OpenTopMenu(ContextMenu menu, Button target, ref bool isOpen)
+    {
+        if (menu.Items.Count == 0) return;
+
+        CloseMenus();
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.Top;
+        isOpen = true;
+        menu.IsOpen = true;
+    }
+
+    private void OnQualityMenuOpened(object? sender, RoutedEventArgs e) => OnMenuOpened(ref _isQualityMenuOpen);
+
+    private void OnQualityMenuClosed(object? sender, RoutedEventArgs e) => OnMenuClosed(QualityMenu, ref _isQualityMenuOpen);
+
+    private void OnHistoryMenuOpened(object? sender, RoutedEventArgs e) => OnMenuOpened(ref _isHistoryMenuOpen);
+
+    private void OnHistoryMenuClosed(object? sender, RoutedEventArgs e) => OnMenuClosed(HistoryMenu, ref _isHistoryMenuOpen);
+
+    private void OnMenuOpened(ref bool isOpen)
+    {
+        isOpen = true;
         _ignoreNextClosedNotification = false;
     }
 
-    private void OnQualityMenuClosed(object? sender, RoutedEventArgs e)
+    private void OnMenuClosed(ContextMenu menu, ref bool isOpen)
     {
-        _isQualityMenuOpen = false;
+        isOpen = false;
         _closedEventObserved = true;
         if (_ignoreNextClosedNotification)
         {
@@ -429,6 +493,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         if (!_suppressClosedTimestamp)
         {
             _lastMenuClosedTickMs = Environment.TickCount64;
+            _lastClosedMenu = menu;
         }
 
         if (_isActive)
@@ -443,6 +508,52 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         if (sender is MenuItem { Tag: int height } && IsControlEnabled())
         {
             _backdropManager?.SelectOnlineVideoQuality(height);
+        }
+    }
+
+    private void OnHistoryOptionClick(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        if (sender is MenuItem { Tag: string url } && IsControlEnabled())
+        {
+            _backdropManager?.SelectOnlineVideo(url);
+        }
+    }
+
+    private void RebuildHistoryMenu()
+    {
+        ClearMenuItems(HistoryMenu, OnHistoryOptionClick);
+        AppSettings? settings = _settingsProvider?.Invoke();
+        List<OnlineVideoHistoryItem>? history = settings?.OnlineVideoHistory;
+        if (history is not { Count: > 0 }) return;
+
+        string? activeUrl = settings?.OnlineVideoUrl?.Trim();
+        for (int i = 0; i < history.Count; i++)
+        {
+            OnlineVideoHistoryItem entry = history[i];
+            if (string.IsNullOrWhiteSpace(entry.Url)) continue;
+
+            string url = entry.Url.Trim();
+            string rawTitle = string.IsNullOrWhiteSpace(entry.Title) ? url : entry.Title;
+            string title = OnlineVideoResolver.SanitizeTitle(rawTitle);
+            if (string.IsNullOrWhiteSpace(title)) title = url;
+            bool isSelected = !string.IsNullOrEmpty(activeUrl) &&
+                              string.Equals(url, activeUrl, StringComparison.OrdinalIgnoreCase);
+
+            var item = new MenuItem
+            {
+                Header = new TextBlock
+                {
+                    Text = title,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                },
+                Tag = url,
+                ToolTip = title,
+                IsChecked = isSelected
+            };
+            AutomationProperties.SetName(item, title);
+            item.Click += OnHistoryOptionClick;
+            HistoryMenu.Items.Add(item);
         }
     }
 
@@ -500,16 +611,21 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void ClearQualityMenu()
     {
-        foreach (object child in QualityMenu.Items)
+        ClearMenuItems(QualityMenu, OnQualityOptionClick);
+        _renderedQualities = [];
+        _renderedActiveQualityHeight = 0;
+    }
+
+    private static void ClearMenuItems(ContextMenu menu, RoutedEventHandler clickHandler)
+    {
+        foreach (object child in menu.Items)
         {
             if (child is MenuItem item)
             {
-                item.Click -= OnQualityOptionClick;
+                item.Click -= clickHandler;
             }
         }
-        QualityMenu.Items.Clear();
-        _renderedQualities = [];
-        _renderedActiveQualityHeight = 0;
+        menu.Items.Clear();
     }
 
     private static bool AreQualitiesEqual(
