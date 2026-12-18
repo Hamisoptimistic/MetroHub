@@ -415,7 +415,7 @@
                                 <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
                                 <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="HorizontalAlignment" Value="Left" />
                                 <Setter Property="VerticalAlignment" Value="Center" />
                                 <Setter Property="Margin" Value="0,3" />
                             </Style>
