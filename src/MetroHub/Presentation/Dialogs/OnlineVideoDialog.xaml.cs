@@ -64,6 +64,12 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         _viewModel.CancelPreviewOrResolve();
     }
 
+    private void OnClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.InputUrl = string.Empty;
+        _viewModel.ClearSearchResults();
+    }
+
     private void OnHistoryCardClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: OnlineVideoCardItem card })

@@ -752,6 +752,186 @@ public class OnlineVideoDialogViewModelTests
         }
     }
 
+    [Fact]
+    public async Task SearchAsync_PlainText_UsesMemoryThumbs_PreviewsOnClick_AndReturnsToRecentOnAddOrClear()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoHistory = [new OnlineVideoHistoryItem("https://example.com/recent", "Saved Video")];
+
+            BitmapImage searchThumb = CreateFrozenTestBitmap();
+            var diskThumbUrls = new List<string>();
+            int memoryThumbCalls = 0;
+            int resolveCalls = 0;
+            string? lastSearchQuery = null;
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) =>
+                {
+                    resolveCalls++;
+                    return Task.FromResult(new OnlineVideoResolution(
+                        "https://stream.example.com/4k.mp4",
+                        $"Resolved {url}",
+                        IsDirect: false,
+                        StreamMeta: "3840x2160@60",
+                        Channel: "Walks"));
+                },
+                (url, _, _) =>
+                {
+                    lock (diskThumbUrls) diskThumbUrls.Add(url);
+                    return Task.FromResult<BitmapImage?>(null);
+                },
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                (query, _, _) =>
+                {
+                    lastSearchQuery = query;
+                    return Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                    [
+                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r1", "Tokyo Rain", "https://i.ytimg.com/vi/r1/mqdefault.jpg", "10:00", "Walks", false),
+                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=r2", "Kyoto Live", null, null, "LiveCam", true)
+                    ]);
+                },
+                (_, _) =>
+                {
+                    memoryThumbCalls++;
+                    return Task.FromResult<BitmapImage?>(searchThumb);
+                });
+
+            // Plain text triggers search, not direct resolve
+            vm.InputUrl = "tokyo rain";
+            await vm.SearchAsync();
+
+            Assert.Equal("tokyo rain", lastSearchQuery);
+            Assert.Equal(0, resolveCalls);
+            Assert.True(vm.IsShowingSearchResults);
+            Assert.False(vm.IsSearching);
+            Assert.Equal("Results", vm.GridHeading);
+            Assert.True(vm.ShowClearResultsButton);
+            Assert.Equal(2, vm.SearchResults.Count);
+            Assert.Same(vm.SearchResults, vm.ActiveItems);
+            Assert.True(vm.SearchResults[0].IsSearchResult);
+            Assert.True(vm.SearchResults[1].IsLive);
+
+            for (int i = 0; i < 40 && vm.SearchResults[0].Thumbnail is null; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.Same(searchThumb, vm.SearchResults[0].Thumbnail);
+            lock (diskThumbUrls)
+            {
+                Assert.DoesNotContain("https://www.youtube.com/watch?v=r1", diskThumbUrls);
+                Assert.DoesNotContain("https://www.youtube.com/watch?v=r2", diskThumbUrls);
+            }
+            Assert.True(memoryThumbCalls > 0);
+
+            // Clicking a search card highlights it and opens Preview while keeping Results below
+            vm.SelectCard(vm.SearchResults[0]);
+            for (int i = 0; i < 40 && !vm.HasPreview; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.True(vm.IsShowingSearchResults);
+            Assert.True(vm.SearchResults[0].IsActive);
+            Assert.False(vm.SearchResults[1].IsActive);
+            Assert.True(vm.HasPreview);
+            Assert.Equal("Resolved https://www.youtube.com/watch?v=r1", vm.Preview!.Title);
+
+            // Cancel hides Preview and clears highlight while keeping Results
+            vm.CancelPreviewOrResolve();
+            Assert.False(vm.HasPreview);
+            Assert.True(vm.IsShowingSearchResults);
+            Assert.False(vm.SearchResults[0].IsActive);
+
+            // Select again and Add -> saves to Recent, clears Results & InputUrl, returns to Recent
+            vm.SelectCard(vm.SearchResults[0]);
+            for (int i = 0; i < 40 && !vm.HasPreview; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            vm.AddPreview();
+            Assert.False(vm.IsShowingSearchResults);
+            Assert.Equal("Recent", vm.GridHeading);
+            Assert.Same(vm.HistoryItems, vm.ActiveItems);
+            Assert.Empty(vm.SearchResults);
+            Assert.Equal(string.Empty, vm.InputUrl);
+            Assert.Equal("https://www.youtube.com/watch?v=r1", vm.HistoryItems[0].Url);
+            Assert.True(vm.HistoryItems[0].IsActive);
+
+            // Clearing InputUrl automatically returns from Results to Recent
+            vm.InputUrl = "rain";
+            await vm.SearchAsync();
+            Assert.True(vm.IsShowingSearchResults);
+            vm.InputUrl = string.Empty;
+            Assert.False(vm.IsShowingSearchResults);
+            Assert.Equal("Recent", vm.GridHeading);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_EmptyResultsAndUrlPaste_ReturnToRecentProperly()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [new OnlineVideoHistoryItem("https://example.com/recent", "Saved Video")];
+            bool returnEmpty = true;
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution("https://stream.example.com/v.mp4", url, IsDirect: false)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _, _) => Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                    returnEmpty
+                        ? []
+                        : [new OnlineVideoSearchResult("https://www.youtube.com/watch?v=a", "Alpha")]),
+                (_, _) => Task.FromResult<BitmapImage?>(null));
+
+            // Empty search shows friendly error, keeps query, stays on Recent
+            vm.InputUrl = "zzzznoresults";
+            await vm.SearchAsync();
+            Assert.False(vm.IsShowingSearchResults);
+            Assert.Equal("No videos found.", vm.ErrorText);
+            Assert.Equal("zzzznoresults", vm.InputUrl);
+
+            // Non-empty search shows Results, then pasting a bare YouTube URL clears Results and previews URL
+            returnEmpty = false;
+            vm.InputUrl = "rain";
+            await vm.SearchAsync();
+            Assert.True(vm.IsShowingSearchResults);
+
+            vm.InputUrl = "youtu.be/abc123";
+            await vm.SearchAsync();
+            Assert.False(vm.IsShowingSearchResults);
+            Assert.True(vm.HasPreview);
+            Assert.Equal("https://youtu.be/abc123", vm.Preview!.Url);
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };

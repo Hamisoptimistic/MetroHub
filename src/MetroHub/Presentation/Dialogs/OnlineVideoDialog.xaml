@@ -167,7 +167,7 @@
                             </Rectangle.Fill>
                         </Rectangle>
                         <ControlTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsResolving}" Value="True">
+                            <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
                                 <DataTrigger.EnterActions>
                                     <BeginStoryboard x:Name="ShimmerStoryboard">
                                         <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
@@ -231,8 +231,8 @@
 
                 <TextBox x:Name="UrlInputBox"
                          Grid.Column="0"
-                         controls:InputHelper.Icon="Link24"
-                         controls:InputHelper.Placeholder="Paste YouTube or video URL..."
+                         controls:InputHelper.Icon="Search24"
+                         controls:InputHelper.Placeholder="Search YouTube or paste URL..."
                          Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
                          PreviewKeyDown="OnUrlInputKeyDown"
                          VerticalAlignment="Center" />
@@ -589,26 +589,36 @@
             </Grid>
         </Border>
 
-        <!-- Recent Heading -->
-        <TextBlock Grid.Row="3"
-                   Text="Recent"
-                   FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                   FontWeight="SemiBold"
-                   Foreground="{DynamicResource TextPrimaryBrush}"
-                   Margin="0,0,0,10">
-            <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Visible" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding HistoryItems.Count}" Value="0">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </TextBlock.Style>
-        </TextBlock>
+        <!-- Grid Heading (Recent / Results) -->
+        <Grid Grid.Row="3"
+              Margin="0,0,0,10"
+              Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-        <!-- Recent Grid -->
+            <TextBlock Grid.Column="0"
+                       Text="{Binding GridHeading}"
+                       FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       VerticalAlignment="Center" />
+
+            <Button Grid.Column="1"
+                    Content="Clear"
+                    Style="{DynamicResource SubtleButtonStyle}"
+                    FontSize="{DynamicResource TypeCaptionFontSize}"
+                    Foreground="{DynamicResource TextSecondaryBrush}"
+                    Padding="8,2"
+                    MinHeight="0"
+                    Cursor="Hand"
+                    Click="OnClearSearchClick"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding ShowClearResultsButton, Converter={StaticResource BoolToVis}}" />
+        </Grid>
+
+        <!-- Cards Grid (Recent or Search Results) -->
         <ScrollViewer Grid.Row="4"
                       Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
                       controls:AutoHideScrollBehavior.IsEnabled="True"
@@ -617,7 +627,35 @@
                       HorizontalScrollBarVisibility="Disabled"
                       Margin="0,0,-8,0"
                       Padding="0,0,8,0">
-            <ItemsControl ItemsSource="{Binding HistoryItems}">
+            <Grid>
+                <!-- Search Loading Skeletons -->
+                <controls:SpacedUniformGrid Columns="3"
+                                            ColumnGap="14"
+                                            RowGap="14"
+                                            VerticalAlignment="Top"
+                                            Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <Border Height="132" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                </controls:SpacedUniformGrid>
+
+                <ItemsControl ItemsSource="{Binding ActiveItems}"
+                              Visibility="{Binding ShowGridItems, Converter={StaticResource BoolToVis}}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <controls:SpacedUniformGrid Columns="3" ColumnGap="14" RowGap="14" />
@@ -752,6 +790,9 @@
                                             <Setter Property="Opacity" Value="0" />
                                             <Setter Property="IsHitTestVisible" Value="False" />
                                             <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSearchResult}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardBorder}" Value="True">
                                                     <Setter Property="Opacity" Value="1" />
                                                     <Setter Property="IsHitTestVisible" Value="True" />
@@ -769,7 +810,8 @@
                         </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                </ItemsControl>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </dialogs:MetroDialog>

@@ -34,6 +34,22 @@ public static class OnlineVideoThumbnailCache
         CancellationToken ct = default) =>
         GetOrDownloadAsync(videoUrl, thumbnailUrl, httpClient: null, ct);
 
+    public static Task<BitmapImage?> GetInMemoryAsync(
+        string? thumbnailUrl,
+        CancellationToken ct = default) =>
+        GetInMemoryAsync(thumbnailUrl, httpClient: null, ct);
+
+    internal static Task<BitmapImage?> GetInMemoryAsync(
+        string? thumbnailUrl,
+        HttpClient? httpClient,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return !TryParseHttpUri(thumbnailUrl, out Uri? thumbUri)
+            ? Task.FromResult<BitmapImage?>(null)
+            : Task.Run(() => DownloadAndCacheAsync(thumbUri!, cachePath: null, httpClient, ct), ct);
+    }
+
     internal static async Task<BitmapImage?> GetOrDownloadAsync(
         string videoUrl,
         string? thumbnailUrl,
@@ -116,7 +132,7 @@ public static class OnlineVideoThumbnailCache
 
     private static async Task<BitmapImage?> DownloadAndCacheAsync(
         Uri thumbUri,
-        string cachePath,
+        string? cachePath,
         HttpClient? httpClient,
         CancellationToken ct)
     {
@@ -176,7 +192,10 @@ public static class OnlineVideoThumbnailCache
                 return null;
             }
 
-            SaveJpegAtomically(decoded, cachePath);
+            if (cachePath is not null)
+            {
+                SaveJpegAtomically(decoded, cachePath);
+            }
             return decoded;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

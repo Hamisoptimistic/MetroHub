@@ -1414,4 +1414,122 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Contains("youtube:formats=incomplete", capturedArgs[1]);
         Assert.DoesNotContain("visionos", capturedArgs[1]);
     }
+
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=abc", true, "https://www.youtube.com/watch?v=abc")]
+    [InlineData("http://cdn.example.com/loop.mp4", true, "http://cdn.example.com/loop.mp4")]
+    [InlineData("youtube.com/watch?v=abc", true, "https://youtube.com/watch?v=abc")]
+    [InlineData("youtu.be/dQw4w9WgXcQ", true, "https://youtu.be/dQw4w9WgXcQ")]
+    [InlineData("www.vimeo.com/12345", true, "https://www.vimeo.com/12345")]
+    [InlineData("4k tokyo rain walk", false, "")]
+    [InlineData("youtube.com tutorial", false, "")]
+    [InlineData("   ", false, "")]
+    public void TryNormalizeInputUrl_DistinguishesUrlsFromSearchQueries(string input, bool expectedIsUrl, string expectedUrl)
+    {
+        bool actual = OnlineVideoResolver.TryNormalizeInputUrl(input, out string normalized);
+        Assert.Equal(expectedIsUrl, actual);
+        Assert.Equal(expectedUrl, normalized);
+    }
+
+    [Fact]
+    public void BuildSearchStartInfo_UsesFlatPlaylistAndSeparatorWithoutJsRuntimes()
+    {
+        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo("-tokyo rain 4k", fetchCount: 20);
+        Assert.Contains("--flat-playlist", psi.ArgumentList);
+        Assert.Contains("--dump-single-json", psi.ArgumentList);
+        Assert.DoesNotContain("--js-runtimes", psi.ArgumentList);
+        Assert.DoesNotContain("--no-js-runtimes", psi.ArgumentList);
+
+        int sepIndex = psi.ArgumentList.IndexOf("--");
+        Assert.True(sepIndex >= 0 && sepIndex + 1 == psi.ArgumentList.Count - 1);
+        Assert.Equal("ytsearch20:-tokyo rain 4k", psi.ArgumentList[sepIndex + 1]);
+    }
+
+    [Fact]
+    public void ParseSearchResultsJson_FiltersJunkNormalizesIdsPicksMediumThumbAndCaps()
+    {
+        const string json = """
+            {
+              "entries": [
+                {
+                  "_type": "url",
+                  "ie_key": "Youtube",
+                  "id": "vid123",
+                  "url": "vid123",
+                  "title": "Tokyo Rain 4K",
+                  "duration": 3725,
+                  "channel": "Walks",
+                  "live_status": "not_live",
+                  "thumbnails": [
+                    { "url": "https://i.ytimg.com/vi/vid123/default.jpg", "width": 168 },
+                    { "url": "https://i.ytimg.com/vi/vid123/mqdefault.jpg", "width": 320 },
+                    { "url": "https://i.ytimg.com/vi/vid123/hq720.jpg", "width": 1280 }
+                  ]
+                },
+                {
+                  "_type": "url",
+                  "ie_key": "Youtube",
+                  "id": "live123",
+                  "url": "https://www.youtube.com/watch?v=live123",
+                  "title": "Shibuya Live Cam",
+                  "duration": 0,
+                  "uploader": "LiveCam",
+                  "live_status": "is_live",
+                  "thumbnail": "https://i.ytimg.com/vi/live123/hqdefault.jpg"
+                },
+                { "_type": "url", "id": "vid123", "url": "https://www.youtube.com/watch?v=vid123", "title": "Duplicate" },
+                { "_type": "url", "id": "short1", "url": "https://www.youtube.com/shorts/short1", "title": "Vertical Short" },
+                { "_type": "url", "id": "priv1", "title": "[Private video]" },
+                { "_type": "url", "id": "del1", "title": "[Deleted video]" },
+                { "_type": "url", "id": "up1", "title": "Upcoming Stream", "live_status": "is_upcoming" },
+                { "_type": "playlist", "id": "PL123", "title": "Playlist" },
+                { "_type": "url", "ie_key": "YoutubeTab", "id": "UC123", "title": "Channel Tab" }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseSearchResultsJson(json, maxResults: 18);
+        Assert.Equal(2, results.Count);
+
+        Assert.Equal("https://www.youtube.com/watch?v=vid123", results[0].Url);
+        Assert.Equal("Tokyo Rain 4K", results[0].Title);
+        Assert.Equal("1:02:05", results[0].Duration);
+        Assert.Equal("Walks", results[0].Channel);
+        Assert.False(results[0].IsLive);
+        Assert.Equal("https://i.ytimg.com/vi/vid123/mqdefault.jpg", results[0].ThumbnailUrl);
+
+        Assert.Equal("https://www.youtube.com/watch?v=live123", results[1].Url);
+        Assert.Equal("Shibuya Live Cam", results[1].Title);
+        Assert.Null(results[1].Duration);
+        Assert.Equal("LiveCam", results[1].Channel);
+        Assert.True(results[1].IsLive);
+        Assert.Equal("https://i.ytimg.com/vi/live123/hqdefault.jpg", results[1].ThumbnailUrl);
+
+        Assert.Empty(OnlineVideoResolver.ParseSearchResultsJson("not json"));
+        Assert.Single(OnlineVideoResolver.ParseSearchResultsJson(json, maxResults: 1));
+    }
+
+    [Fact]
+    public async Task SearchYouTubeAsync_BotCheckTriggersCooldown_AndBlankQuerySkipsRunner()
+    {
+        int calls = 0;
+        var resolver = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                calls++;
+                return Task.FromResult((1, string.Empty, "ERROR: [youtube] Sign in to confirm you're not a bot"));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask);
+
+        Assert.Empty(await resolver.SearchYouTubeAsync("   "));
+        Assert.Equal(0, calls);
+
+        var ex1 = await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.SearchYouTubeAsync("rain walk"));
+        Assert.Equal(OnlineVideoResolver.BotBlockMessage, ex1.Message);
+        Assert.Equal(1, calls);
+
+        var ex2 = await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.SearchYouTubeAsync("rain walk again"));
+        Assert.Equal(OnlineVideoResolver.BotBlockMessage, ex2.Message);
+        Assert.Equal(1, calls);
+    }
 }
