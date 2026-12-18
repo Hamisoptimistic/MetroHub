@@ -255,10 +255,11 @@ public sealed partial class MainWindow
         BackdropManager.HandleVideoPlaybackFailed(failedPath, e.ErrorException?.Message ?? "MediaElement failed");
     }
 
-    public void ShowToast(string message, bool isError = false)
-    {
-        // Notification toast UI has been removed from MainWindow. Preserving signature for callers.
-    }
+    public void ShowToast(string message, bool isError = false) =>
+        RootToastBanner?.Show(message, isError);
+
+    public void ShowToast(string message, bool isError, string? title) =>
+        RootToastBanner?.Show(message, isError, title);
 
     private void OnContentScrollViewerScrollChanged(object sender, ScrollChangedEventArgs e)
     {

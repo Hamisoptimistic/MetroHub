@@ -92,27 +92,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
 /// </summary>
 public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisposable
 {
-    private const string OnlineVideoResolveErrorText = "Couldn't play that link. Check the URL and try again.";
     private const string DefaultResolveStatus = "Fetching video info…";
-
-    private static readonly (string Pattern, string Message)[] ResolveErrorMappings =
-    [
-        ("not live", "Streamer is not live."),
-        ("is offline", "Streamer is not live."),
-        ("live event will begin", "This live stream has not started yet."),
-        ("premieres in", "This premiere has not started yet."),
-        ("private video", "This video is private."),
-        ("video unavailable", "This video is unavailable."),
-        ("has been removed", "This video has been removed."),
-        ("does not exist", "This video does not exist."),
-        ("login_required", "This video requires sign-in or is restricted."),
-        ("sign in", "This video requires sign-in or is restricted."),
-        ("members-only", "This video is for channel members only."),
-        ("not available in your country", "This video is blocked in your region."),
-        ("geo", "This video is blocked in your region."),
-        ("unsupported url", "This link is not supported."),
-        ("no playable video stream", "No compatible stream found for this link.")
-    ];
 
     private readonly SettingsService _settingsService;
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
@@ -641,27 +621,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
     }
 
-    internal static string FormatResolveError(Exception ex)
-    {
-        if (ex is TimeoutException)
-        {
-            return "Timed out checking this link. Try again.";
-        }
-
-        string msg = ex.Message;
-        if (!string.IsNullOrWhiteSpace(msg))
-        {
-            foreach ((string pattern, string friendly) in ResolveErrorMappings)
-            {
-                if (msg.Contains(pattern, StringComparison.OrdinalIgnoreCase))
-                {
-                    return friendly;
-                }
-            }
-        }
-
-        return OnlineVideoResolveErrorText;
-    }
+    internal static string FormatResolveError(Exception ex) => OnlineVideoResolver.FormatResolveError(ex);
 
     private static async Task<BitmapImage?> LoadDefaultFaviconAsync(string url, CancellationToken ct)
     {

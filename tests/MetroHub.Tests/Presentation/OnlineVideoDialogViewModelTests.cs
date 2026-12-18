@@ -679,8 +679,9 @@ public class OnlineVideoDialogViewModelTests
     [Theory]
     [InlineData("ERROR: [BiliLive] 25929837: Streamer is not live", "Streamer is not live.")]
     [InlineData("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", "This video is private.")]
-    [InlineData("ERROR: [youtube] abc: Sign in to confirm you're not a bot", "This video requires sign-in or is restricted.")]
+    [InlineData("ERROR: [youtube] abc: Sign in to confirm you're not a bot", OnlineVideoResolver.BotBlockMessage)]
     [InlineData("ERROR: [youtube] abc: Video unavailable", "This video is unavailable.")]
+    [InlineData("ERROR: [youtube] DjdUEyjx8GM: Unable to download API page: Failed to resolve 'www.youtube.com' ([Errno 11001] getaddrinfo failed)", "No internet connection. Check your network and try again.")]
     [InlineData("ERROR: Unsupported URL: https://example.com/page", "This link is not supported.")]
     [InlineData("Some unexpected internal stderr detail", "Couldn't play that link. Check the URL and try again.")]
     public void FormatResolveError_MapsKnownYtDlpMessagesAndFallsBackSafely(string rawMessage, string expected)

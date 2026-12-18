@@ -1215,18 +1215,7 @@ public sealed class BackdropManager : IDisposable
                     }
 
                     SyncOnlineVideoHistoryEntry(settings, settings.OnlineVideoUrl, resolved);
-                    OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, () =>
-                    {
-                        if (_window.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
-                        {
-                            dispatcher.InvokeAsync(() => Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave"))
-                                .FireAndForget("BackdropManager.SelfUpdateSave");
-                        }
-                        else
-                        {
-                            Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave");
-                        }
-                    });
+                    OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, SaveSettingsFromBackground);
                     _currentVideoQualities = resolved.Qualities ?? [];
                     _activeQualityHeight = ResolveActiveQualityHeight(resolved);
                     _currentOnlineResolution = resolved;
@@ -1348,7 +1337,12 @@ public sealed class BackdropManager : IDisposable
         }
         catch (Exception ex)
         {
-            if (IsOnlineVideoBackdrop(backdropType) || DailyWallpaperService.IsVideoWallpaper(settings.CustomWallpaperPath))
+            if (IsOnlineVideoBackdrop(backdropType))
+            {
+                VideoWallpaperLog.Error(ex, "BackdropManager.UpdateWallpaperDisplayAsync", "Backdrop", "Failed", $"g{currentGen}  backdrop={backdropType}");
+                OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, SaveSettingsFromBackground);
+            }
+            else if (DailyWallpaperService.IsVideoWallpaper(settings.CustomWallpaperPath))
             {
                 VideoWallpaperLog.Error(ex, "BackdropManager.UpdateWallpaperDisplayAsync", "Backdrop", "Failed", $"g{currentGen}  backdrop={backdropType}");
             }
@@ -1391,9 +1385,26 @@ public sealed class BackdropManager : IDisposable
             _rootGrid.Background = FallbackDarkBrush;
         }
 
-        if (!string.IsNullOrEmpty(lastError) && string.Equals(backdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(lastError) &&
+            (string.Equals(backdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase) || IsOnlineVideoBackdrop(backdropType)))
         {
-            _toastAction(lastError, true);
+            string displayError = IsOnlineVideoBackdrop(backdropType)
+                ? OnlineVideoResolver.FormatResolveError(lastError)
+                : lastError;
+            _toastAction(displayError, true);
+        }
+    }
+
+    private void SaveSettingsFromBackground()
+    {
+        if (_window.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.InvokeAsync(() => Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave"))
+                .FireAndForget("BackdropManager.SelfUpdateSave");
+        }
+        else
+        {
+            Safe.Try(SettingsService.Instance.Save, "BackdropManager.SelfUpdateSave");
         }
     }
 
@@ -2917,13 +2928,23 @@ public sealed class BackdropManager : IDisposable
                     $"retrying OnlineVideo{(retryAction == OnlineVideoRetryAction.FallbackTo1080p ? " (1080p fallback)" : " (same height)")}  url={VideoWallpaperLog.SummarizeUrl(activeUrl)}");
                 if (retryAction == OnlineVideoRetryAction.RetrySameHeight)
                 {
+                    if (errorMessage.Contains("0xC00D2EE7", StringComparison.OrdinalIgnoreCase))
+                    {
+                        OnlineVideoResolver.Instance.PreferVisionOsFallback(activeUrl);
+                    }
                     OnlineVideoResolver.Instance.Invalidate(activeUrl);
                 }
                 ApplyConfiguredBackdrop(force: true);
             }
             else
             {
+                if (!string.IsNullOrEmpty(activeUrl))
+                {
+                    OnlineVideoResolver.Instance.PreferVisionOsFallback(activeUrl);
+                    OnlineVideoResolver.Instance.Invalidate(activeUrl);
+                }
                 VideoWallpaperLog.Warn("Playback", "Retry", $"skipped (cooldown/already retried)  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
+                _toastAction("Couldn't play this online video. Try again later.", true);
             }
             return;
         }

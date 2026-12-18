@@ -75,9 +75,69 @@ public sealed class OnlineVideoResolver
     private const string QuickJsReleaseUrl = "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe";
     private const string QuickJsExpectedSha256 = "FF03398D74EA6E6BD3A8E58058F7003225ABCAC229D7D57775B7AAAE812A49C7";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(4);
+    private static readonly TimeSpan ExpireSafetyBuffer = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan MaxCacheTtl = TimeSpan.FromHours(12);
     private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(50);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(120);
-    private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(14);
+    private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(2);
+    private static readonly TimeSpan DefaultResolveDebounce = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan BotBlockCooldown = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan VisionOsFallbackTtl = TimeSpan.FromHours(2);
+    internal const string BotBlockMessage = "YouTube temporarily blocked this connection. Wait a few minutes or change your network.";
+    private const string DefaultResolveErrorMessage = "Couldn't play that link. Check the URL and try again.";
+    private const string NetworkErrorMessage = "No internet connection. Check your network and try again.";
+
+    private static readonly (string Pattern, string Message)[] ResolveErrorMappings =
+    [
+        ("not live", "Streamer is not live."),
+        ("is offline", "Streamer is not live."),
+        ("live event will begin", "This live stream has not started yet."),
+        ("premieres in", "This premiere has not started yet."),
+        ("private video", "This video is private."),
+        ("video unavailable", "This video is unavailable."),
+        ("has been removed", "This video has been removed."),
+        ("does not exist", "This video does not exist."),
+        ("not a bot", BotBlockMessage),
+        ("temporarily blocked", BotBlockMessage),
+        ("login_required", "This video requires sign-in or is restricted."),
+        ("sign in", "This video requires sign-in or is restricted."),
+        ("members-only", "This video is for channel members only."),
+        ("not available in your country", "This video is blocked in your region."),
+        ("geo", "This video is blocked in your region."),
+        ("unsupported url", "This link is not supported."),
+        ("no playable video stream", "No compatible stream found for this link."),
+        ("getaddrinfo failed", NetworkErrorMessage),
+        ("failed to resolve", NetworkErrorMessage),
+        ("unable to download", NetworkErrorMessage),
+        ("network is unreachable", NetworkErrorMessage),
+        ("connection reset", NetworkErrorMessage),
+        ("connection refused", NetworkErrorMessage),
+        ("timed out", "Timed out checking this link. Try again.")
+    ];
+
+    public static string FormatResolveError(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return ex is TimeoutException
+            ? "Timed out checking this link. Try again."
+            : FormatResolveError(ex.Message);
+    }
+
+    public static string FormatResolveError(string? message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            foreach ((string pattern, string friendly) in ResolveErrorMappings)
+            {
+                if (message.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                {
+                    return friendly;
+                }
+            }
+        }
+
+        return DefaultResolveErrorMessage;
+    }
     private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
     private static readonly HashSet<string> NonMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -110,23 +170,44 @@ public sealed class OnlineVideoResolver
     public static OnlineVideoResolver Instance => _instance.Value;
 
     private readonly record struct CacheEntry(ParsedVideoPackage Package, DateTime ExpiresAtUtc);
+    private sealed record PersistedCacheEntry(string Url, ParsedVideoPackage Package, DateTime ExpiresAtUtc);
 
     private static readonly SemaphoreSlim _helperGate = new(1, 1);
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _preferVisionOsUntilUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _cacheFileLock = new();
+    private readonly string? _cacheFilePath;
+    private readonly TimeSpan _resolveDebounce;
     private readonly Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? _processRunner;
     private readonly Func<Action<string>?, CancellationToken, Task>? _ensureHelper;
     private readonly Func<string?>? _nodePathFinder;
     private string? _cachedNodePath;
     private int _selfUpdateInFlight;
+    private int _cacheLoaded;
+    private long _youTubeCooldownUntilTicks;
+
+    public OnlineVideoResolver()
+        : this(
+            processRunner: null,
+            ensureHelper: null,
+            nodePathFinder: null,
+            cacheFilePath: Path.Combine(AppPaths.CacheDir, "online_video_resolve_cache.json"),
+            resolveDebounce: DefaultResolveDebounce)
+    {
+    }
 
     internal OnlineVideoResolver(
         Func<ProcessStartInfo, CancellationToken, Task<(int ExitCode, string Stdout, string Stderr)>>? processRunner = null,
         Func<Action<string>?, CancellationToken, Task>? ensureHelper = null,
-        Func<string?>? nodePathFinder = null)
+        Func<string?>? nodePathFinder = null,
+        string? cacheFilePath = null,
+        TimeSpan? resolveDebounce = null)
     {
         _processRunner = processRunner;
         _ensureHelper = ensureHelper;
         _nodePathFinder = nodePathFinder;
+        _cacheFilePath = cacheFilePath;
+        _resolveDebounce = resolveDebounce ?? TimeSpan.Zero;
     }
 
     public async Task<OnlineVideoResolution> ResolveAsync(
@@ -156,12 +237,44 @@ public sealed class OnlineVideoResolver
         }
 
         int normalizedHeight = BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
+        EnsureDiskCacheLoaded();
         if (_cache.TryGetValue(trimmedUrl, out CacheEntry cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
         {
             return cached.Package.ToResolution(normalizedHeight);
         }
 
         _cache.TryRemove(trimmedUrl, out _);
+        bool isYouTube = IsYouTubeUrl(trimmedUrl);
+        if (isYouTube && DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
+        {
+            VideoWallpaperLog.Warn("Resolve", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
+            throw new InvalidOperationException(BotBlockMessage);
+        }
+
+        if (_resolveDebounce > TimeSpan.Zero)
+        {
+            try
+            {
+                await Task.Delay(_resolveDebounce, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                VideoWallpaperLog.Info("Resolve", "Cancel", $"r{rid}  cancelled during debounce");
+                throw;
+            }
+
+            if (_cache.TryGetValue(trimmedUrl, out cached) && DateTime.UtcNow < cached.ExpiresAtUtc)
+            {
+                return cached.Package.ToResolution(normalizedHeight);
+            }
+
+            if (isYouTube && DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
+            {
+                VideoWallpaperLog.Warn("Resolve", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
+                throw new InvalidOperationException(BotBlockMessage);
+            }
+        }
+
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke("Loading...");
 
@@ -191,6 +304,12 @@ public sealed class OnlineVideoResolver
         {
             string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
             VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
+            if (isYouTube && IsBotCheckError(stderr))
+            {
+                Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
+                throw new InvalidOperationException(BotBlockMessage);
+            }
+
             string detail = FirstNonEmptyLine(stderr);
             throw new InvalidOperationException(string.IsNullOrEmpty(detail)
                 ? $"Video resolution failed (exit code {exitCode.ToString(CultureInfo.InvariantCulture)})."
@@ -206,19 +325,216 @@ public sealed class OnlineVideoResolver
         }
 
         OnlineVideoResolution resolved = package.ToResolution(normalizedHeight);
-        _cache[trimmedUrl] = new CacheEntry(package, DateTime.UtcNow.Add(CacheTtl));
+        if (ComputeCacheExpiryUtc(package, DateTime.UtcNow) is { } expiresAtUtc)
+        {
+            _cache[trimmedUrl] = new CacheEntry(package, expiresAtUtc);
+            SaveDiskCache();
+        }
         return resolved;
+    }
+
+    internal static DateTime? TryExtractUrlExpiryUtc(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        ReadOnlySpan<char> span = url.AsSpan();
+        int hashIdx = span.IndexOf('#');
+        if (hashIdx >= 0)
+        {
+            span = span[..hashIdx];
+        }
+
+        if ((TryReadNumericToken(span, "?expire=", out long ts) ||
+             TryReadNumericToken(span, "&expire=", out ts) ||
+             TryReadNumericToken(span, "/expire/", out ts)) &&
+            ts is >= 946684800L and <= 4102444800L) // 2000-01-01..2100-01-01 UTC
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime;
+        }
+
+        return null;
+    }
+
+    private static bool TryReadNumericToken(ReadOnlySpan<char> span, ReadOnlySpan<char> marker, out long value)
+    {
+        value = 0;
+        int start = 0;
+        while (start < span.Length)
+        {
+            int rel = span[start..].IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (rel < 0)
+            {
+                return false;
+            }
+
+            int valueStart = start + rel + marker.Length;
+            int len = 0;
+            while (valueStart + len < span.Length && char.IsAsciiDigit(span[valueStart + len]))
+            {
+                len++;
+            }
+
+            if (len > 0)
+            {
+                bool validEnd = valueStart + len == span.Length ||
+                                span[valueStart + len] is '&' or '/' or '?';
+                if (validEnd && long.TryParse(span.Slice(valueStart, len), NumberStyles.None, CultureInfo.InvariantCulture, out value))
+                {
+                    return true;
+                }
+            }
+
+            start = valueStart;
+        }
+
+        return false;
+    }
+
+    private static DateTime? ComputeCacheExpiryUtc(ParsedVideoPackage package, DateTime nowUtc)
+    {
+        DateTime? earliest = TryExtractUrlExpiryUtc(package.AudioStreamUrl);
+        foreach (ResolvedVideoQuality q in package.Qualities)
+        {
+            if (TryExtractUrlExpiryUtc(q.StreamUrl) is { } qExpiry &&
+                (earliest is null || qExpiry < earliest.Value))
+            {
+                earliest = qExpiry;
+            }
+        }
+
+        if (earliest is null)
+        {
+            return nowUtc.Add(CacheTtl);
+        }
+
+        DateTime buffered = earliest.Value - ExpireSafetyBuffer;
+        if (buffered <= nowUtc)
+        {
+            return null;
+        }
+
+        DateTime maxAllowed = nowUtc.Add(MaxCacheTtl);
+        return buffered < maxAllowed ? buffered : maxAllowed;
+    }
+
+    internal static bool IsBotCheckError(string? stderr) =>
+        !string.IsNullOrWhiteSpace(stderr) &&
+        (stderr.Contains("not a bot", StringComparison.OrdinalIgnoreCase) ||
+         stderr.Contains("Sign in to confirm you", StringComparison.OrdinalIgnoreCase));
+
+    public void PreferVisionOsFallback(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        string canonical = CanonicalizeInputUrl(url.Trim());
+        if (!IsYouTubeUrl(canonical))
+        {
+            return;
+        }
+
+        _preferVisionOsUntilUtc[canonical] = DateTime.UtcNow.Add(VisionOsFallbackTtl);
     }
 
     public void Invalidate(string? url = null)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
+            Interlocked.Exchange(ref _cacheLoaded, 1);
             _cache.Clear();
+            SaveDiskCache();
             return;
         }
 
+        EnsureDiskCacheLoaded();
         _cache.TryRemove(CanonicalizeInputUrl(url.Trim()), out _);
+        SaveDiskCache();
+    }
+
+    private void EnsureDiskCacheLoaded()
+    {
+        if (string.IsNullOrEmpty(_cacheFilePath) || Interlocked.CompareExchange(ref _cacheLoaded, 1, 0) != 0)
+        {
+            return;
+        }
+
+        Safe.TryIgnore(() =>
+        {
+            lock (_cacheFileLock)
+            {
+                if (!File.Exists(_cacheFilePath))
+                {
+                    return;
+                }
+
+                string json = File.ReadAllText(_cacheFilePath);
+                List<PersistedCacheEntry>? entries = JsonSerializer.Deserialize<List<PersistedCacheEntry>>(json);
+                if (entries is null)
+                {
+                    return;
+                }
+
+                DateTime now = DateTime.UtcNow;
+                foreach (PersistedCacheEntry entry in entries)
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.Url) &&
+                        entry.ExpiresAtUtc > now &&
+                        entry.Package?.Qualities is { Count: > 0 })
+                    {
+                        _cache.TryAdd(entry.Url, new CacheEntry(entry.Package, entry.ExpiresAtUtc));
+                    }
+                }
+            }
+        }, "OnlineVideoResolver.LoadDiskCache");
+    }
+
+    private void SaveDiskCache()
+    {
+        if (string.IsNullOrEmpty(_cacheFilePath))
+        {
+            return;
+        }
+
+        Safe.TryIgnore(() =>
+        {
+            lock (_cacheFileLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                var live = new List<PersistedCacheEntry>();
+                foreach (KeyValuePair<string, CacheEntry> pair in _cache)
+                {
+                    if (pair.Value.ExpiresAtUtc > now)
+                    {
+                        live.Add(new PersistedCacheEntry(pair.Key, pair.Value.Package, pair.Value.ExpiresAtUtc));
+                    }
+                }
+
+                if (live.Count == 0)
+                {
+                    if (File.Exists(_cacheFilePath))
+                    {
+                        File.Delete(_cacheFilePath);
+                    }
+
+                    return;
+                }
+
+                string? dir = Path.GetDirectoryName(_cacheFilePath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                string tempPath = _cacheFilePath + ".tmp";
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(live));
+                File.Move(tempPath, _cacheFilePath, overwrite: true);
+            }
+        }, "OnlineVideoResolver.SaveDiskCache");
     }
 
     public static bool NeedsHeaderProxy(IReadOnlyDictionary<string, string>? headers)
@@ -575,8 +891,16 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--ignore-config");
         if (IsYouTubeUrl(url))
         {
+            bool preferVisionOs = _preferVisionOsUntilUtc.TryGetValue(url, out DateTime until) && DateTime.UtcNow < until;
+            if (!preferVisionOs && until != default)
+            {
+                _preferVisionOsUntilUtc.TryRemove(url, out _);
+            }
+
             psi.ArgumentList.Add("--extractor-arg");
-            psi.ArgumentList.Add("youtube:formats=incomplete");
+            psi.ArgumentList.Add(preferVisionOs
+                ? "youtube:player_client=visionos;formats=incomplete"
+                : "youtube:formats=incomplete");
             string? nodePath = ResolveNodePath();
             bool hasQjs = HasQuickJsBinary();
             if (nodePath is not null || hasQjs)

@@ -1210,4 +1210,208 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("SDR", q.DynamicRange);
         Assert.Equal(209715200L, q.FileSizeBytes);
     }
+
+    [Theory]
+    [InlineData("ERROR: [youtube] _9F3Z-EBCJA: Sign in to confirm you’re not a bot.")]
+    [InlineData("ERROR: [youtube] _9F3Z-EBCJA: Sign in to confirm you're not a bot.")]
+    public async Task ResolveAsync_YouTubeBotCheck_ReturnsFriendlyMessageAndAppliesCooldown(string stderr)
+    {
+        int calls = 0;
+        var resolver = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                calls++;
+                return Task.FromResult((1, string.Empty, stderr));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask);
+
+        var ex1 = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            resolver.ResolveAsync("https://www.youtube.com/watch?v=_9F3Z-EBCJA"));
+        Assert.Equal(OnlineVideoResolver.BotBlockMessage, ex1.Message);
+        Assert.Equal(1, calls);
+
+        var ex2 = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            resolver.ResolveAsync("https://www.youtube.com/watch?v=wEJoxBDrTUY"));
+        Assert.Equal(OnlineVideoResolver.BotBlockMessage, ex2.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_CancelledDuringDebounce_DoesNotLaunchProcess()
+    {
+        int calls = 0;
+        var resolver = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                calls++;
+                return Task.FromResult((0, "{}", string.Empty));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask,
+            resolveDebounce: TimeSpan.FromMilliseconds(200));
+
+        using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMilliseconds(30));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            resolver.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", ct: cts.Token));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PersistsCacheToDisk_AndReusesAcrossInstances()
+    {
+        string cacheFile = Path.Combine(_tempDir, "resolve_cache.json");
+        const string json = """
+            {
+              "title": "Persisted Test",
+              "formats": [
+                { "url": "https://cdn.example.com/1080.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        int firstCalls = 0;
+        var first = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                firstCalls++;
+                return Task.FromResult((0, json, string.Empty));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask,
+            cacheFilePath: cacheFile);
+
+        OnlineVideoResolution r1 = await first.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        Assert.Equal(1, firstCalls);
+        Assert.Equal("Persisted Test", r1.Title);
+        Assert.True(File.Exists(cacheFile));
+
+        int secondCalls = 0;
+        var second = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                secondCalls++;
+                return Task.FromResult((1, string.Empty, "should not run"));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask,
+            cacheFilePath: cacheFile);
+
+        OnlineVideoResolution r2 = await second.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        Assert.Equal(0, secondCalls);
+        Assert.Equal("Persisted Test", r2.Title);
+        Assert.Equal("https://cdn.example.com/1080.mp4", r2.StreamUrl);
+    }
+
+    [Theory]
+    [InlineData("https://rr2.googlevideo.com/videoplayback?expire=1797636442&itag=248", 1797636442L)]
+    [InlineData("https://rr2.googlevideo.com/videoplayback?itag=248&expire=1797636442&id=abc", 1797636442L)]
+    [InlineData("https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1797636442/id/abc", 1797636442L)]
+    [InlineData("https://manifest.googlevideo.com/api/manifest/expire/1797636442", 1797636442L)]
+    [InlineData("https://rr2.googlevideo.com/videoplayback?expire=bad&expire=1797636442", 1797636442L)]
+    [InlineData("https://rr2.googlevideo.com/videoplayback?myexpire=1797636442", null)]
+    [InlineData("https://rr2.googlevideo.com/videoplayback?expire=1797636442abc", null)]
+    [InlineData("https://cdn.example.com/video.mp4#expire=1797636442", null)]
+    [InlineData("https://cdn.example.com/video.mp4?expire=123", null)]
+    [InlineData("https://cdn.example.com/video.mp4", null)]
+    public void TryExtractUrlExpiryUtc_ParsesValidQueryAndPathTokensOnly(string url, long? expectedEpoch)
+    {
+        DateTime? actual = OnlineVideoResolver.TryExtractUrlExpiryUtc(url);
+        DateTime? expected = expectedEpoch.HasValue
+            ? DateTimeOffset.FromUnixTimeSeconds(expectedEpoch.Value).UtcDateTime
+            : null;
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_SkipsCaching_WhenVideoOrAudioExpiresWithinSafetyBuffer()
+    {
+        long sixHours = DateTimeOffset.UtcNow.AddHours(6).ToUnixTimeSeconds();
+        long fiveMinutes = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        string json = $$"""
+            {
+              "title": "Soon Expiring Audio",
+              "formats": [
+                { "url": "https://rr2.googlevideo.com/videoplayback?expire={{sixHours}}&itag=248", "vcodec": "vp9", "acodec": "none", "width": 1920, "height": 1080, "protocol": "https", "ext": "webm" },
+                { "url": "https://rr2.googlevideo.com/videoplayback?expire={{fiveMinutes}}&itag=140", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": "https", "ext": "m4a", "abr": 128 }
+              ]
+            }
+            """;
+
+        string cacheFile = Path.Combine(_tempDir, "expiring_cache.json");
+        int calls = 0;
+        var resolver = new OnlineVideoResolver(
+            processRunner: (_, _) =>
+            {
+                calls++;
+                return Task.FromResult((0, json, string.Empty));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask,
+            cacheFilePath: cacheFile);
+
+        await resolver.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        await resolver.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        Assert.Equal(2, calls);
+        Assert.False(File.Exists(cacheFile));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_UsesUrlExpireMinusBuffer_ForPersistedCacheEntry()
+    {
+        DateTimeOffset targetExpire = DateTimeOffset.UtcNow.AddHours(6);
+        long sixHours = targetExpire.ToUnixTimeSeconds();
+        string json = $$"""
+            {
+              "title": "Six Hour Stream",
+              "formats": [
+                { "url": "https://rr2.googlevideo.com/videoplayback?expire={{sixHours}}&itag=22", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        string cacheFile = Path.Combine(_tempDir, "six_hour_cache.json");
+        var resolver = new OnlineVideoResolver(
+            processRunner: (_, _) => Task.FromResult((0, json, string.Empty)),
+            ensureHelper: (_, _) => Task.CompletedTask,
+            cacheFilePath: cacheFile);
+
+        await resolver.ResolveAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cacheFile));
+        DateTime storedExpiry = doc.RootElement[0].GetProperty("ExpiresAtUtc").GetDateTime();
+        DateTime expected = DateTimeOffset.FromUnixTimeSeconds(sixHours).UtcDateTime.AddMinutes(-10);
+        Assert.Equal(expected, storedExpiry);
+    }
+
+    [Fact]
+    public async Task PreferVisionOsFallback_AppliesOnlyToMarkedYouTubeUrl_AndSurvivesInvalidate()
+    {
+        const string json = """
+            {
+              "title": "Client Flag Test",
+              "formats": [
+                { "url": "https://cdn.example.com/1080.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        var capturedArgs = new List<string>();
+        var resolver = new OnlineVideoResolver(
+            processRunner: (psi, _) =>
+            {
+                capturedArgs.Add(string.Join(" ", psi.ArgumentList));
+                return Task.FromResult((0, json, string.Empty));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask);
+
+        const string vodUrl = "https://www.youtube.com/watch?v=_9F3Z-EBCJA";
+        const string liveUrl = "https://www.youtube.com/watch?v=wEJoxBDrTUY";
+
+        resolver.PreferVisionOsFallback(vodUrl);
+        resolver.Invalidate(vodUrl);
+
+        await resolver.ResolveAsync(vodUrl);
+        await resolver.ResolveAsync(liveUrl);
+
+        Assert.Equal(2, capturedArgs.Count);
+        Assert.Contains("youtube:player_client=visionos;formats=incomplete", capturedArgs[0]);
+        Assert.Contains("youtube:formats=incomplete", capturedArgs[1]);
+        Assert.DoesNotContain("visionos", capturedArgs[1]);
+    }
 }
