@@ -1739,5 +1739,24 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("https://kick.com/xqc", live.Url);
         Assert.True(live.IsLive);
         Assert.Null(live.Duration);
+
+        // Live HLS manifests from Twitch and Kick contain "/v1/playlist/" and must not be filtered as YouTube playlists.
+        OnlineVideoSearchResult? twitchLive = OnlineVideoResolver.ParseLiveCheckLine(
+            """{"_type":"video","extractor":"twitch:stream","id":"321737799132","url":"https://aps32.playlist.ttvnw.net/v1/playlist/abc.m3u8","webpage_url":"https://www.twitch.tv/halifax","title":"Halifax (live)","uploader":"Halifax","is_live":true,"live_status":"is_live"}""",
+            "Halifax",
+            OnlineVideoSearchSource.Twitch);
+        Assert.NotNull(twitchLive);
+        Assert.Equal("https://www.twitch.tv/halifax", twitchLive.Url);
+        Assert.Equal("Halifax", twitchLive.Channel);
+        Assert.True(twitchLive.IsLive);
+
+        OnlineVideoSearchResult? kickLive = OnlineVideoResolver.ParseLiveCheckLine(
+            """{"_type":"video","extractor":"kick:live","id":"144643279","url":"https://fa723fc1b171.aps32.playlist.live-video.net/v1/playlist/xyz.m3u8","webpage_url":"https://kick.com/binks69","title":"Valo done","channel":"Binks69","is_live":true,"live_status":"is_live"}""",
+            "binks69",
+            OnlineVideoSearchSource.Kick);
+        Assert.NotNull(kickLive);
+        Assert.Equal("https://kick.com/binks69", kickLive.Url);
+        Assert.Equal("Binks69", kickLive.Channel);
+        Assert.True(kickLive.IsLive);
     }
 }

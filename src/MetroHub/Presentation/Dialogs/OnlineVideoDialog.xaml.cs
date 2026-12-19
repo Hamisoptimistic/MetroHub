@@ -12,7 +12,10 @@ namespace MetroHub.Presentation.Dialogs;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Window lifecycle disposes the ViewModel via OnClosed.")]
 public sealed partial class OnlineVideoDialog : MetroDialog
 {
+    private const long SourceMenuReopenGuardMs = 250;
+
     private readonly OnlineVideoDialogViewModel _viewModel;
+    private long _lastSourceMenuClosedTickMs;
 
     protected override IInputElement? InitialFocusedElement => UrlInputBox;
 
@@ -66,9 +69,9 @@ public sealed partial class OnlineVideoDialog : MetroDialog
                 e.Handled = true;
                 _viewModel.MoveSuggestionSelection(-1);
                 break;
-            case Key.Escape when _viewModel.IsSourceMenuOpen:
+            case Key.Escape when SourcePickerMenu.IsOpen:
                 e.Handled = true;
-                _viewModel.IsSourceMenuOpen = false;
+                SourcePickerMenu.IsOpen = false;
                 break;
             case Key.Escape when _viewModel.IsSuggestionsOpen:
                 e.Handled = true;
@@ -84,7 +87,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private void OnUrlInputGotFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        _viewModel.IsSourceMenuOpen = false;
+        SourcePickerMenu.IsOpen = false;
     }
 
     private void OnUrlInputLostFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -92,29 +95,58 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         _viewModel.CloseSuggestions();
     }
 
-    private void OnSourcePickerClick(object sender, RoutedEventArgs e)
+    private void OnSourcePickerPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        _viewModel.CloseSuggestions();
-        _viewModel.IsSourceMenuOpen = !_viewModel.IsSourceMenuOpen;
+        if (!SourcePickerMenu.IsOpen) return;
+        e.Handled = true;
+        SourcePickerMenu.IsOpen = false;
     }
 
-    private void OnSourcePickerLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    private void OnSourcePickerClick(object sender, RoutedEventArgs e)
+    {
+        if (SourcePickerMenu.IsOpen)
+        {
+            SourcePickerMenu.IsOpen = false;
+            return;
+        }
+
+        if (_lastSourceMenuClosedTickMs > 0 &&
+            Environment.TickCount64 - _lastSourceMenuClosedTickMs < SourceMenuReopenGuardMs)
+        {
+            _lastSourceMenuClosedTickMs = 0;
+            return;
+        }
+
+        _viewModel.CloseSuggestions();
+        SourceYouTubeItem.IsChecked = _viewModel.IsYouTubeSource;
+        SourceTwitchItem.IsChecked = _viewModel.IsTwitchSource;
+        SourceKickItem.IsChecked = _viewModel.IsKickSource;
+        SourcePickerMenu.PlacementTarget = SourcePickerButton;
+        SourcePickerMenu.IsOpen = true;
+    }
+
+    private void OnSourceMenuOpened(object sender, RoutedEventArgs e)
+    {
+        _viewModel.IsSourceMenuOpen = true;
+    }
+
+    private void OnSourceMenuClosed(object sender, RoutedEventArgs e)
     {
         _viewModel.IsSourceMenuOpen = false;
+        _lastSourceMenuClosedTickMs = Environment.TickCount64;
     }
 
     private void OnDropdownMouseDown(object sender, MouseButtonEventArgs e)
     {
-        // Keep focus on the input/picker and stop mouse-down from passing through to cards below.
+        // Keep focus on the input and stop mouse-down from passing through to cards below.
         e.Handled = true;
     }
 
-    private void OnSourceOptionMouseUp(object sender, MouseButtonEventArgs e)
+    private void OnSourceOptionClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string tag } &&
+        if (sender is MenuItem { Tag: string tag } &&
             Enum.TryParse(tag, out OnlineVideoSearchSource source))
         {
-            e.Handled = true;
             _viewModel.SelectSearchSource(source);
             UrlInputBox.Focus();
         }

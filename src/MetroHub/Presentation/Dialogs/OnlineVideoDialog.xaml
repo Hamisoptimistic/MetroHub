@@ -115,6 +115,55 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,24,24" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Geometry="M 7.5,3 L 10.8,6.5 M 16.5,3 L 13.2,6.5">
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#FF00AEEC" Thickness="2" StartLineCap="Round" EndLineCap="Round" />
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                    <GeometryDrawing>
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#FF00AEEC" Thickness="2" />
+                        </GeometryDrawing.Pen>
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="2.5,6.8,19,13.5" RadiusX="3.2" RadiusY="3.2" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF00AEEC">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="8.5,13.6" RadiusX="1.4" RadiusY="1.4" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF00AEEC">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="15.5,13.6" RadiusX="1.4" RadiusY="1.4" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
+        <DrawingImage x:Key="RumbleVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,24,24" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF85C742" Geometry="M 6.5,2.5 C 4.2,2.5 3,4.3 3,6.8 L 3,17.2 C 3,19.7 4.2,21.5 6.5,21.5 C 7.6,21.5 8.8,21.1 10.2,20.3 L 18.8,15.1 C 21.1,13.7 21.1,10.3 18.8,8.9 L 10.2,3.7 C 8.8,2.9 7.6,2.5 6.5,2.5 Z" />
+                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M 9.3,8.5 L 15.6,12 L 9.3,15.5 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <!-- Shared dropdown menu item hover style -->
         <Style x:Key="SearchDropdownRowStyle" TargetType="Border">
             <Setter Property="Background" Value="Transparent" />
@@ -168,8 +217,47 @@
                        controls:ClipHelper.IsCornerClipped="True"
                        controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                        HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       Visibility="{Binding HasSourceIcon, Converter={StaticResource BoolToVis}}" />
+                       VerticalAlignment="Center">
+                    <Image.Style>
+                        <Style TargetType="Image">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasSourceIcon}" Value="True" />
+                                        <Condition Binding="{Binding IsM3u8Card}" Value="False" />
+                                        <Condition Binding="{Binding IsMp4Card}" Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Image.Style>
+                </Image>
+
+                <Image Width="48"
+                       Height="48"
+                       Stretch="Uniform"
+                       Opacity="0.92"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center">
+                    <Image.Style>
+                        <Style TargetType="Image">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsM3u8Card}" Value="True">
+                                    <Setter Property="Source" Value="{StaticResource M3u8VectorImage}" />
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsMp4Card}" Value="True">
+                                    <Setter Property="Source" Value="{StaticResource Mp4VectorImage}" />
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Image.Style>
+                </Image>
 
                 <ui:SymbolIcon Symbol="Video24"
                                FontSize="26"
@@ -182,6 +270,12 @@
                             <Setter Property="Visibility" Value="Visible" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding HasSourceIcon}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsM3u8Card}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsMp4Card}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                             </Style.Triggers>
@@ -329,9 +423,44 @@
                             Padding="20,0,14,0"
                             Cursor="Hand"
                             FocusVisualStyle="{x:Null}"
+                            PreviewMouseLeftButtonDown="OnSourcePickerPreviewMouseLeftButtonDown"
                             Click="OnSourcePickerClick"
-                            LostKeyboardFocus="OnSourcePickerLostFocus"
                             VerticalAlignment="Stretch">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="SourcePickerMenu"
+                                         Placement="Bottom"
+                                         HorizontalOffset="4"
+                                         VerticalOffset="4"
+                                         MinWidth="148"
+                                         Focusable="False"
+                                         Opened="OnSourceMenuOpened"
+                                         Closed="OnSourceMenuClosed">
+                                <MenuItem x:Name="SourceYouTubeItem"
+                                          Header="YouTube"
+                                          Tag="YouTube"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource YouTubeVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="SourceTwitchItem"
+                                          Header="Twitch"
+                                          Tag="Twitch"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource TwitchVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="SourceKickItem"
+                                          Header="Kick"
+                                          Tag="Kick"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource KickVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                            </ContextMenu>
+                        </Button.ContextMenu>
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Border x:Name="PickerBorder"
@@ -410,100 +539,6 @@
                              LostKeyboardFocus="OnUrlInputLostFocus"
                              VerticalAlignment="Stretch" />
                 </Grid>
-
-                <!-- Opaque In-Tree Search Source Picker Dropdown -->
-                <Canvas Height="0"
-                        VerticalAlignment="Bottom"
-                        Visibility="{Binding IsSourceMenuOpen, Converter={StaticResource BoolToVis}}">
-                    <Border Canvas.Top="0"
-                            Canvas.Left="0"
-                            Width="148"
-                            Background="{DynamicResource FlyoutBackgroundBrush}"
-                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                            BorderThickness="0,0,1,1"
-                            CornerRadius="0,0,2,0"
-                            Padding="0,4"
-                            SnapsToDevicePixels="True"
-                            PreviewMouseLeftButtonDown="OnDropdownMouseDown">
-                        <StackPanel>
-                            <Border Style="{StaticResource SearchDropdownRowStyle}"
-                                    Tag="YouTube"
-                                    PreviewMouseLeftButtonUp="OnSourceOptionMouseUp">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Image Source="{StaticResource YouTubeVectorImage}"
-                                           Width="16" Height="16" Stretch="Uniform"
-                                           Margin="0,0,9,0" VerticalAlignment="Center"
-                                           RenderOptions.BitmapScalingMode="HighQuality" />
-                                    <TextBlock Grid.Column="1" Text="YouTube"
-                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="2"
-                                               FontFamily="{DynamicResource AppIconFontFamily}"
-                                               Text="&#xE73E;" FontSize="11"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                               VerticalAlignment="Center"
-                                               Visibility="{Binding IsYouTubeSource, Converter={StaticResource BoolToVis}}" />
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource SearchDropdownRowStyle}"
-                                    Tag="Twitch"
-                                    PreviewMouseLeftButtonUp="OnSourceOptionMouseUp">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Image Source="{StaticResource TwitchVectorImage}"
-                                           Width="16" Height="16" Stretch="Uniform"
-                                           Margin="0,0,9,0" VerticalAlignment="Center"
-                                           RenderOptions.BitmapScalingMode="HighQuality" />
-                                    <TextBlock Grid.Column="1" Text="Twitch"
-                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="2"
-                                               FontFamily="{DynamicResource AppIconFontFamily}"
-                                               Text="&#xE73E;" FontSize="11"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                               VerticalAlignment="Center"
-                                               Visibility="{Binding IsTwitchSource, Converter={StaticResource BoolToVis}}" />
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource SearchDropdownRowStyle}"
-                                    Tag="Kick"
-                                    PreviewMouseLeftButtonUp="OnSourceOptionMouseUp">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Image Source="{StaticResource KickVectorImage}"
-                                           Width="16" Height="16" Stretch="Uniform"
-                                           Margin="0,0,9,0" VerticalAlignment="Center"
-                                           RenderOptions.BitmapScalingMode="HighQuality" />
-                                    <TextBlock Grid.Column="1" Text="Kick"
-                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="2"
-                                               FontFamily="{DynamicResource AppIconFontFamily}"
-                                               Text="&#xE73E;" FontSize="11"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                               VerticalAlignment="Center"
-                                               Visibility="{Binding IsKickSource, Converter={StaticResource BoolToVis}}" />
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-                    </Border>
-                </Canvas>
 
                 <!-- Opaque In-Tree Autocomplete Overlay (zero Popup glitches, 0px layout shift) -->
                 <Canvas Height="0"
@@ -897,6 +932,69 @@
                     Visibility="{Binding ShowClearResultsButton, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
+        <!-- Empty State (no Recent items, not searching, no preview) -->
+        <StackPanel Grid.Row="3"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Margin="24,-24,24,0"
+                    IsHitTestVisible="False"
+                    Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}">
+            <Image Source="{StaticResource MetroTubeVectorImage}"
+                   Width="72"
+                   Height="72"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Center"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
+
+            <TextBlock Text="MetroTube"
+                       FontFamily="{DynamicResource AppDisplayFontFamily}"
+                       FontSize="24"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center"
+                       Margin="0,14,0,0" />
+
+            <TextBlock Text="Videos and live streams as your wallpaper."
+                       FontSize="{DynamicResource TypeBodyFontSize}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Opacity="0.78"
+                       HorizontalAlignment="Center"
+                       Margin="0,6,0,0" />
+
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Margin="0,32,0,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource YouTubeVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="YouTube" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource TwitchVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Twitch" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource KickVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Kick" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource BilibiliVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Bilibili" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource RumbleVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Rumble" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Image Source="{StaticResource M3u8VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="M3U8" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="{StaticResource Mp4VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="MP4" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+
         <!-- Wide 4-Col Lightweight Grid (Recent or Search Results) -->
         <ScrollViewer x:Name="GridScrollViewer"
                       Grid.Row="3"
@@ -982,14 +1080,18 @@
                                                         <DataTrigger Binding="{Binding IsKickCard}" Value="True">
                                                             <Setter Property="Visibility" Value="Collapsed" />
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsM3u8Card}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsMp4Card}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </ui:SymbolIcon.Style>
                                         </ui:SymbolIcon>
 
-                                        <Image Width="34"
-                                               Height="34"
-                                               Stretch="Uniform"
+                                        <Image Stretch="Uniform"
                                                Opacity="0.92"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
@@ -997,6 +1099,8 @@
                                                IsHitTestVisible="False">
                                             <Image.Style>
                                                 <Style TargetType="Image">
+                                                    <Setter Property="Width" Value="34" />
+                                                    <Setter Property="Height" Value="34" />
                                                     <Setter Property="Visibility" Value="Collapsed" />
                                                     <Style.Triggers>
                                                         <MultiDataTrigger>
@@ -1015,6 +1119,26 @@
                                                                 <Condition Binding="{Binding IsKickCard}" Value="True" />
                                                             </MultiDataTrigger.Conditions>
                                                             <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                <Condition Binding="{Binding IsM3u8Card}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Source" Value="{StaticResource M3u8VectorImage}" />
+                                                            <Setter Property="Width" Value="48" />
+                                                            <Setter Property="Height" Value="48" />
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                <Condition Binding="{Binding IsMp4Card}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Source" Value="{StaticResource Mp4VectorImage}" />
+                                                            <Setter Property="Width" Value="48" />
+                                                            <Setter Property="Height" Value="48" />
                                                             <Setter Property="Visibility" Value="Visible" />
                                                         </MultiDataTrigger>
                                                     </Style.Triggers>
@@ -1038,6 +1162,8 @@
                                                             <MultiDataTrigger.Conditions>
                                                                 <Condition Binding="{Binding HasThumbnail}" Value="False" />
                                                                 <Condition Binding="{Binding HasSourceIcon}" Value="True" />
+                                                                <Condition Binding="{Binding IsM3u8Card}" Value="False" />
+                                                                <Condition Binding="{Binding IsMp4Card}" Value="False" />
                                                             </MultiDataTrigger.Conditions>
                                                             <Setter Property="Visibility" Value="Visible" />
                                                         </MultiDataTrigger>

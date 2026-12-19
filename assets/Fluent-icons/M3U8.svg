@@ -1,27 +1,27 @@
 <svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    
+    <!-- 3-Stop Fluent Azure Streaming Ramp (Top-Left Light Source) -->
     <linearGradient id="m3u8_screen" x1="15%" y1="0%" x2="85%" y2="100%">
       <stop offset="0%" stop-color="#4CC2FF" />
       <stop offset="48%" stop-color="#168BFF" />
       <stop offset="100%" stop-color="#0A4EA8" />
     </linearGradient>
 
-    
+    <!-- Soft Top-Edge Specular Sheen -->
     <linearGradient id="m3u8_sheen" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
       <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
       <stop offset="100%" stop-color="#0A4EA8" stop-opacity="0.16" />
     </linearGradient>
 
-    
+    <!-- Cool Frosted Label Strip -->
     <linearGradient id="m3u8_strip" x1="15%" y1="0%" x2="85%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF" />
       <stop offset="55%" stop-color="#ECF3FA" />
       <stop offset="100%" stop-color="#C6D7E8" />
     </linearGradient>
 
-    
+    <!-- Bold M3U8 Text Gradient -->
     <linearGradient id="m3u8_text" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#168BFF" />
       <stop offset="50%" stop-color="#0078D4" />
@@ -30,19 +30,20 @@
   </defs>
 
   <g transform="scale(7.111111111111111)">
-    
+    <!-- Screen Pane (0.5 corner radius) -->
     <path d="M 6.5,4 H 29.5 A 0.5,0.5 0 0 1 30,4.5 V 23.5 H 6 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z" fill="url(#m3u8_screen)" />
     <path d="M 6.5,4 H 29.5 A 0.5,0.5 0 0 1 30,4.5 V 23 H 6 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z" fill="url(#m3u8_sheen)" />
 
-    
+    <!-- Bottom Label Strip -->
     <path d="M 6,23 H 30 V 31.5 A 0.5,0.5 0 0 1 29.5,32 H 6.5 A 0.5,0.5 0 0 1 6,31.5 Z" fill="url(#m3u8_strip)" />
 
-    
-    <path d="M 11.4,10.3 L 11.4,16.7 Q 11.4,17.6 12.2,17.15 L 17.6,14.0 Q 18.4,13.5 17.6,13.0 L 12.2,9.85 Q 11.4,9.4 11.4,10.3 Z" fill="#FFFFFF" />
-    <path d="M 19.62,10.69 A 4.2,4.2 0 0 1 19.62,16.31" fill="none" stroke="#E3F5FF" stroke-width="1.5" stroke-linecap="round" />
-    <path d="M 21.85,8.68 A 7.2,7.2 0 0 1 21.85,18.32" fill="none" stroke="#9ADBFF" stroke-width="1.5" stroke-linecap="round" />
+    <!-- Play Triangle + 3 Short Playlist Lines (HLS Chunks) -->
+    <path d="M 10.6,10.2 L 10.6,16.8 Q 10.6,17.7 11.4,17.25 L 16.8,14.0 Q 17.6,13.5 16.8,13.0 L 11.4,9.75 Q 10.6,9.3 10.6,10.2 Z" fill="#FFFFFF" />
+    <line x1="19.4" y1="10.4" x2="25.4" y2="10.4" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" />
+    <line x1="19.4" y1="13.5" x2="25.4" y2="13.5" stroke="#DCF3FF" stroke-width="1.7" stroke-linecap="round" />
+    <line x1="19.4" y1="16.6" x2="23.4" y2="16.6" stroke="#A6DFFF" stroke-width="1.7" stroke-linecap="round" />
 
-    
+    <!-- Format Label -->
     <text x="18" y="29.65" text-anchor="middle" font-family="&#39;Segoe UI Variable&#39;, &#39;Segoe UI&#39;, system-ui, sans-serif" font-size="6.2" font-weight="800" letter-spacing="0.2" fill="url(#m3u8_text)">M3U8</text>
   </g>
 </svg>

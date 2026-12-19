@@ -1056,13 +1056,13 @@ public sealed class OnlineVideoResolver
     {
         videoId = null;
         string? webpageUrl = GetJsonString(entry, "webpage_url", normalizeNaNone: true);
-        if (IsDisallowedSearchUrl(webpageUrl))
+        if (source == OnlineVideoSearchSource.YouTube && IsDisallowedSearchUrl(webpageUrl))
         {
             return null;
         }
 
         string? rawUrl = GetJsonString(entry, "url", normalizeNaNone: true);
-        if (IsDisallowedSearchUrl(rawUrl))
+        if (source == OnlineVideoSearchSource.YouTube && IsDisallowedSearchUrl(rawUrl))
         {
             return null;
         }

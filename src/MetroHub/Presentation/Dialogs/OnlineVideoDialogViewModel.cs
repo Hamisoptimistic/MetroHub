@@ -67,11 +67,17 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public bool HasSourceHost => !string.IsNullOrWhiteSpace(SourceHost);
     public bool IsTwitchCard => IsHostMatch(SourceHost, "twitch.tv");
     public bool IsKickCard => IsHostMatch(SourceHost, "kick.com");
+    public bool IsM3u8Card => HasPathExtension(Url, ".m3u8");
+    public bool IsMp4Card => HasPathExtension(Url, ".mp4");
 
     private static bool IsHostMatch(string? host, string domain) =>
         host is not null &&
         (string.Equals(host, domain, StringComparison.OrdinalIgnoreCase) ||
          host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasPathExtension(string? url, string extension) =>
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out Uri? uri) &&
+        uri.AbsolutePath.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
 
     [ObservableProperty]
     private bool _isActive;
@@ -150,12 +156,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotResolving))]
     [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isResolving;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowGridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isSearching;
 
     [ObservableProperty]
@@ -164,6 +172,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(ActiveItems))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isShowingSearchResults;
 
     [ObservableProperty]
@@ -176,6 +185,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPreview))]
     [NotifyPropertyChangedFor(nameof(ShowPreviewCard))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private OnlineVideoCardItem? _preview;
 
     [ObservableProperty]
@@ -207,7 +217,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
         OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
-        _ => "Search YouTube, or paste any link..."
+        _ => "Search YouTube, or paste a link (Twitch, Kick, Bilibili, Rumble…)"
     };
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
@@ -224,6 +234,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         ? (string.IsNullOrWhiteSpace(ChannelHeading) ? "Results" : ChannelHeading)
         : "Recent";
     public bool ShowGridHeading => IsShowingSearchResults || HistoryItems.Count > 0;
+    public bool ShowEmptyState => !ShowGridHeading && !IsSearching && !ShowPreviewCard;
     public bool ShowClearResultsButton => IsShowingSearchResults && !IsSearching;
     public bool ShowGridItems => !IsSearching;
 
@@ -257,7 +268,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
-        HistoryItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowGridHeading));
+        HistoryItems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ShowGridHeading));
+            OnPropertyChanged(nameof(ShowEmptyState));
+        };
         LoadHistoryFromSettings();
     }
 

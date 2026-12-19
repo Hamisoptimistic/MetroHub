@@ -1215,7 +1215,7 @@ public class OnlineVideoDialogViewModelTests
                         : Task.FromResult<OnlineVideoSearchResult?>(null));
 
             Assert.True(vm.IsYouTubeSource);
-            Assert.Equal("Search YouTube, or paste any link...", vm.SearchPlaceholder);
+            Assert.Equal("Search YouTube, or paste a link (Twitch, Kick, Bilibili, Rumble…)", vm.SearchPlaceholder);
 
             // Switch to Kick: placeholder changes, autocomplete is skipped, and no auto-search runs.
             vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
@@ -1370,6 +1370,22 @@ public class OnlineVideoDialogViewModelTests
         {
             current.OnlineVideoHistory = originalHistory;
         }
+    }
+
+    [Fact]
+    public void OnlineVideoCardItem_DetectsM3u8AndMp4ByPathExtension()
+    {
+        var hls = new OnlineVideoCardItem("https://cdn.example.com/live/playlist.m3u8?token=abc", "playlist");
+        Assert.True(hls.IsM3u8Card);
+        Assert.False(hls.IsMp4Card);
+
+        var mp4 = new OnlineVideoCardItem("https://cdn.example.com/clips/loop.MP4?download=1", "loop");
+        Assert.True(mp4.IsMp4Card);
+        Assert.False(mp4.IsM3u8Card);
+
+        var page = new OnlineVideoCardItem("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "video");
+        Assert.False(page.IsM3u8Card);
+        Assert.False(page.IsMp4Card);
     }
 
     private static BitmapImage CreateFrozenTestBitmap()
