@@ -120,7 +120,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
     private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
-    private readonly Func<string, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _youtubeStreamSearcher;
+    private readonly Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _youtubeStreamSearcher;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>> _youtubeSuggester;
     private readonly TimeSpan _suggestDebounce;
@@ -177,7 +177,19 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [ObservableProperty]
     private bool _isSuggestionsOpen;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsYouTubeSource))]
+    [NotifyPropertyChangedFor(nameof(IsBilibiliSource))]
+    [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
+    private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
+
+    [ObservableProperty]
+    private bool _isSourceMenuOpen;
+
     public int SelectedSuggestionIndex { get; private set; } = -1;
+    public bool IsYouTubeSource => SearchSource == OnlineVideoSearchSource.YouTube;
+    public bool IsBilibiliSource => SearchSource == OnlineVideoSearchSource.Bilibili;
+    public string SearchPlaceholder => IsBilibiliSource ? "Search Bilibili or paste URL..." : "Search YouTube or paste URL...";
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];
@@ -209,7 +221,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null,
         Func<string, CancellationToken, Task<IReadOnlyList<string>>>? youtubeSuggester = null,
         TimeSpan? suggestDebounce = null,
-        Func<string, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null)
+        Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
@@ -217,14 +229,29 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _faviconLoader = faviconLoader ?? LoadDefaultFaviconAsync;
         _youtubeStreamSearcher = youtubeStreamSearcher
             ?? (youtubeSearcher is not null
-                ? (q, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
-                : (q, ct) => OnlineVideoResolver.Instance.SearchYouTubeStreamAsync(q, null, ct));
+                ? (q, _, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
+                : (q, source, ct) => OnlineVideoResolver.Instance.SearchYouTubeStreamAsync(q, null, source, ct));
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
         HistoryItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowGridHeading));
         LoadHistoryFromSettings();
+    }
+
+    partial void OnSearchSourceChanged(OnlineVideoSearchSource value)
+    {
+        IsSourceMenuOpen = false;
+        if (value != OnlineVideoSearchSource.YouTube)
+        {
+            CloseSuggestions();
+        }
+    }
+
+    public void SelectSearchSource(OnlineVideoSearchSource source)
+    {
+        IsSourceMenuOpen = false;
+        SearchSource = source;
     }
 
     partial void OnInputUrlChanged(string value)
@@ -236,7 +263,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ClearSearchResults();
         }
 
-        if (_suppressSuggestions)
+        if (_suppressSuggestions || SearchSource != OnlineVideoSearchSource.YouTube)
         {
             return;
         }
@@ -519,13 +546,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         IsShowingSearchResults = true;
         IsSearching = true;
+        OnlineVideoSearchSource activeSource = SearchSource;
         bool firstBatchShown = false;
         var firstBatch = new List<OnlineVideoCardItem>(SearchPageSize);
         int sid = VideoWallpaperLog.NextId();
 
         try
         {
-            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(query, ct).ConfigureAwait(true))
+            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(query, activeSource, ct).ConfigureAwait(true))
             {
                 if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
                 {
@@ -584,7 +612,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (!ct.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed && !firstBatchShown)
             {
                 ClearSearchResults();
-                ErrorText = FormatSearchError(ex);
+                ErrorText = FormatSearchError(ex, activeSource);
             }
         }
         finally
@@ -1056,12 +1084,17 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         return null;
     }
 
-    internal static string FormatSearchError(Exception ex)
+    internal static string FormatSearchError(Exception ex, OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         string msg = OnlineVideoResolver.FormatResolveError(ex);
-        return string.Equals(msg, "Couldn't play that link. Check the URL and try again.", StringComparison.Ordinal)
-            ? DefaultSearchError
-            : msg;
+        if (!string.Equals(msg, "Couldn't play that link. Check the URL and try again.", StringComparison.Ordinal))
+        {
+            return msg;
+        }
+
+        return source == OnlineVideoSearchSource.Bilibili
+            ? "Couldn't search Bilibili right now. Try again."
+            : DefaultSearchError;
     }
 
     private async Task LoadSearchThumbnailsAsync(List<OnlineVideoCardItem> cards, CancellationToken ct)

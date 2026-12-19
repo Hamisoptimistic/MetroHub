@@ -48,6 +48,27 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
+        <!-- Bilibili TV-head glyph for search source picker -->
+        <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#FFFB7299" Geometry="M6.2,3.4 L8.4,5.6 L15.6,5.6 L17.8,3.4 C18.2,3.0 18.8,3.0 19.2,3.4 C19.6,3.8 19.6,4.4 19.2,4.8 L17.6,6.4 L18.5,6.4 C20.4,6.4 22,8.0 22,9.9 L22,16.5 C22,18.4 20.4,20 18.5,20 L5.5,20 C3.6,20 2,18.4 2,16.5 L2,9.9 C2,8.0 3.6,6.4 5.5,6.4 L6.4,6.4 L4.8,4.8 C4.4,4.4 4.4,3.8 4.8,3.4 C5.2,3.0 5.8,3.0 6.2,3.4 Z M5.5,8.4 C4.7,8.4 4,9.1 4,9.9 L4,16.5 C4,17.3 4.7,18 5.5,18 L18.5,18 C19.3,18 20,17.3 20,16.5 L20,9.9 C20,9.1 19.3,8.4 18.5,8.4 Z M7.5,11.2 L10,12.2 L9.3,14.0 L6.8,13.0 Z M16.5,11.2 L17.2,13.0 L14.7,14.0 L14,12.2 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
+        <!-- Shared dropdown menu item hover style -->
+        <Style x:Key="SearchDropdownRowStyle" TargetType="Border">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="11,7" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#1FFFFFFF" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Shared lightweight pill styles (used by preview card and grid cards) -->
         <Style x:Key="OnlineVideoBadgeBorderStyle" TargetType="Border">
             <Setter Property="HorizontalAlignment" Value="Right" />
@@ -228,7 +249,7 @@
         <!-- Compact Single Top Bar -->
         <Grid Grid.Row="0" Panel.ZIndex="50">
             <StackPanel Panel.ZIndex="1" Margin="24,16,64,16">
-                <Grid>
+                <Grid Panel.ZIndex="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -266,30 +287,173 @@
                             <Border x:Name="UrlInputBoxBorder"
                                     Height="36"
                                     CornerRadius="{DynamicResource ControlCornerRadius}"
-                                    Padding="10,0"
+                                    BorderThickness="1"
+                                    Padding="0"
+                                    SnapsToDevicePixels="True"
                                     VerticalAlignment="Center">
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
                                         <Style.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter Property="Background" Value="#1CFFFFFF" />
                                             </Trigger>
                                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                                 <Setter Property="Background" Value="#22FFFFFF" />
+                                                <Setter Property="BorderBrush" Value="#3AFFFFFF" />
                                             </Trigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Border.Style>
-                                <TextBox x:Name="UrlInputBox"
-                                         controls:InputHelper.Icon="Search24"
-                                         controls:InputHelper.IsBorderless="True"
-                                         controls:InputHelper.Placeholder="Search YouTube or paste URL..."
-                                         Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
-                                         PreviewKeyDown="OnUrlInputKeyDown"
-                                         LostKeyboardFocus="OnUrlInputLostFocus"
-                                         VerticalAlignment="Center" />
+                                <Grid controls:ClipHelper.IsCornerClipped="True"
+                                      controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                                      controls:ClipHelper.BorderThickness="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button x:Name="SourcePickerButton"
+                                            Grid.Column="0"
+                                            Padding="11,0,10,0"
+                                            Cursor="Hand"
+                                            FocusVisualStyle="{x:Null}"
+                                            ToolTip="Search platform"
+                                            Click="OnSourcePickerClick"
+                                            LostKeyboardFocus="OnSourcePickerLostFocus"
+                                            VerticalAlignment="Stretch">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="PickerBorder"
+                                                        Background="Transparent"
+                                                        Padding="{TemplateBinding Padding}">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Image Width="16"
+                                                               Height="16"
+                                                               Stretch="Uniform"
+                                                               RenderOptions.BitmapScalingMode="HighQuality">
+                                                            <Image.Style>
+                                                                <Style TargetType="Image">
+                                                                    <Setter Property="Source" Value="{StaticResource MetroTubeVectorImage}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsBilibiliSource}" Value="True">
+                                                                            <Setter Property="Source" Value="{StaticResource BilibiliVectorImage}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Image.Style>
+                                                        </Image>
+                                                        <Path Width="9"
+                                                              Height="5"
+                                                              Data="M 0.65,0.65 L 4.5,4.35 L 8.35,0.65"
+                                                              Stroke="{DynamicResource TextSecondaryBrush}"
+                                                              StrokeThickness="1.3"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round"
+                                                              StrokeLineJoin="Round"
+                                                              VerticalAlignment="Center"
+                                                              Margin="6,0,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="PickerBorder" Property="Background" Value="#14FFFFFF" />
+                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding IsSourceMenuOpen}" Value="True">
+                                                        <Setter TargetName="PickerBorder" Property="Background" Value="#1EFFFFFF" />
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <Rectangle Grid.Column="1"
+                                               Width="1"
+                                               Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                                               SnapsToDevicePixels="True" />
+
+                                    <TextBox x:Name="UrlInputBox"
+                                             Grid.Column="2"
+                                             Padding="10,0"
+                                             controls:InputHelper.IsBorderless="True"
+                                             controls:InputHelper.Placeholder="{Binding SearchPlaceholder}"
+                                             Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
+                                             GotKeyboardFocus="OnUrlInputGotFocus"
+                                             PreviewKeyDown="OnUrlInputKeyDown"
+                                             LostKeyboardFocus="OnUrlInputLostFocus"
+                                             VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
+
+                            <!-- Opaque In-Tree Search Source Picker Dropdown -->
+                            <Canvas Height="0"
+                                    VerticalAlignment="Bottom"
+                                    Visibility="{Binding IsSourceMenuOpen, Converter={StaticResource BoolToVis}}">
+                                <Border Canvas.Top="4"
+                                        Canvas.Left="0"
+                                        Width="148"
+                                        Background="{DynamicResource FlyoutBackgroundBrush}"
+                                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                                        Padding="0,4"
+                                        SnapsToDevicePixels="True">
+                                    <StackPanel>
+                                        <Border Style="{StaticResource SearchDropdownRowStyle}"
+                                                Tag="YouTube"
+                                                PreviewMouseLeftButtonDown="OnSourceOptionMouseDown">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Image Source="{StaticResource MetroTubeVectorImage}"
+                                                       Width="16" Height="16" Stretch="Uniform"
+                                                       Margin="0,0,9,0" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <TextBlock Grid.Column="1" Text="YouTube"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2"
+                                                           FontFamily="{DynamicResource AppIconFontFamily}"
+                                                           Text="&#xE73E;" FontSize="11"
+                                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding IsYouTubeSource, Converter={StaticResource BoolToVis}}" />
+                                            </Grid>
+                                        </Border>
+                                        <Border Style="{StaticResource SearchDropdownRowStyle}"
+                                                Tag="Bilibili"
+                                                PreviewMouseLeftButtonDown="OnSourceOptionMouseDown">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Image Source="{StaticResource BilibiliVectorImage}"
+                                                       Width="16" Height="16" Stretch="Uniform"
+                                                       Margin="0,0,9,0" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <TextBlock Grid.Column="1" Text="Bilibili"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2"
+                                                           FontFamily="{DynamicResource AppIconFontFamily}"
+                                                           Text="&#xE73E;" FontSize="11"
+                                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding IsBilibiliSource, Converter={StaticResource BoolToVis}}" />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </Canvas>
 
                             <!-- Opaque In-Tree Autocomplete Overlay (zero Popup glitches, 0px layout shift) -->
                             <Canvas Height="0"
@@ -306,16 +470,10 @@
                                     <ItemsControl ItemsSource="{Binding SearchSuggestions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate DataType="{x:Type dialogs:SearchSuggestionItem}">
-                                                <Border Padding="11,7"
-                                                        Cursor="Hand"
-                                                        PreviewMouseLeftButtonDown="OnSuggestionMouseDown">
+                                                <Border PreviewMouseLeftButtonDown="OnSuggestionMouseDown">
                                                     <Border.Style>
-                                                        <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="Transparent" />
+                                                        <Style TargetType="Border" BasedOn="{StaticResource SearchDropdownRowStyle}">
                                                             <Style.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter Property="Background" Value="#1FFFFFFF" />
-                                                                </Trigger>
                                                                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                                     <Setter Property="Background" Value="#1FFFFFFF" />
                                                                 </DataTrigger>

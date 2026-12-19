@@ -1688,4 +1688,43 @@ public sealed class OnlineVideoResolverTests : IDisposable
             """{"_type":"url","ie_key":"Youtube","id":"abc123","title":"Rain Walk Dup"}""",
             seen));
     }
+
+    [Fact]
+    public void BuildSearchStartInfo_And_ParseSearchResultLine_SupportBilibili()
+    {
+        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo(
+            "4k rain",
+            fetchCount: 80,
+            streamJsonLines: true,
+            source: OnlineVideoSearchSource.Bilibili);
+        Assert.Contains("--dump-json", psi.ArgumentList);
+        Assert.Equal("bilisearch80:4k rain", psi.ArgumentList[^1]);
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Wrong ie_key is skipped.
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url","ie_key":"Youtube","id":"abc123","title":"Wrong Site"}""",
+            seen,
+            OnlineVideoSearchSource.Bilibili));
+
+        // Relative protocol thumbnail is normalized to https; id falls back to bilibili.com/video/.
+        OnlineVideoSearchResult? bili = OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url","ie_key":"BiliBili","id":"BV1xx411c7mD","title":"Rain 4K","thumbnail":"//i0.hdslb.com/bfs/archive/test.jpg","duration":125,"uploader":"RainMaker"}""",
+            seen,
+            OnlineVideoSearchSource.Bilibili);
+        Assert.NotNull(bili);
+        Assert.Equal("https://www.bilibili.com/video/BV1xx411c7mD", bili.Url);
+        Assert.Equal("https://i0.hdslb.com/bfs/archive/test.jpg", bili.ThumbnailUrl);
+        Assert.Equal("2:05", bili.Duration);
+        Assert.Equal("RainMaker", bili.Channel);
+
+        // Missing thumbnail must NOT fall back to YouTube i.ytimg.com.
+        OnlineVideoSearchResult? noThumb = OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url","ie_key":"BiliBili","id":"BV1yy411c7mE","title":"No Thumb"}""",
+            seen,
+            OnlineVideoSearchSource.Bilibili);
+        Assert.NotNull(noThumb);
+        Assert.Null(noThumb.ThumbnailUrl);
+    }
 }

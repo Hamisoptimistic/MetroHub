@@ -72,6 +72,10 @@ public sealed partial class OnlineVideoDialog : MetroDialog
                 e.Handled = true;
                 _viewModel.MoveSuggestionSelection(-1);
                 break;
+            case Key.Escape when _viewModel.IsSourceMenuOpen:
+                e.Handled = true;
+                _viewModel.IsSourceMenuOpen = false;
+                break;
             case Key.Escape when _viewModel.IsSuggestionsOpen:
                 e.Handled = true;
                 _viewModel.CloseSuggestions();
@@ -84,9 +88,36 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         }
     }
 
+    private void OnUrlInputGotFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _viewModel.IsSourceMenuOpen = false;
+    }
+
     private void OnUrlInputLostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         _viewModel.CloseSuggestions();
+    }
+
+    private void OnSourcePickerClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.CloseSuggestions();
+        _viewModel.IsSourceMenuOpen = !_viewModel.IsSourceMenuOpen;
+    }
+
+    private void OnSourcePickerLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _viewModel.IsSourceMenuOpen = false;
+    }
+
+    private void OnSourceOptionMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string tag } &&
+            Enum.TryParse(tag, out OnlineVideoSearchSource source))
+        {
+            e.Handled = true;
+            _viewModel.SelectSearchSource(source);
+            UrlInputBox.Focus();
+        }
     }
 
     private void OnSuggestionMouseDown(object sender, MouseButtonEventArgs e)

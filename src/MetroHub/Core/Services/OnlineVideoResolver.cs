@@ -57,6 +57,12 @@ public sealed record OnlineVideoResolution(
     double AudioBitrateKbps = 0,
     long? AudioFileSizeBytes = null);
 
+public enum OnlineVideoSearchSource
+{
+    YouTube,
+    Bilibili
+}
+
 public sealed record OnlineVideoSearchResult(
     string Url,
     string Title,
@@ -512,6 +518,7 @@ public sealed class OnlineVideoResolver
     public async IAsyncEnumerable<OnlineVideoSearchResult> SearchYouTubeStreamAsync(
         string query,
         Action<string>? statusCallback = null,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -522,17 +529,19 @@ public sealed class OnlineVideoResolver
         }
 
         int rid = VideoWallpaperLog.NextId();
-        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
+        if (source == OnlineVideoSearchSource.YouTube &&
+            DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
         {
             VideoWallpaperLog.Warn("Search", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
             throw new InvalidOperationException(BotBlockMessage);
         }
 
+        string sourceName = source == OnlineVideoSearchSource.Bilibili ? "Bilibili" : "YouTube";
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
-        statusCallback?.Invoke("Searching YouTube…");
+        statusCallback?.Invoke($"Searching {sourceName}…");
 
         var sw = Stopwatch.StartNew();
-        ProcessStartInfo psi = BuildSearchStartInfo(trimmedQuery, SearchStreamFetchCount, streamJsonLines: true);
+        ProcessStartInfo psi = BuildSearchStartInfo(trimmedQuery, SearchStreamFetchCount, streamJsonLines: true, source);
         using Process process = await Task.Run(() => Process.Start(psi), ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Failed to start yt-dlp process.");
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -584,7 +593,7 @@ public sealed class OnlineVideoResolver
                     break;
                 }
 
-                OnlineVideoSearchResult? item = ParseSearchResultLine(line, seenUrls);
+                OnlineVideoSearchResult? item = ParseSearchResultLine(line, seenUrls, source);
                 if (item is null)
                 {
                     continue;
@@ -634,7 +643,7 @@ public sealed class OnlineVideoResolver
                 {
                     string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
                     VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchYouTubeStreamAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={process.ExitCode}  yielded={yielded}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
-                    if (IsBotCheckError(stderr))
+                    if (source == OnlineVideoSearchSource.YouTube && IsBotCheckError(stderr))
                     {
                         Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
                         if (yielded == 0)
@@ -728,9 +737,14 @@ public sealed class OnlineVideoResolver
         return false;
     }
 
-    internal static ProcessStartInfo BuildSearchStartInfo(string query, int fetchCount = SearchFetchCount, bool streamJsonLines = false)
+    internal static ProcessStartInfo BuildSearchStartInfo(
+        string query,
+        int fetchCount = SearchFetchCount,
+        bool streamJsonLines = false,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         string sanitized = SanitizeSearchQuery(query);
+        string prefix = source == OnlineVideoSearchSource.Bilibili ? "bilisearch" : "ytsearch";
         var psi = new ProcessStartInfo
         {
             FileName = AppPaths.YtDlpExePath,
@@ -751,11 +765,14 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--ignore-config");
         psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
         psi.ArgumentList.Add("--");
-        psi.ArgumentList.Add($"ytsearch{fetchCount}:{sanitized}");
+        psi.ArgumentList.Add($"{prefix}{fetchCount}:{sanitized}");
         return psi;
     }
 
-    internal static OnlineVideoSearchResult? ParseSearchResultLine(string? jsonLine, HashSet<string> seenUrls)
+    internal static OnlineVideoSearchResult? ParseSearchResultLine(
+        string? jsonLine,
+        HashSet<string> seenUrls,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         if (string.IsNullOrWhiteSpace(jsonLine))
         {
@@ -774,7 +791,7 @@ public sealed class OnlineVideoResolver
 
         using (doc)
         {
-            return TryParseSearchEntry(doc.RootElement, seenUrls, out OnlineVideoSearchResult? result)
+            return TryParseSearchEntry(doc.RootElement, seenUrls, out OnlineVideoSearchResult? result, source)
                 ? result
                 : null;
         }
@@ -826,7 +843,11 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    private static bool TryParseSearchEntry(JsonElement entry, HashSet<string> seenUrls, out OnlineVideoSearchResult? result)
+    private static bool TryParseSearchEntry(
+        JsonElement entry,
+        HashSet<string> seenUrls,
+        out OnlineVideoSearchResult? result,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         result = null;
         if (entry.ValueKind != JsonValueKind.Object)
@@ -842,8 +863,9 @@ public sealed class OnlineVideoResolver
             return false;
         }
 
+        string expectedIeKey = source == OnlineVideoSearchSource.Bilibili ? "BiliBili" : "Youtube";
         string? ieKey = GetJsonString(entry, "ie_key");
-        if (ieKey is not null && !string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase))
+        if (ieKey is not null && !string.Equals(ieKey, expectedIeKey, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -862,7 +884,7 @@ public sealed class OnlineVideoResolver
             return false;
         }
 
-        string? videoUrl = ResolveSearchEntryUrl(entry, out string? videoId);
+        string? videoUrl = ResolveSearchEntryUrl(entry, out string? videoId, source);
         if (videoUrl is null || !seenUrls.Add(videoUrl))
         {
             return false;
@@ -882,7 +904,7 @@ public sealed class OnlineVideoResolver
         string? rawChannel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
                              GetJsonString(entry, "uploader", normalizeNaNone: true);
         string? channel = SanitizeTextOrNull(rawChannel);
-        string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId);
+        string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId, source);
         string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
         string? uploadedAgo = isLive ? null : FormatRelativeAge(GetJsonDouble(entry, "timestamp"));
 
@@ -893,7 +915,10 @@ public sealed class OnlineVideoResolver
     private static void KillProcessTree(Process process) =>
         Safe.TryIgnore(() => process.Kill(entireProcessTree: true), "OnlineVideoResolver.KillProcess");
 
-    private static string? ResolveSearchEntryUrl(JsonElement entry, out string? videoId)
+    private static string? ResolveSearchEntryUrl(
+        JsonElement entry,
+        out string? videoId,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         videoId = null;
         string? webpageUrl = GetJsonString(entry, "webpage_url", normalizeNaNone: true);
@@ -926,7 +951,9 @@ public sealed class OnlineVideoResolver
         }
 
         videoId = id;
-        return $"https://www.youtube.com/watch?v={id}";
+        return source == OnlineVideoSearchSource.Bilibili
+            ? $"https://www.bilibili.com/video/{id}"
+            : $"https://www.youtube.com/watch?v={id}";
     }
 
     private static bool IsDisallowedSearchUrl(string? candidate)
@@ -950,7 +977,10 @@ public sealed class OnlineVideoResolver
         return false;
     }
 
-    private static string? SelectSearchThumbnailUrl(JsonElement entry, string? videoId)
+    private static string? SelectSearchThumbnailUrl(
+        JsonElement entry,
+        string? videoId,
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         string? bestMidUrl = null;
         int bestMidWidth = int.MaxValue;
@@ -966,7 +996,7 @@ public sealed class OnlineVideoResolver
                     continue;
                 }
 
-                if (!TryParseHttpUri(GetJsonString(thumb, "url"), out string thumbUrl, out _) ||
+                if (!TryParseHttpUri(NormalizeThumbnailUrl(GetJsonString(thumb, "url")), out string thumbUrl, out _) ||
                     IsUnwantedSearchThumbnail(thumbUrl))
                 {
                     continue;
@@ -997,16 +1027,19 @@ public sealed class OnlineVideoResolver
             return bestFallbackUrl;
         }
 
-        if (TryParseHttpUri(GetJsonString(entry, "thumbnail", normalizeNaNone: true), out string topLevelThumb, out _) &&
+        if (TryParseHttpUri(NormalizeThumbnailUrl(GetJsonString(entry, "thumbnail", normalizeNaNone: true)), out string topLevelThumb, out _) &&
             !IsUnwantedSearchThumbnail(topLevelThumb))
         {
             return topLevelThumb;
         }
 
-        return !string.IsNullOrWhiteSpace(videoId)
+        return source == OnlineVideoSearchSource.YouTube && !string.IsNullOrWhiteSpace(videoId)
             ? $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg"
             : null;
     }
+
+    private static string? NormalizeThumbnailUrl(string? url) =>
+        url is not null && url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
 
     private static bool IsUnwantedSearchThumbnail(string url) =>
         url.Contains(".webp", StringComparison.OrdinalIgnoreCase) ||

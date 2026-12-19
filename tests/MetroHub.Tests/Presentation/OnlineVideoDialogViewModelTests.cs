@@ -1073,6 +1073,7 @@ public class OnlineVideoDialogViewModelTests
 
             async IAsyncEnumerable<OnlineVideoSearchResult> FakeStream(
                 string _,
+                OnlineVideoSearchSource __,
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
             {
                 for (int i = 0; i < 35; i++)
@@ -1159,6 +1160,77 @@ public class OnlineVideoDialogViewModelTests
             vm.ClearSearchResults();
             Assert.Empty(vm.SearchResults);
             Assert.Equal(0, vm.LoadMoreSearchResults());
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    [Fact]
+    public async Task SearchSource_DefaultsToYouTube_UpdatesPlaceholder_SkipsSuggestOnBilibili_AndWaitsForSearch()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [];
+            int suggestCalls = 0;
+            var searchedSources = new List<OnlineVideoSearchSource>();
+
+            async IAsyncEnumerable<OnlineVideoSearchResult> FakeStream(
+                string _,
+                OnlineVideoSearchSource source,
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken __)
+            {
+                searchedSources.Add(source);
+                await Task.CompletedTask;
+                yield return new OnlineVideoSearchResult(
+                    source == OnlineVideoSearchSource.Bilibili
+                        ? "https://www.bilibili.com/video/BV1test"
+                        : "https://www.youtube.com/watch?v=yt1",
+                    "Test Video");
+            }
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                youtubeSuggester: (_, _) =>
+                {
+                    suggestCalls++;
+                    return Task.FromResult<IReadOnlyList<string>>(["rain 4k"]);
+                },
+                suggestDebounce: TimeSpan.Zero,
+                youtubeStreamSearcher: FakeStream);
+
+            Assert.True(vm.IsYouTubeSource);
+            Assert.Equal("Search YouTube or paste URL...", vm.SearchPlaceholder);
+
+            vm.InputUrl = "rain";
+            await vm.SearchAsync();
+            Assert.Single(searchedSources);
+            Assert.Equal(OnlineVideoSearchSource.YouTube, searchedSources[0]);
+
+            // Switching to Bilibili updates placeholder and closes suggestions without auto-searching.
+            vm.SelectSearchSource(OnlineVideoSearchSource.Bilibili);
+            Assert.True(vm.IsBilibiliSource);
+            Assert.False(vm.IsSourceMenuOpen);
+            Assert.False(vm.IsSuggestionsOpen);
+            Assert.Equal("Search Bilibili or paste URL...", vm.SearchPlaceholder);
+            Assert.Single(searchedSources);
+
+            int suggestCountBefore = suggestCalls;
+            vm.InputUrl = "rain night";
+            await Task.Delay(30);
+            Assert.Equal(suggestCountBefore, suggestCalls);
+
+            // Pressing search uses the newly selected Bilibili source.
+            await vm.SearchAsync();
+            Assert.Equal(2, searchedSources.Count);
+            Assert.Equal(OnlineVideoSearchSource.Bilibili, searchedSources[1]);
         }
         finally
         {

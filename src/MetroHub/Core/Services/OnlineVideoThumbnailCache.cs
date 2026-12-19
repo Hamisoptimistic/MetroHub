@@ -142,8 +142,15 @@ public static class OnlineVideoThumbnailCache
             timeoutCts.CancelAfter(DownloadTimeout);
 
             HttpClient client = httpClient ?? HttpHelper.Client;
+            using var request = new HttpRequestMessage(HttpMethod.Get, thumbUri);
+            if (thumbUri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(thumbUri.Host, "hdslb.com", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.Referrer = new Uri("https://www.bilibili.com/");
+            }
+
             using HttpResponseMessage response = await client
-                .GetAsync(thumbUri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
