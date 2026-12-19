@@ -1759,4 +1759,123 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("Binks69", kickLive.Channel);
         Assert.True(kickLive.IsLive);
     }
+
+    [Fact]
+    public void ParseSoundCloudApiResultsJson_FiltersSnipPreviewsAndMapsFields()
+    {
+        string json = """
+            {
+              "collection": [
+                {
+                  "id": 2342190206,
+                  "title": "Wild & Blue",
+                  "policy": "SNIP",
+                  "duration": 30000,
+                  "full_duration": 177000,
+                  "playback_count": 79,
+                  "user": { "username": "WaylonJennings", "avatar_url": "https://i1.sndcdn.com/avatars-abc-large.jpg" }
+                },
+                {
+                  "id": 111222333,
+                  "title": "Short Interlude",
+                  "policy": "ALLOW",
+                  "duration": 22000,
+                  "full_duration": 22000,
+                  "playback_count": 420,
+                  "artwork_url": null,
+                  "user": { "username": "Artist", "avatar_url": "https://i1.sndcdn.com/avatars-xyz-large.jpg" }
+                },
+                {
+                  "id": 1194460366,
+                  "title": "Wild Blue",
+                  "policy": "ALLOW",
+                  "duration": 256700,
+                  "full_duration": 256700,
+                  "playback_count": 35478,
+                  "artwork_url": "https://i1.sndcdn.com/artworks-abc-large.jpg",
+                  "user": { "username": "John Mayer" }
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseSoundCloudApiResultsJson(json);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal("https://api.soundcloud.com/tracks/111222333", results[0].Url);
+        Assert.Equal("https://i1.sndcdn.com/avatars-xyz-t500x500.jpg", results[0].ThumbnailUrl);
+        Assert.True(results[0].IsAudioOnly);
+
+        Assert.Equal("https://api.soundcloud.com/tracks/1194460366", results[1].Url);
+        Assert.Equal("Wild Blue", results[1].Title);
+        Assert.Equal("John Mayer", results[1].Channel);
+        Assert.Equal("https://i1.sndcdn.com/artworks-abc-t500x500.jpg", results[1].ThumbnailUrl);
+        Assert.Equal("4:17", results[1].Duration);
+        Assert.True(results[1].IsAudioOnly);
+        Assert.False(results[1].IsLive);
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_SoundCloud_PicksBestAudioAndDetectsPreview()
+    {
+        string fullJson = """
+            {
+              "extractor": "soundcloud",
+              "webpage_url": "https://soundcloud.com/artist/wild-blue",
+              "title": "Wild Blue",
+              "uploader": "John Mayer",
+              "duration": 256.7,
+              "thumbnail": "https://i1.sndcdn.com/art-original.jpg",
+              "formats": [
+                { "format_id": "hls_aac_96k", "url": "https://cf-hls.sndcdn.com/96.m3u8", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "m3u8_native", "abr": 96 },
+                { "format_id": "hls_aac_160k", "url": "https://cf-hls.sndcdn.com/160.m3u8", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "m3u8_native", "abr": 160 }
+              ]
+            }
+            """;
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(fullJson, "fallback");
+        Assert.NotNull(resolved);
+        Assert.True(resolved.IsAudioOnly);
+        Assert.False(resolved.IsPreview);
+        Assert.Equal("https://cf-hls.sndcdn.com/160.m3u8", resolved.StreamUrl);
+        Assert.Equal(160, resolved.AudioBitrateKbps);
+        Assert.Empty(resolved.Qualities ?? []);
+
+        string previewJson = """
+            {
+              "extractor": "soundcloud",
+              "webpage_url": "https://soundcloud.com/artist/anti-hero",
+              "title": "Anti-Hero",
+              "uploader": "Taylor Swift",
+              "duration": 30.0,
+              "formats": [
+                { "format_id": "hls_mp3_1_0_preview", "url": "https://cf-hls.sndcdn.com/p.m3u8", "vcodec": "none", "acodec": "mp3", "ext": "mp3", "protocol": "m3u8_native", "abr": 128 }
+              ]
+            }
+            """;
+        OnlineVideoResolution? preview = OnlineVideoResolver.ParseYtDlpJson(previewJson, "fallback");
+        Assert.NotNull(preview);
+        Assert.True(preview.IsAudioOnly);
+        Assert.True(preview.IsPreview);
+    }
+
+    [Fact]
+    public void FormatOnlineVideoInfo_AudioOnly_ReturnsAudioFields()
+    {
+        var resolution = new OnlineVideoResolution(
+            "https://cf-hls.sndcdn.com/160.m3u8",
+            "Wild Blue",
+            IsDirect: false,
+            AudioCodec: "mp4a.40.2",
+            AudioBitrateKbps: 160,
+            IsAudioOnly: true);
+
+        OnlineVideoInfo info = OnlineVideoResolver.FormatOnlineVideoInfo(
+            resolution, 0, 0, 0, isActive: true, isPaused: false, isBuffering: false, 1.0, isLive: false);
+
+        Assert.Equal("—", info.Resolution);
+        Assert.Equal("AAC", info.Codecs);
+        Assert.Equal("160 kbps", info.Bitrate);
+        Assert.Equal("Playing · 100%", info.Buffer);
+        Assert.Equal("—", info.Range);
+    }
 }

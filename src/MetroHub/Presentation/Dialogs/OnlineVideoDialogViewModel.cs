@@ -29,7 +29,9 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         string? qualityLabel = null,
         string? codecLabel = null,
         bool isSearchResult = false,
-        string? metaLine = null)
+        string? metaLine = null,
+        bool isAudioOnly = false,
+        bool isPreview = false)
     {
         Url = url;
         Title = title;
@@ -43,6 +45,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         IsSearchResult = isSearchResult;
         MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
+        IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com");
+        IsPreview = isPreview;
     }
 
     public string Url { get; }
@@ -55,6 +59,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public string? CodecLabel { get; }
     public bool IsSearchResult { get; }
     public string? MetaLine { get; }
+    public bool IsAudioOnly { get; }
+    public bool IsPreview { get; }
 
     public bool HasDuration => !IsLive && !string.IsNullOrWhiteSpace(Duration);
     public bool HasChannel => !string.IsNullOrWhiteSpace(Channel);
@@ -199,6 +205,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(IsYouTubeSource))]
     [NotifyPropertyChangedFor(nameof(IsTwitchSource))]
     [NotifyPropertyChangedFor(nameof(IsKickSource))]
+    [NotifyPropertyChangedFor(nameof(IsSoundCloudSource))]
     [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
 
@@ -213,10 +220,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsYouTubeSource => SearchSource == OnlineVideoSearchSource.YouTube;
     public bool IsTwitchSource => SearchSource == OnlineVideoSearchSource.Twitch;
     public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
+    public bool IsSoundCloudSource => SearchSource == OnlineVideoSearchSource.SoundCloud;
     public string SearchPlaceholder => SearchSource switch
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
         OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
+        OnlineVideoSearchSource.SoundCloud => "Search SoundCloud, or paste a link...",
         _ => "Search YouTube, or paste a link (Twitch, Kick, Bilibili, Rumble…)"
     };
 
@@ -502,7 +511,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 resolved.Channel,
                 resolved.IsLive,
                 qualityLabel: FormatQualityBadge(resolved, maxHeight),
-                codecLabel: FormatCodecBadge(resolved))
+                codecLabel: FormatCodecBadge(resolved),
+                isAudioOnly: resolved.IsAudioOnly,
+                isPreview: resolved.IsPreview)
             {
                 SourceIcon = ResolvingSourceIcon
             };
@@ -566,10 +577,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private async Task SearchYouTubeQueryAsync(string query)
     {
         OnlineVideoSearchSource activeSource = SearchSource;
-        string normalizedQuery = activeSource == OnlineVideoSearchSource.YouTube
-            ? query
-            : OnlineVideoResolver.NormalizeChannelName(query);
-        if (activeSource != OnlineVideoSearchSource.YouTube && normalizedQuery.Length == 0)
+        bool isChannelSource = OnlineVideoResolver.IsChannelSearchSource(activeSource);
+        string normalizedQuery = isChannelSource
+            ? OnlineVideoResolver.NormalizeChannelName(query)
+            : query;
+        if (isChannelSource && normalizedQuery.Length == 0)
         {
             ErrorText = "Enter a valid streamer username.";
             return;
@@ -591,17 +603,17 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         var searchThumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _searchThumbCts = searchThumbCts;
 
-        ChannelHeading = activeSource == OnlineVideoSearchSource.YouTube ? null : normalizedQuery;
+        ChannelHeading = isChannelSource ? normalizedQuery : null;
         IsShowingSearchResults = true;
         IsSearching = true;
         bool firstBatchShown = false;
-        bool liveCheckHandled = activeSource == OnlineVideoSearchSource.YouTube;
-        string? displayChannelName = activeSource == OnlineVideoSearchSource.YouTube ? null : normalizedQuery;
+        bool liveCheckHandled = !isChannelSource;
+        string? displayChannelName = isChannelSource ? normalizedQuery : null;
         var firstBatch = new List<OnlineVideoCardItem>(SearchPageSize);
         int sid = VideoWallpaperLog.NextId();
         int searchSession = Interlocked.Increment(ref _searchSessionId);
 
-        Task<OnlineVideoSearchResult?> liveCheckTask = activeSource == OnlineVideoSearchSource.YouTube
+        Task<OnlineVideoSearchResult?> liveCheckTask = !isChannelSource
             ? Task.FromResult<OnlineVideoSearchResult?>(null)
             : StartLivePinCheckAsync(normalizedQuery, activeSource, searchSession, live =>
             {
@@ -648,7 +660,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 }
 
                 if (string.IsNullOrWhiteSpace(r.Url)) continue;
-                if (activeSource != OnlineVideoSearchSource.YouTube &&
+                if (isChannelSource &&
                     string.Equals(displayChannelName, normalizedQuery, StringComparison.Ordinal) &&
                     !string.IsNullOrWhiteSpace(r.Channel))
                 {
@@ -686,7 +698,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 }
             }
 
-            if (activeSource != OnlineVideoSearchSource.YouTube && SearchResults.Count == 0 && !liveCheckTask.IsCompleted)
+            if (isChannelSource && SearchResults.Count == 0 && !liveCheckTask.IsCompleted)
             {
                 await liveCheckTask.ConfigureAwait(true);
             }
@@ -699,9 +711,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (SearchResults.Count == 0)
             {
                 ClearSearchResults();
-                ErrorText = activeSource == OnlineVideoSearchSource.YouTube
-                    ? NoResultsError
-                    : $"No live stream or videos found for \"{normalizedQuery}\".";
+                ErrorText = activeSource switch
+                {
+                    OnlineVideoSearchSource.YouTube => NoResultsError,
+                    OnlineVideoSearchSource.SoundCloud => "No tracks found.",
+                    _ => $"No live stream or videos found for \"{normalizedQuery}\"."
+                };
                 return;
             }
 
@@ -816,7 +831,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             r.Channel,
             r.IsLive,
             isSearchResult: true,
-            metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo));
+            metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo),
+            isAudioOnly: r.IsAudioOnly);
 
     public void AddPreview()
     {
@@ -834,7 +850,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             preview.ThumbnailUrl,
             preview.Duration,
             preview.Channel,
-            preview.IsLive);
+            preview.IsLive,
+            preview.IsAudioOnly);
         current.OnlineVideoHistory.Insert(0, newHistoryItem);
 
         bool backdropChanged = !string.Equals(current.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
@@ -854,7 +871,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             newHistoryItem.Duration,
             newHistoryItem.Channel,
             newHistoryItem.IsLive,
-            isActive: true)
+            isActive: true,
+            isAudioOnly: newHistoryItem.IsAudioOnly)
         {
             Thumbnail = loadedThumb,
             SourceIcon = loadedSourceIcon
@@ -996,6 +1014,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     internal static string FormatQualityBadge(OnlineVideoResolution resolved, int maxHeight)
     {
+        if (resolved.IsAudioOnly)
+        {
+            return resolved.IsPreview ? "Preview · 0:30" : string.Empty;
+        }
+
         int height = OnlineVideoResolver.TryParseResolvedHeight(resolved.StreamMeta)
             ?? BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight);
         return BackdropCatalog.FormatOnlineVideoQualityLabel(height);
@@ -1003,6 +1026,21 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     internal static string? FormatCodecBadge(OnlineVideoResolution resolved)
     {
+        if (resolved.IsAudioOnly)
+        {
+            string? rawCodec = resolved.AudioCodec;
+            string codecLabel = rawCodec is not null && (rawCodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) || rawCodec.StartsWith("aac", StringComparison.OrdinalIgnoreCase))
+                ? "AAC"
+                : (rawCodec is not null && rawCodec.StartsWith("opus", StringComparison.OrdinalIgnoreCase)
+                    ? "Opus"
+                    : (rawCodec is not null && rawCodec.StartsWith("mp3", StringComparison.OrdinalIgnoreCase)
+                        ? "MP3"
+                        : (resolved.FileExtension?.Trim().TrimStart('.').ToUpperInvariant() ?? "AUDIO")));
+            return resolved.AudioBitrateKbps > 0
+                ? $"{codecLabel} {Math.Round(resolved.AudioBitrateKbps):N0} kbps"
+                : codecLabel;
+        }
+
         string? codecShort = resolved.Qualities?
             .FirstOrDefault(q => string.Equals(q.StreamUrl, resolved.StreamUrl, StringComparison.Ordinal))
             ?.CodecShort;
@@ -1046,7 +1084,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                     item.Duration,
                     item.Channel,
                     item.IsLive,
-                    isActive));
+                    isActive,
+                    isAudioOnly: item.IsAudioOnly));
             }
         }
 

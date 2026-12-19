@@ -481,6 +481,13 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private void RefreshInfoFlyout()
     {
         if (_backdropManager == null) return;
+        bool isAudioOnly = _backdropManager.GetOnlineVideoPlaybackState().IsAudioOnly;
+        Visibility videoRowVisibility = isAudioOnly ? Visibility.Collapsed : Visibility.Visible;
+        InfoResolutionLabel.Visibility = videoRowVisibility;
+        InfoResolutionText.Visibility = videoRowVisibility;
+        InfoRangeLabel.Visibility = videoRowVisibility;
+        InfoRangeText.Visibility = videoRowVisibility;
+
         OnlineVideoInfo info = _backdropManager.GetOnlineVideoInfo();
         InfoResolutionText.Text = info.Resolution;
         InfoCodecsText.Text = info.Codecs;

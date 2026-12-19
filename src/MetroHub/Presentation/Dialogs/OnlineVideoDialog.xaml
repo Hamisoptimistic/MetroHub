@@ -81,6 +81,19 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <DrawingImage x:Key="SoundCloudVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,24,24" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FFFF5500" Geometry="M 11,17 L 19.5,17 A 3.5,3.5 0 0 0 19.4,10 A 4.8,4.8 0 0 0 10.6,9.2 L 10.6,17 Z M 8.3,10.3 L 9.5,10.3 L 9.5,17 L 8.3,17 Z M 6.1,11.6 L 7.2,11.6 L 7.2,17 L 6.1,17 Z M 4,12.4 L 5,12.4 L 5,17 L 4,17 Z M 2,13.6 L 2.9,13.6 L 2.9,17 L 2,17 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
             <DrawingImage.Drawing>
                 <DrawingGroup>
@@ -260,7 +273,53 @@
 
                 <Image Source="{Binding Thumbnail}"
                        Stretch="UniformToFill"
-                       RenderOptions.BitmapScalingMode="HighQuality" />
+                       RenderOptions.BitmapScalingMode="HighQuality">
+                    <Image.Style>
+                        <Style TargetType="Image">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAudioOnly}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Image.Style>
+                </Image>
+
+                <!-- Audio-only cover presentation: GPU-cached blurred fill behind sharp centered square art -->
+                <Grid Visibility="{Binding IsAudioOnly, Converter={StaticResource BoolToVis}}">
+                    <Border Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}">
+                        <Border.CacheMode>
+                            <BitmapCache RenderAtScale="1.0" SnapsToDevicePixels="True" />
+                        </Border.CacheMode>
+                        <Image Source="{Binding Thumbnail}"
+                               Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="LowQuality">
+                            <Image.Effect>
+                                <BlurEffect Radius="20" RenderingBias="Performance" />
+                            </Image.Effect>
+                        </Image>
+                    </Border>
+                    <Rectangle Fill="#40000000" />
+                    <Image Source="{Binding Thumbnail}"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                </Grid>
+
+                <!-- Bottom-Left Audio Badge -->
+                <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
+                        HorizontalAlignment="Left"
+                        Margin="6,0,0,6"
+                        Padding="5,2"
+                        Visibility="{Binding IsAudioOnly, Converter={StaticResource BoolToVis}}">
+                    <TextBlock FontFamily="{DynamicResource AppIconFontFamily}"
+                               Text="&#xE8D6;"
+                               FontSize="10"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                </Border>
 
                 <!-- Bottom-Right LIVE Pill -->
                 <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
@@ -425,6 +484,24 @@
                                         <Image Source="{StaticResource KickVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <Separator />
+                                <MenuItem x:Name="SourceSoundCloudItem"
+                                          Tag="SoundCloud"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="SoundCloud" VerticalAlignment="Center" />
+                                            <TextBlock Text="Audio"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </MenuItem.Header>
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource SoundCloudVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </ContextMenu>
                         </Button.ContextMenu>
                         <Button.Template>
@@ -456,6 +533,10 @@
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsKickSource}" Value="True">
                                                                 <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsSoundCloudSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource SoundCloudVectorImage}" />
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                         </Style.Triggers>

@@ -37,17 +37,30 @@ public static class OnlineVideoThumbnailCache
     public static Task<BitmapImage?> GetInMemoryAsync(
         string? thumbnailUrl,
         CancellationToken ct = default) =>
-        GetInMemoryAsync(thumbnailUrl, httpClient: null, ct);
+        GetInMemoryAsync(thumbnailUrl, httpClient: null, decodeWidth: ThumbnailDecodeWidth, ct);
+
+    public static Task<BitmapImage?> GetInMemoryAsync(
+        string? thumbnailUrl,
+        int decodeWidth,
+        CancellationToken ct = default) =>
+        GetInMemoryAsync(thumbnailUrl, httpClient: null, decodeWidth, ct);
 
     internal static Task<BitmapImage?> GetInMemoryAsync(
         string? thumbnailUrl,
         HttpClient? httpClient,
+        CancellationToken ct = default) =>
+        GetInMemoryAsync(thumbnailUrl, httpClient, ThumbnailDecodeWidth, ct);
+
+    internal static Task<BitmapImage?> GetInMemoryAsync(
+        string? thumbnailUrl,
+        HttpClient? httpClient,
+        int decodeWidth,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         return !TryParseHttpUri(thumbnailUrl, out Uri? thumbUri)
             ? Task.FromResult<BitmapImage?>(null)
-            : Task.Run(() => DownloadAndCacheAsync(thumbUri!, cachePath: null, httpClient, ct), ct);
+            : Task.Run(() => DownloadAndCacheAsync(thumbUri!, cachePath: null, httpClient, decodeWidth, ct), ct);
     }
 
     internal static async Task<BitmapImage?> GetOrDownloadAsync(
@@ -90,7 +103,7 @@ public static class OnlineVideoThumbnailCache
                 return null;
             }
 
-            return await DownloadAndCacheAsync(thumbUri!, cachePath, httpClient, ct).ConfigureAwait(false);
+            return await DownloadAndCacheAsync(thumbUri!, cachePath, httpClient, ThumbnailDecodeWidth, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -134,6 +147,7 @@ public static class OnlineVideoThumbnailCache
         Uri thumbUri,
         string? cachePath,
         HttpClient? httpClient,
+        int decodeWidth,
         CancellationToken ct)
     {
         try
@@ -193,7 +207,7 @@ public static class OnlineVideoThumbnailCache
             }
 
             bufferStream.Position = 0;
-            BitmapImage? decoded = TryDecodeFrozenBitmap(bufferStream);
+            BitmapImage? decoded = TryDecodeFrozenBitmap(bufferStream, decodeWidth);
             if (decoded is null)
             {
                 return null;
@@ -216,7 +230,7 @@ public static class OnlineVideoThumbnailCache
         }
     }
 
-    private static BitmapImage? TryDecodeFrozenBitmap(Stream stream)
+    private static BitmapImage? TryDecodeFrozenBitmap(Stream stream, int decodeWidth = ThumbnailDecodeWidth)
     {
         try
         {
@@ -224,7 +238,7 @@ public static class OnlineVideoThumbnailCache
             bmp.BeginInit();
             // StreamSource bypasses WPF's URI ImagingCache and avoids holding open file handles on corrupt decode failure.
             bmp.StreamSource = stream;
-            bmp.DecodePixelWidth = ThumbnailDecodeWidth;
+            bmp.DecodePixelWidth = decodeWidth > 0 ? decodeWidth : ThumbnailDecodeWidth;
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.EndInit();
             bmp.Freeze();

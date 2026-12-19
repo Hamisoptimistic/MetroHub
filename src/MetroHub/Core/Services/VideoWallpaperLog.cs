@@ -65,6 +65,8 @@ internal static class VideoWallpaperLog
             return string.IsNullOrEmpty(lastSeg) ? "Twitch" : $"Twitch ({lastSeg})";
         if (IsHostMatch(host, "kick.com"))
             return string.IsNullOrEmpty(lastSeg) ? "Kick" : $"Kick ({lastSeg})";
+        if (IsHostMatch(host, "soundcloud.com"))
+            return string.IsNullOrEmpty(lastSeg) ? "SoundCloud" : $"SoundCloud ({lastSeg})";
         return uri.Host;
     }
 

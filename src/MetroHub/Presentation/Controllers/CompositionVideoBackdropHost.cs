@@ -68,6 +68,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _parallaxEnabled;
     private double _parallaxRatio;
     private bool _isActive;
+    private bool _isAudioOnly;
     private bool _isPausedByHost;
     private bool _isMuted;
     private double _volume = 1.0;
@@ -135,7 +136,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false, bool isLive = false)
+    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false, bool isLive = false, bool isAudioOnly = false)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -155,10 +156,13 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             UpdateScrimColor(_dimOpacity);
             SetMuted(muted);
 
-            if (IsActive && string.Equals(CurrentVideoPath, path, StringComparison.OrdinalIgnoreCase))
+            if (IsActive && _isAudioOnly == isAudioOnly && string.Equals(CurrentVideoPath, path, StringComparison.OrdinalIgnoreCase))
             {
                 _isPausedByHost = startPaused;
-                UpdateVisualLayout(updateSurfaceSize: true);
+                if (!isAudioOnly)
+                {
+                    UpdateVisualLayout(updateSurfaceSize: true);
+                }
                 SyncPlacementAndVisibility();
                 return true;
             }
@@ -173,6 +177,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _loadedSourcePath = path;
             CurrentVideoPath = path;
             _isActive = true;
+            _isAudioOnly = isAudioOnly;
             _isPausedByHost = startPaused;
 
             if (_videoVisual != null)
@@ -329,6 +334,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _syncingPlacement = true;
         try
         {
+            if (_isAudioOnly)
+            {
+                // Keep the companion video HWND hidden for audio-only tracks and keep playing even when MainWindow hides.
+                HideBackdropWindow();
+                TrySetPlaybackState(play: !_isPausedByHost && !_isPausedByAudioGate);
+                return;
+            }
+
             if (!ownerVisible)
             {
                 HideBackdropWindow();
@@ -363,6 +376,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     {
         _loadGeneration++;
         _isActive = false;
+        _isAudioOnly = false;
         _isPausedByHost = false;
         _isPausedByAudioGate = false;
         _lastObservedPosition = TimeSpan.Zero;
@@ -745,17 +759,27 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             IntPtr ownerHwnd = GetOwnerHwnd();
             bool ownerVisible = ownerHwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(ownerHwnd);
-            if (_isPausedByHost || _isPausedByAudioGate || !ownerVisible)
+            if (_isAudioOnly)
             {
-                TrySetPlaybackState(play: false);
+                if (_isPausedByHost || _isPausedByAudioGate)
+                {
+                    TrySetPlaybackState(play: false);
+                }
             }
+            else
+            {
+                if (_isPausedByHost || _isPausedByAudioGate || !ownerVisible)
+                {
+                    TrySetPlaybackState(play: false);
+                }
 
-            _videoVisual.Opacity = 1f;
-            var fadeIn = _compositor.CreateScalarKeyFrameAnimation();
-            fadeIn.Duration = TimeSpan.FromMilliseconds(250);
-            fadeIn.InsertKeyFrame(0f, 0f);
-            fadeIn.InsertKeyFrame(1f, 1f);
-            _videoVisual.StartAnimation("Opacity", fadeIn);
+                _videoVisual.Opacity = 1f;
+                var fadeIn = _compositor.CreateScalarKeyFrameAnimation();
+                fadeIn.Duration = TimeSpan.FromMilliseconds(250);
+                fadeIn.InsertKeyFrame(0f, 0f);
+                fadeIn.InsertKeyFrame(1f, 1f);
+                _videoVisual.StartAnimation("Opacity", fadeIn);
+            }
             LastNaturalWidth = naturalW;
             LastNaturalHeight = naturalH;
             LastDurationText = durText;

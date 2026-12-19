@@ -11,6 +11,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MetroHub.Core.Models;
@@ -55,13 +56,16 @@ public sealed record OnlineVideoResolution(
     bool RequiresLiveSegmentProxy = false,
     string? AudioCodec = null,
     double AudioBitrateKbps = 0,
-    long? AudioFileSizeBytes = null);
+    long? AudioFileSizeBytes = null,
+    bool IsAudioOnly = false,
+    bool IsPreview = false);
 
 public enum OnlineVideoSearchSource
 {
     YouTube,
     Twitch,
-    Kick
+    Kick,
+    SoundCloud
 }
 
 public sealed record OnlineVideoSearchResult(
@@ -72,7 +76,8 @@ public sealed record OnlineVideoSearchResult(
     string? Channel = null,
     bool IsLive = false,
     string? ViewCount = null,
-    string? UploadedAgo = null);
+    string? UploadedAgo = null,
+    bool IsAudioOnly = false);
 
 public readonly record struct OnlineVideoInfo(
     string Resolution,
@@ -352,13 +357,18 @@ public sealed class OnlineVideoResolver
     }
 
     private const int SearchFetchCount = 30;
+    private const int SoundCloudApiLimit = 100;
     internal const int SearchStreamFetchCount = 80;
     internal const int MaxSearchResults = 18;
     internal const int MaxSuggestions = 6;
     private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan SearchStreamTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SoundCloudApiTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ChannelLiveCheckTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan SuggestTimeout = TimeSpan.FromSeconds(3);
+    private static readonly Regex SoundCloudAssetRegex = new(@"https://a-v2\.sndcdn\.com/assets/[^""'\s]+\.js", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
+    private static readonly Regex SoundCloudClientIdRegex = new(@"client_id\s*:\s*""(?<id>[a-zA-Z0-9]{32})""", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
+    private static string? _soundCloudClientId;
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
 
     public static Task<IReadOnlyList<string>> GetYouTubeSuggestionsAsync(
@@ -524,7 +534,7 @@ public sealed class OnlineVideoResolver
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        string trimmedQuery = source == OnlineVideoSearchSource.YouTube
+        string trimmedQuery = IsKeywordSearchSource(source)
             ? SanitizeSearchQuery(query)
             : NormalizeChannelName(query);
         if (trimmedQuery.Length == 0)
@@ -541,6 +551,19 @@ public sealed class OnlineVideoResolver
         }
 
         string sourceName = FormatSearchSourceName(source);
+        if (source == OnlineVideoSearchSource.SoundCloud)
+        {
+            statusCallback?.Invoke($"Searching {sourceName}…");
+            var scSw = Stopwatch.StartNew();
+            IReadOnlyList<OnlineVideoSearchResult> tracks = await SearchSoundCloudApiAsync(trimmedQuery, ct).ConfigureAwait(false);
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  soundcloud api results={tracks.Count}  {scSw.ElapsedMilliseconds}ms");
+            foreach (OnlineVideoSearchResult track in tracks)
+            {
+                yield return track;
+            }
+            yield break;
+        }
+
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke($"Searching {sourceName}…");
 
@@ -655,7 +678,7 @@ public sealed class OnlineVideoResolver
                             throw new InvalidOperationException(BotBlockMessage);
                         }
                     }
-                    else if (yielded == 0 && !(source != OnlineVideoSearchSource.YouTube && IsChannelMissingOrOfflineError(stderr)))
+                    else if (yielded == 0 && !(IsChannelSearchSource(source) && IsChannelMissingOrOfflineError(stderr)))
                     {
                         string detail = FirstNonEmptyLine(stderr);
                         throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? DefaultSearchErrorMessage : detail);
@@ -825,10 +848,17 @@ public sealed class OnlineVideoResolver
         };
     }
 
+    internal static bool IsKeywordSearchSource(OnlineVideoSearchSource source) =>
+        source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.SoundCloud;
+
+    internal static bool IsChannelSearchSource(OnlineVideoSearchSource source) =>
+        source is OnlineVideoSearchSource.Twitch or OnlineVideoSearchSource.Kick;
+
     internal static string FormatSearchSourceName(OnlineVideoSearchSource source) => source switch
     {
         OnlineVideoSearchSource.Twitch => "Twitch",
         OnlineVideoSearchSource.Kick => "Kick",
+        OnlineVideoSearchSource.SoundCloud => "SoundCloud",
         _ => "YouTube"
     };
 
@@ -901,6 +931,235 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add($"{BuildChannelRootUrl(query, source)}/videos");
         return psi;
     }
+
+    private static async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchSoundCloudApiAsync(string query, CancellationToken ct)
+    {
+        string? clientId = await GetSoundCloudClientIdAsync(allowCache: true, ct).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(clientId))
+        {
+            throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+        }
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(SoundCloudApiTimeout);
+
+            string url = $"https://api-v2.soundcloud.com/search/tracks?q={Uri.EscapeDataString(query)}&client_id={Uri.EscapeDataString(clientId)}&limit={SoundCloudApiLimit}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+
+            using HttpResponseMessage response = await HttpHelper.Client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+
+            if (attempt == 0 && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                Volatile.Write(ref _soundCloudClientId, null);
+                clientId = await GetSoundCloudClientIdAsync(allowCache: false, ct).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(clientId))
+                {
+                    break;
+                }
+                continue;
+            }
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                throw new InvalidOperationException("SoundCloud is temporarily limiting searches. Try again in a moment.");
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+            }
+
+            string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            return ParseSoundCloudApiResultsJson(json);
+        }
+
+        throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+    }
+
+    private static async Task<string?> GetSoundCloudClientIdAsync(bool allowCache, CancellationToken ct)
+    {
+        if (allowCache)
+        {
+            if (Volatile.Read(ref _soundCloudClientId) is { Length: 32 } cached)
+            {
+                return cached;
+            }
+
+            string? ytDlpCached = TryReadYtDlpSoundCloudClientId();
+            if (ytDlpCached is not null)
+            {
+                Volatile.Write(ref _soundCloudClientId, ytDlpCached);
+                return ytDlpCached;
+            }
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SoundCloudApiTimeout);
+
+        try
+        {
+            using var pageReq = new HttpRequestMessage(HttpMethod.Get, "https://soundcloud.com");
+            pageReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+            using HttpResponseMessage pageResp = await HttpHelper.Client.SendAsync(pageReq, timeoutCts.Token).ConfigureAwait(false);
+            if (!pageResp.IsSuccessStatusCode) return null;
+
+            string html = await pageResp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            MatchCollection matches = SoundCloudAssetRegex.Matches(html);
+            for (int i = matches.Count - 1; i >= Math.Max(0, matches.Count - 4); i--)
+            {
+                using var jsResp = await HttpHelper.Client.GetAsync(matches[i].Value, timeoutCts.Token).ConfigureAwait(false);
+                if (!jsResp.IsSuccessStatusCode) continue;
+
+                string js = await jsResp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                Match cidMatch = SoundCloudClientIdRegex.Match(js);
+                if (cidMatch.Success)
+                {
+                    string cid = cidMatch.Groups["id"].Value;
+                    Volatile.Write(ref _soundCloudClientId, cid);
+                    return cid;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoResolver.GetSoundCloudClientIdAsync");
+        }
+
+        return null;
+    }
+
+    private static string? TryReadYtDlpSoundCloudClientId()
+    {
+        try
+        {
+            string cachePath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".cache", "yt-dlp", "soundcloud", "client_id.json");
+            if (!File.Exists(cachePath)) return null;
+
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(cachePath));
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("data", out JsonElement data) &&
+                data.ValueKind == JsonValueKind.String)
+            {
+                string? cid = data.GetString();
+                if (cid is { Length: 32 }) return cid;
+            }
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoResolver.TryReadYtDlpSoundCloudClientId");
+        }
+
+        return null;
+    }
+
+    internal static IReadOnlyList<OnlineVideoSearchResult> ParseSoundCloudApiResultsJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("collection", out JsonElement collection) ||
+                collection.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<OnlineVideoSearchResult>(collection.GetArrayLength());
+            var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (JsonElement item in collection.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+
+                // SoundCloud marks Go+ preview-only tracks with policy "SNIP" or duration < full_duration.
+                string? policy = GetJsonString(item, "policy");
+                double durationMs = GetJsonDouble(item, "duration");
+                double fullDurationMs = GetJsonDouble(item, "full_duration");
+                if (string.Equals(policy, "SNIP", StringComparison.OrdinalIgnoreCase) ||
+                    (fullDurationMs > 0 && durationMs > 0 && durationMs + 500 < fullDurationMs))
+                {
+                    continue;
+                }
+
+                long id = GetJsonLong(item, "id");
+                if (id <= 0) continue;
+
+                string trackUrl = $"https://api.soundcloud.com/tracks/{id}";
+                if (!seenUrls.Add(trackUrl)) continue;
+
+                string? rawTitle = GetJsonString(item, "title");
+                string? title = SanitizeTextOrNull(rawTitle);
+                if (title is null) continue;
+
+                string? duration = durationMs > 0 ? FormatDuration(durationMs / 1000.0) : null;
+                string? channel = null;
+                string? avatarUrl = null;
+                if (item.TryGetProperty("user", out JsonElement user) && user.ValueKind == JsonValueKind.Object)
+                {
+                    channel = SanitizeTextOrNull(GetJsonString(user, "username"));
+                    avatarUrl = GetJsonString(user, "avatar_url");
+                }
+
+                string? rawArt = GetJsonString(item, "artwork_url") ?? avatarUrl;
+                string? thumbnailUrl = UpgradeSoundCloudArtworkUrl(rawArt);
+                string? viewCount = FormatViewCount(GetJsonLong(item, "playback_count"));
+                string? uploadedAgo = TryFormatIsoRelativeAge(GetJsonString(item, "created_at"));
+
+                results.Add(new OnlineVideoSearchResult(
+                    trackUrl,
+                    title,
+                    thumbnailUrl,
+                    duration,
+                    channel,
+                    IsLive: false,
+                    viewCount,
+                    uploadedAgo,
+                    IsAudioOnly: true));
+            }
+
+            return results;
+        }
+    }
+
+    private static string? UpgradeSoundCloudArtworkUrl(string? url)
+    {
+        if (!TryParseHttpUri(NormalizeThumbnailUrl(url), out string validUrl, out _))
+        {
+            return null;
+        }
+
+        return validUrl.Replace("-large.", "-t500x500.", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? TryFormatIsoRelativeAge(string? isoTimestamp) =>
+        DateTimeOffset.TryParse(isoTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset dto)
+            ? FormatRelativeAge(dto.ToUnixTimeSeconds())
+            : null;
 
     internal static OnlineVideoSearchResult? ParseSearchResultLine(
         string? jsonLine,
@@ -1036,7 +1295,7 @@ public sealed class OnlineVideoResolver
             : GetJsonString(entry, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(entry, "duration"));
         string? rawChannel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
                              GetJsonString(entry, "uploader", normalizeNaNone: true) ??
-                             (source != OnlineVideoSearchSource.YouTube ? GetJsonString(entry, "playlist_id", normalizeNaNone: true) : null);
+                             (IsChannelSearchSource(source) ? GetJsonString(entry, "playlist_id", normalizeNaNone: true) : null);
         string? channel = SanitizeTextOrNull(rawChannel);
         string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId, source);
         string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
@@ -2056,10 +2315,39 @@ public sealed class OnlineVideoResolver
         string? SplitAudioCodec,
         double SplitAudioBitrateKbps,
         long? SplitAudioFileSizeBytes,
-        IReadOnlyList<ResolvedVideoQuality> Qualities)
+        IReadOnlyList<ResolvedVideoQuality> Qualities,
+        bool IsAudioOnly = false,
+        bool IsPreview = false)
     {
         public OnlineVideoResolution ToResolution(int normalizedMaxHeight)
         {
+            if (IsAudioOnly)
+            {
+                return new OnlineVideoResolution(
+                    AudioStreamUrl ?? string.Empty,
+                    Title,
+                    IsDirect: false,
+                    StreamMeta: SplitAudioMeta,
+                    ThumbnailUrl,
+                    Duration,
+                    Channel,
+                    IsLive: false,
+                    AudioStreamUrl: null,
+                    Qualities: [],
+                    HttpHeaders: AudioHttpHeaders,
+                    FileExtension: AudioFileExtension,
+                    AudioHttpHeaders: null,
+                    AudioFileExtension: null,
+                    AudioMeta: SplitAudioMeta,
+                    VideoSummary: null,
+                    RequiresLiveSegmentProxy: false,
+                    AudioCodec: SplitAudioCodec,
+                    AudioBitrateKbps: SplitAudioBitrateKbps,
+                    AudioFileSizeBytes: SplitAudioFileSizeBytes,
+                    IsAudioOnly: true,
+                    IsPreview: IsPreview);
+            }
+
             ResolvedVideoQuality selected = Qualities[^1];
             foreach (ResolvedVideoQuality q in Qualities)
             {
@@ -2152,9 +2440,13 @@ public sealed class OnlineVideoResolver
                 title = string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle;
             }
             string? thumbnailUrl = GetJsonString(root, "thumbnail", normalizeNaNone: true);
-            string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(root, "duration"));
+            double durationSeconds = GetJsonDouble(root, "duration");
+            string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(durationSeconds);
             string? channel = SanitizeTextOrNull(GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true));
             bool isLive = GetJsonBool(root, "is_live");
+            string? extractor = GetJsonString(root, "extractor", normalizeNaNone: true);
+            string? webpageUrl = GetJsonString(root, "webpage_url", normalizeNaNone: true);
+            bool isSoundCloud = IsSoundCloudSource(extractor, webpageUrl);
 
             IReadOnlyDictionary<string, string>? rootHeaders = ReadSanitizedHeaders(root, baseHeaders: null);
 
@@ -2166,6 +2458,7 @@ public sealed class OnlineVideoResolver
             int bestAudioRank = -1;
             double bestAudioBitrate = -1;
             long? bestAudioFileSizeBytes = null;
+            bool bestAudioIsPreview = false;
 
             bool hasFormats = root.TryGetProperty("formats", out JsonElement formatsProp) &&
                               formatsProp.ValueKind == JsonValueKind.Array &&
@@ -2189,7 +2482,8 @@ public sealed class OnlineVideoResolver
                             ref bestAudioHeaders,
                             ref bestAudioRank,
                             ref bestAudioBitrate,
-                            ref bestAudioFileSizeBytes);
+                            ref bestAudioFileSizeBytes,
+                            ref bestAudioIsPreview);
                     }
                 }
             }
@@ -2207,12 +2501,35 @@ public sealed class OnlineVideoResolver
                     ref bestAudioHeaders,
                     ref bestAudioRank,
                     ref bestAudioBitrate,
-                    ref bestAudioFileSizeBytes);
+                    ref bestAudioFileSizeBytes,
+                    ref bestAudioIsPreview);
             }
 
             if (videoCandidates.Count == 0)
             {
-                return null;
+                if (!isSoundCloud || bestAudioUrl is null)
+                {
+                    return null;
+                }
+
+                string? audioMeta = FormatSplitAudioMeta(bestAudioExt, bestAudioCodec, bestAudioBitrate);
+                bool isPreview = bestAudioIsPreview || durationSeconds is > 0 and <= 30.5;
+                return new ParsedVideoPackage(
+                    title,
+                    thumbnailUrl,
+                    duration,
+                    channel,
+                    IsLive: false,
+                    bestAudioUrl,
+                    bestAudioHeaders,
+                    bestAudioExt,
+                    audioMeta,
+                    bestAudioCodec,
+                    bestAudioBitrate > 0 ? bestAudioBitrate : 0,
+                    bestAudioFileSizeBytes,
+                    Qualities: [],
+                    IsAudioOnly: true,
+                    IsPreview: isPreview);
             }
 
             if (HasAnySdr(videoCandidates))
@@ -2328,7 +2645,8 @@ public sealed class OnlineVideoResolver
         ref IReadOnlyDictionary<string, string>? bestAudioHeaders,
         ref int bestAudioRank,
         ref double bestAudioBitrate,
-        ref long? bestAudioFileSizeBytes)
+        ref long? bestAudioFileSizeBytes,
+        ref bool bestAudioIsPreview)
     {
         if (!TryParseHttpUri(GetJsonString(el, "url"), out string validUrl, out Uri? formatUri))
         {
@@ -2382,7 +2700,15 @@ public sealed class OnlineVideoResolver
                 }
                 double abr = GetJsonDouble(el, "abr");
                 double audioBitrate = abr > 0 ? abr : GetJsonDouble(el, "tbr");
-                if (audioRank > bestAudioRank || (audioRank == bestAudioRank && audioBitrate > bestAudioBitrate))
+                string? formatId = GetJsonString(el, "format_id");
+                bool isPreviewFormat = (formatId is not null && formatId.Contains("_preview", StringComparison.OrdinalIgnoreCase)) ||
+                                       validUrl.Contains("/preview/", StringComparison.OrdinalIgnoreCase);
+
+                bool better = bestAudioUrl is null ||
+                              (bestAudioIsPreview && !isPreviewFormat) ||
+                              (bestAudioIsPreview == isPreviewFormat &&
+                               (audioRank > bestAudioRank || (audioRank == bestAudioRank && audioBitrate > bestAudioBitrate)));
+                if (better)
                 {
                     bestAudioRank = audioRank;
                     bestAudioBitrate = audioBitrate;
@@ -2391,6 +2717,7 @@ public sealed class OnlineVideoResolver
                     bestAudioCodec = acodec;
                     bestAudioHeaders = topLevelFallback ? rootHeaders : ReadSanitizedHeaders(el, rootHeaders);
                     bestAudioFileSizeBytes = ReadFileSizeBytes(el);
+                    bestAudioIsPreview = isPreviewFormat;
                 }
             }
             return;
@@ -2482,6 +2809,10 @@ public sealed class OnlineVideoResolver
 
         return merged.Count > 0 ? merged.AsReadOnly() : null;
     }
+
+    internal static bool IsSoundCloudSource(string? extractor, string? url) =>
+        (extractor is not null && extractor.StartsWith("soundcloud", StringComparison.OrdinalIgnoreCase)) ||
+        (url is not null && url.Contains("soundcloud.com", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsSupportedProtocol(string protocol) =>
         string.IsNullOrEmpty(protocol) ||
@@ -2713,6 +3044,25 @@ public sealed class OnlineVideoResolver
         double bufferingProgress,
         bool isLive)
     {
+        if (resolution?.IsAudioOnly == true)
+        {
+            string audioOnlyCodec = FormatFriendlyCodec(
+                resolution.AudioCodec ?? ExtractStreamMetaToken(resolution.StreamMeta, "acodec"));
+            string audioOnlyRate = resolution.AudioBitrateKbps > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{Math.Round(resolution.AudioBitrateKbps):N0} kbps")
+                : "—";
+            int audioPct = (int)Math.Clamp(Math.Round(bufferingProgress * 100.0), 0.0, 100.0);
+            string audioBuffer = isBuffering
+                ? string.Create(CultureInfo.InvariantCulture, $"Buffering · {audioPct}%")
+                : (isPaused
+                    ? string.Create(CultureInfo.InvariantCulture, $"Paused · {audioPct}%")
+                    : (isActive ? string.Create(CultureInfo.InvariantCulture, $"Playing · {audioPct}%") : "Idle"));
+            string audioSize = resolution.AudioFileSizeBytes is > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{resolution.AudioFileSizeBytes.Value / (1024.0 * 1024.0):0.0} MB")
+                : "—";
+            return new OnlineVideoInfo("—", audioOnlyCodec, audioOnlyRate, audioBuffer, "—", audioSize);
+        }
+
         ResolvedVideoQuality? activeQuality = null;
         if (resolution?.Qualities is { Count: > 0 } qualities)
         {

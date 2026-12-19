@@ -435,7 +435,7 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoResolutionLabel" Grid.Row="0" Grid.Column="0" Text="Resolution" Style="{StaticResource InfoLabelStyle}" />
                             <TextBlock x:Name="InfoResolutionText" Grid.Row="0" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Codecs" Style="{StaticResource InfoLabelStyle}" />
@@ -447,7 +447,7 @@
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="Buffer" Style="{StaticResource InfoLabelStyle}" />
                             <TextBlock x:Name="InfoBufferText" Grid.Row="3" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
 
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Range" Style="{StaticResource InfoLabelStyle}" />
+                            <TextBlock x:Name="InfoRangeLabel" Grid.Row="4" Grid.Column="0" Text="Range" Style="{StaticResource InfoLabelStyle}" />
                             <TextBlock x:Name="InfoRangeText" Grid.Row="4" Grid.Column="2" Text="—" Style="{StaticResource InfoValueStyle}" />
 
                             <TextBlock Grid.Row="5" Grid.Column="0" Text="Size" Style="{StaticResource InfoLabelStyle}" />

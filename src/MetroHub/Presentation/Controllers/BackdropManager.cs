@@ -31,7 +31,8 @@ public readonly record struct OnlineVideoPlaybackState(
     IReadOnlyList<ResolvedVideoQuality> AvailableQualities,
     int ActiveQualityHeight,
     bool IsBuffering = false,
-    bool IsBehindLive = false)
+    bool IsBehindLive = false,
+    bool IsAudioOnly = false)
 {
     public OnlineVideoPlaybackState(
         bool isActive,
@@ -44,7 +45,7 @@ public readonly record struct OnlineVideoPlaybackState(
         bool isLive,
         bool canGoPrevious,
         bool canGoNext)
-        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0, false, false)
+        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0, false, false, false)
     {
     }
 }
@@ -120,6 +121,7 @@ public sealed class BackdropManager : IDisposable
     private bool _currentVideoIsLive;
     private bool _isLiveBehind;
     private bool _isLiveResyncing;
+    private bool _currentIsAudioOnly;
     private bool _isVideoPaused;
     private bool _isVideoPausedByUser;
     private bool _isDriftHeartbeatSubscribed;
@@ -384,7 +386,8 @@ public sealed class BackdropManager : IDisposable
             _currentVideoQualities,
             _activeQualityHeight,
             isBuffering,
-            isLive && (_isLiveBehind || _isVideoPausedByUser));
+            isLive && (_isLiveBehind || _isVideoPausedByUser),
+            _currentIsAudioOnly);
     }
 
     public OnlineVideoInfo GetOnlineVideoInfo()
@@ -892,6 +895,7 @@ public sealed class BackdropManager : IDisposable
     {
         _currentAudioStreamUrl = null;
         _currentVideoIsLive = false;
+        _currentIsAudioOnly = false;
         _isLiveBehind = false;
         _isVideoPaused = false;
         _isVideoPausedByUser = false;
@@ -909,6 +913,12 @@ public sealed class BackdropManager : IDisposable
 
     public void PauseVideo(bool hideBackdropWindow = true)
     {
+        // Audio-only tracks keep playing in the background when MetroHub hides.
+        if (_currentIsAudioOnly && !_isVideoPausedByUser)
+        {
+            return;
+        }
+
         if (_currentVideoIsLive && HasActiveVideoPlayback)
         {
             _isLiveBehind = true;
@@ -1218,8 +1228,11 @@ public sealed class BackdropManager : IDisposable
                     _currentVideoQualities = resolved.Qualities ?? [];
                     _activeQualityHeight = ResolveActiveQualityHeight(resolved);
                     _currentOnlineResolution = resolved;
+                    _currentIsAudioOnly = resolved.IsAudioOnly;
                     string site = VideoWallpaperLog.FormatSourceLabel(settings.OnlineVideoUrl).Split(' ')[0];
-                    string tag = resolved.IsLive ? "Live" : BackdropCatalog.FormatOnlineVideoQualityLabel(_activeQualityHeight);
+                    string tag = resolved.IsAudioOnly
+                        ? "Audio"
+                        : (resolved.IsLive ? "Live" : BackdropCatalog.FormatOnlineVideoQualityLabel(_activeQualityHeight));
                     _pendingVideoLog = ($"Playing ({tag} · {site})", settings.OnlineVideoUrl, resolved, false, resolveElapsedMs);
                     videoSource = resolved.StreamUrl;
                     videoIsLive = resolved.IsLive;
@@ -1229,6 +1242,11 @@ public sealed class BackdropManager : IDisposable
                     videoFileExtension = resolved.FileExtension;
                     audioHeaders = resolved.AudioHttpHeaders;
                     audioFileExtension = resolved.AudioFileExtension;
+                    if (resolved.IsAudioOnly)
+                    {
+                        LoadAudioCoverWallpaperAsync(resolved.ThumbnailUrl, settings.WallpaperDimOpacity, currentGen, ct)
+                            .FireAndForget("BackdropManager.LoadAudioCoverWallpaper");
+                    }
                 }
                 else
                 {
@@ -1910,7 +1928,7 @@ public sealed class BackdropManager : IDisposable
         _compositionVideoHost.SetVolume(muteVideoPlayer ? 0.0 : _onlineVideoVolume);
         _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
         bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
-        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive))
+        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive, _currentIsAudioOnly))
         {
             _compositionVideoHost.SetAudioBufferingHold(false);
             return false;
@@ -1918,7 +1936,7 @@ public sealed class BackdropManager : IDisposable
 
         _currentLoadedWallpaperPath = imagePath;
         StopWpfWallpaperVideoElement();
-        if (!keepLoadingShader)
+        if (!keepLoadingShader && !_currentIsAudioOnly)
         {
             ClearStaticWallpaperImage();
             ResetCustomWallpaperHost();
@@ -2469,6 +2487,21 @@ public sealed class BackdropManager : IDisposable
     {
         if (_shaderDriver.ActiveEffect is not { ShaderName: "VideoLoading" } || _customWallpaperHost == null) return;
 
+        if (_currentIsAudioOnly)
+        {
+            // Keep CustomWallpaperHost visible for audio-only tracks so the album-art wallpaper stays shown.
+            DetachShader();
+            if (_shaderHost != null)
+            {
+                _shaderHost.Effect = null;
+                _shaderHost.Visibility = Visibility.Collapsed;
+            }
+            ResetCustomWallpaperHost();
+            _customWallpaperHost.Visibility = Visibility.Visible;
+            UpdateWallpaperParallax();
+            return;
+        }
+
         int gen = _wallpaperLoadGeneration;
         var anim = new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(250));
         anim.Completed += (_, _) =>
@@ -2481,7 +2514,10 @@ public sealed class BackdropManager : IDisposable
                 _shaderHost.Visibility = Visibility.Collapsed;
             }
             ResetCustomWallpaperHost();
-            _customWallpaperHost.Visibility = Visibility.Collapsed;
+            if (!_currentIsAudioOnly)
+            {
+                _customWallpaperHost.Visibility = Visibility.Collapsed;
+            }
         };
         _customWallpaperHost.BeginAnimation(UIElement.OpacityProperty, anim);
     }
@@ -2752,6 +2788,80 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
+    private async Task LoadAudioCoverWallpaperAsync(string? thumbnailUrl, double dimOpacity, int generation, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(thumbnailUrl)) return;
+
+        BitmapImage? cover = await OnlineVideoThumbnailCache
+            .GetInMemoryAsync(thumbnailUrl, decodeWidth: 800, ct)
+            .ConfigureAwait(true);
+        if (cover == null || _wallpaperImage == null || ct.IsCancellationRequested || generation != _wallpaperLoadGeneration || !_currentIsAudioOnly)
+        {
+            return;
+        }
+
+        double w = _window.ActualWidth > 0 ? _window.ActualWidth : SystemParameters.PrimaryScreenWidth;
+        double h = _window.ActualHeight > 0 ? _window.ActualHeight : SystemParameters.PrimaryScreenHeight;
+        _wallpaperImage.Effect = null;
+        _wallpaperImage.Source = ComposeAlbumArtWallpaper(cover, w, h);
+        _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
+        _wallpaperImage.Opacity = 1.0;
+        _wallpaperImage.Visibility = Visibility.Visible;
+        ApplyScrim(dimOpacity);
+        if (_customWallpaperHost != null)
+        {
+            _customWallpaperHost.Visibility = Visibility.Visible;
+        }
+        UpdateWallpaperParallax();
+        FadeOutVideoLoadingShader();
+    }
+
+    private static readonly SolidColorBrush AudioCoverVignetteBrush = CreateFrozenBrush(Color.FromArgb(0x55, 0, 0, 0));
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    internal static DrawingImage ComposeAlbumArtWallpaper(BitmapSource cover, double width, double height)
+    {
+        double w = Math.Max(320, width);
+        double h = Math.Max(200, height);
+        var bounds = new Rect(0, 0, w, h);
+
+        // Downscale to ~24px wide so Linear interpolation produces a smooth blur with zero GPU shader cost.
+        double downScale = 24.0 / Math.Max(1.0, cover.PixelWidth);
+        var blurredBg = new TransformedBitmap(cover, new ScaleTransform(downScale, downScale));
+        blurredBg.Freeze();
+
+        double imgRatio = cover.PixelWidth / Math.Max(1.0, (double)cover.PixelHeight);
+        double viewRatio = w / h;
+        double fillW = imgRatio > viewRatio ? h * imgRatio : w;
+        double fillH = imgRatio > viewRatio ? h : w / imgRatio;
+        var fillRect = new Rect((w - fillW) * 0.5, (h - fillH) * 0.5, fillW, fillH);
+
+        double coverSize = Math.Min(w, h) * 0.54;
+        var coverRect = new Rect((w - coverSize) * 0.5, (h - coverSize) * 0.5, coverSize, coverSize);
+
+        var group = new DrawingGroup
+        {
+            ClipGeometry = new RectangleGeometry(bounds)
+        };
+        using (DrawingContext dc = group.Open())
+        {
+            dc.DrawImage(blurredBg, fillRect);
+            dc.DrawRectangle(AudioCoverVignetteBrush, null, bounds);
+            dc.DrawImage(cover, coverRect);
+        }
+
+        group.Freeze();
+        var image = new DrawingImage(group);
+        image.Freeze();
+        return image;
+    }
+
     internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
     {
         string trimmedUrl = rawUrl.Trim();
@@ -2776,7 +2886,8 @@ public sealed class BackdropManager : IDisposable
                     ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
                     Duration = resolvedDuration ?? item.Duration,
                     Channel = resolvedChannel ?? item.Channel,
-                    IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null)
+                    IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null),
+                    IsAudioOnly = resolved.IsAudioOnly || item.IsAudioOnly
                 };
 
                 if (!Equals(item, updated))
@@ -2794,7 +2905,8 @@ public sealed class BackdropManager : IDisposable
             resolvedThumb,
             resolvedDuration,
             resolvedChannel,
-            resolved.IsLive));
+            resolved.IsLive,
+            resolved.IsAudioOnly));
         SettingsService.Instance.Save();
     }
 
