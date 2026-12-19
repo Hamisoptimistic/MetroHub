@@ -1058,6 +1058,114 @@ public class OnlineVideoDialogViewModelTests
         }
     }
 
+    [Fact]
+    public async Task SearchAsync_StreamedResults_RevealsFirst16Immediately_LoadsThumbsLazily_AndPagesBuffer()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [];
+            var gateAfterFirstBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestedThumbs = new List<string>();
+            var thumbsGate = new object();
+
+            async IAsyncEnumerable<OnlineVideoSearchResult> FakeStream(
+                string _,
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                for (int i = 0; i < 35; i++)
+                {
+                    if (i == 16)
+                    {
+                        await gateAfterFirstBatch.Task.WaitAsync(ct);
+                    }
+
+                    yield return new OnlineVideoSearchResult(
+                        $"https://www.youtube.com/watch?v=v{i}",
+                        $"Video {i}",
+                        $"https://i.ytimg.com/vi/v{i}/mqdefault.jpg",
+                        "5:00",
+                        "TestChannel");
+                }
+            }
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                youtubeSearcher: null,
+                searchThumbnailLoader: (thumbUrl, _) =>
+                {
+                    if (thumbUrl is not null)
+                    {
+                        lock (thumbsGate) requestedThumbs.Add(thumbUrl);
+                    }
+                    return Task.FromResult<BitmapImage?>(null);
+                },
+                youtubeStreamSearcher: FakeStream);
+
+            vm.InputUrl = "ambient rain";
+            Task searchTask = vm.SearchAsync();
+
+            // Wait until first 16 are revealed while items 16..34 are still blocked on the stream gate.
+            for (int i = 0; i < 50 && vm.IsSearching; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            Assert.False(vm.IsSearching);
+            Assert.Equal(16, vm.SearchResults.Count);
+
+            for (int i = 0; i < 50; i++)
+            {
+                lock (thumbsGate)
+                {
+                    if (requestedThumbs.Count == 16) break;
+                }
+                await Task.Delay(10);
+            }
+
+            lock (thumbsGate) Assert.Equal(16, requestedThumbs.Count);
+
+            // Release the rest of the stream: items 16..34 stay buffered until scroll requests them.
+            gateAfterFirstBatch.SetResult();
+            await searchTask;
+
+            Assert.Equal(16, vm.SearchResults.Count);
+            lock (thumbsGate) Assert.Equal(16, requestedThumbs.Count);
+
+            // Page 2: next 16 revealed and thumbnails requested only for them.
+            Assert.Equal(16, vm.LoadMoreSearchResults());
+            Assert.Equal(32, vm.SearchResults.Count);
+            for (int i = 0; i < 50; i++)
+            {
+                lock (thumbsGate)
+                {
+                    if (requestedThumbs.Count == 32) break;
+                }
+                await Task.Delay(10);
+            }
+            lock (thumbsGate) Assert.Equal(32, requestedThumbs.Count);
+
+            // Page 3: final 3 revealed; subsequent calls return 0.
+            Assert.Equal(3, vm.LoadMoreSearchResults());
+            Assert.Equal(35, vm.SearchResults.Count);
+            Assert.Equal(0, vm.LoadMoreSearchResults());
+
+            // Clear drops buffered and visible search items cleanly.
+            vm.ClearSearchResults();
+            Assert.Empty(vm.SearchResults);
+            Assert.Equal(0, vm.LoadMoreSearchResults());
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };

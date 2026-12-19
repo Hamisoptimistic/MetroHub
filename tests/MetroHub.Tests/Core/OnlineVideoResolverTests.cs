@@ -1653,4 +1653,39 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Empty(OnlineVideoResolver.ParseSuggestionsJson("not json"));
         Assert.Empty(OnlineVideoResolver.ParseSuggestionsJson("[\"only query\"]"));
     }
+
+    [Fact]
+    public void BuildSearchStartInfo_StreamMode_UsesDumpJsonAndFetchCount()
+    {
+        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo("tokyo rain", fetchCount: 80, streamJsonLines: true);
+        Assert.Contains("--dump-json", psi.ArgumentList);
+        Assert.DoesNotContain("--dump-single-json", psi.ArgumentList);
+        Assert.Contains("--flat-playlist", psi.ArgumentList);
+        Assert.Equal("ytsearch80:tokyo rain", psi.ArgumentList[^1]);
+    }
+
+    [Fact]
+    public void ParseSearchResultLine_FiltersJunkDedupesAndHandlesInvalidLines()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine("", seen));
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine("not json", seen));
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine("""{"_type":"url","ie_key":"Youtube","id":"p1","title":"[Private video]"}""", seen));
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine("""{"_type":"url","ie_key":"Youtube","id":"u1","title":"Soon","live_status":"is_upcoming"}""", seen));
+
+        OnlineVideoSearchResult? first = OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url","ie_key":"Youtube","id":"abc123","title":"Rain Walk","duration":95,"channel":"Walks"}""",
+            seen);
+        Assert.NotNull(first);
+        Assert.Equal("https://www.youtube.com/watch?v=abc123", first.Url);
+        Assert.Equal("Rain Walk", first.Title);
+        Assert.Equal("1:35", first.Duration);
+        Assert.Equal("Walks", first.Channel);
+
+        // Duplicate URL must be skipped across streamed lines.
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url","ie_key":"Youtube","id":"abc123","title":"Rain Walk Dup"}""",
+            seen));
+    }
 }

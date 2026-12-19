@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using MetroHub.Core.Services;
 
@@ -55,6 +56,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private void OnSearchClick(object sender, RoutedEventArgs e)
     {
+        GridScrollViewer.ScrollToTop();
         _viewModel.SearchAsync().FireAndForget("OnlineVideoDialog.SearchClick");
     }
 
@@ -76,6 +78,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
                 break;
             case Key.Enter:
                 e.Handled = true;
+                GridScrollViewer.ScrollToTop();
                 _viewModel.AcceptSuggestionAsync().FireAndForget("OnlineVideoDialog.SearchEnter");
                 break;
         }
@@ -91,6 +94,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         if (sender is FrameworkElement { DataContext: SearchSuggestionItem item })
         {
             e.Handled = true;
+            GridScrollViewer.ScrollToTop();
             _viewModel.AcceptSuggestionAsync(item.Text).FireAndForget("OnlineVideoDialog.AcceptSuggestion");
         }
     }
@@ -107,8 +111,22 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private void OnClearSearchClick(object sender, RoutedEventArgs e)
     {
+        GridScrollViewer.ScrollToTop();
         _viewModel.InputUrl = string.Empty;
         _viewModel.ClearSearchResults();
+    }
+
+    private void OnGridScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange <= 0 || e.ExtentHeight <= e.ViewportHeight)
+        {
+            return;
+        }
+
+        if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 300)
+        {
+            _viewModel.LoadMoreSearchResults();
+        }
     }
 
     private void OnHistoryCardClick(object sender, MouseButtonEventArgs e)

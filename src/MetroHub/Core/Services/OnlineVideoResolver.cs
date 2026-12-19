@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -344,9 +345,11 @@ public sealed class OnlineVideoResolver
     }
 
     private const int SearchFetchCount = 30;
+    internal const int SearchStreamFetchCount = 80;
     internal const int MaxSearchResults = 18;
     internal const int MaxSuggestions = 6;
     private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SearchStreamTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SuggestTimeout = TimeSpan.FromSeconds(3);
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
 
@@ -506,6 +509,158 @@ public sealed class OnlineVideoResolver
         return results;
     }
 
+    public async IAsyncEnumerable<OnlineVideoSearchResult> SearchYouTubeStreamAsync(
+        string query,
+        Action<string>? statusCallback = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        string trimmedQuery = SanitizeSearchQuery(query);
+        if (trimmedQuery.Length == 0)
+        {
+            yield break;
+        }
+
+        int rid = VideoWallpaperLog.NextId();
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
+        {
+            VideoWallpaperLog.Warn("Search", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
+            throw new InvalidOperationException(BotBlockMessage);
+        }
+
+        await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
+        statusCallback?.Invoke("Searching YouTube…");
+
+        var sw = Stopwatch.StartNew();
+        ProcessStartInfo psi = BuildSearchStartInfo(trimmedQuery, SearchStreamFetchCount, streamJsonLines: true);
+        using Process process = await Task.Run(() => Process.Start(psi), ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Failed to start yt-dlp process.");
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SearchStreamTimeout);
+
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int yielded = 0;
+        bool completedNormally = false;
+
+        try
+        {
+            while (yielded < SearchStreamFetchCount)
+            {
+                string? line;
+                Exception? readError = null;
+                try
+                {
+                    line = await process.StandardOutput.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    KillProcessTree(process);
+                    if (ct.IsCancellationRequested)
+                    {
+                        VideoWallpaperLog.Info("Search", "Cancel", $"r{rid}  stream cancelled after {yielded} items, {sw.ElapsedMilliseconds}ms");
+                        throw;
+                    }
+
+                    // If we already streamed usable results before timeout, stop cleanly instead of discarding them.
+                    if (yielded > 0)
+                    {
+                        VideoWallpaperLog.Warn("Search", "Timeout", $"r{rid}  stream timed out after {yielded} items, {sw.ElapsedMilliseconds}ms");
+                        break;
+                    }
+
+                    readError = new TimeoutException("Online video resolution timed out.", ex);
+                    line = null;
+                }
+
+                if (readError is not null)
+                {
+                    throw readError;
+                }
+
+                if (line is null)
+                {
+                    completedNormally = true;
+                    break;
+                }
+
+                OnlineVideoSearchResult? item = ParseSearchResultLine(line, seenUrls);
+                if (item is null)
+                {
+                    continue;
+                }
+
+                yielded++;
+                yield return item;
+            }
+
+            if (completedNormally)
+            {
+                try
+                {
+                    await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    KillProcessTree(process);
+                    if (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+
+                    if (yielded == 0)
+                    {
+                        throw new TimeoutException("Online video resolution timed out.", ex);
+                    }
+                }
+
+                string stderr = Safe.Try(
+                    () => stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty,
+                    fallback: string.Empty,
+                    "OnlineVideoResolver.ReadSearchStreamStderr");
+                if (stderr.Length == 0 && !stderrTask.IsCompleted)
+                {
+                    try
+                    {
+                        stderr = await stderrTask.ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        stderr = string.Empty;
+                    }
+                }
+
+                if (process.ExitCode != 0)
+                {
+                    string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
+                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchYouTubeStreamAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={process.ExitCode}  yielded={yielded}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
+                    if (IsBotCheckError(stderr))
+                    {
+                        Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
+                        if (yielded == 0)
+                        {
+                            throw new InvalidOperationException(BotBlockMessage);
+                        }
+                    }
+                    else if (yielded == 0)
+                    {
+                        string detail = FirstNonEmptyLine(stderr);
+                        throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? DefaultSearchErrorMessage : detail);
+                    }
+                }
+            }
+
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  stream results={yielded}  {sw.ElapsedMilliseconds}ms");
+        }
+        finally
+        {
+            if (Safe.Try(() => !process.HasExited, fallback: false, "OnlineVideoResolver.StreamHasExited"))
+            {
+                KillProcessTree(process);
+            }
+        }
+    }
+
     internal static string SanitizeSearchQuery(string? query)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -573,7 +728,7 @@ public sealed class OnlineVideoResolver
         return false;
     }
 
-    internal static ProcessStartInfo BuildSearchStartInfo(string query, int fetchCount = SearchFetchCount)
+    internal static ProcessStartInfo BuildSearchStartInfo(string query, int fetchCount = SearchFetchCount, bool streamJsonLines = false)
     {
         string sanitized = SanitizeSearchQuery(query);
         var psi = new ProcessStartInfo
@@ -594,10 +749,35 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("youtubetab:approximate_date");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
-        psi.ArgumentList.Add("--dump-single-json");
+        psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
         psi.ArgumentList.Add("--");
         psi.ArgumentList.Add($"ytsearch{fetchCount}:{sanitized}");
         return psi;
+    }
+
+    internal static OnlineVideoSearchResult? ParseSearchResultLine(string? jsonLine, HashSet<string> seenUrls)
+    {
+        if (string.IsNullOrWhiteSpace(jsonLine))
+        {
+            return null;
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(jsonLine);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        using (doc)
+        {
+            return TryParseSearchEntry(doc.RootElement, seenUrls, out OnlineVideoSearchResult? result)
+                ? result
+                : null;
+        }
     }
 
     internal static IReadOnlyList<OnlineVideoSearchResult> ParseSearchResultsJson(string? json, int maxResults = MaxSearchResults)
@@ -636,69 +816,82 @@ public sealed class OnlineVideoResolver
                     break;
                 }
 
-                if (entry.ValueKind != JsonValueKind.Object)
+                if (TryParseSearchEntry(entry, seenUrls, out OnlineVideoSearchResult? result) && result is not null)
                 {
-                    continue;
+                    results.Add(result);
                 }
-
-                string? entryType = GetJsonString(entry, "_type");
-                if (entryType is not null &&
-                    !string.Equals(entryType, "url", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(entryType, "video", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                string? ieKey = GetJsonString(entry, "ie_key");
-                if (ieKey is not null && !string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                string? rawTitle = GetJsonString(entry, "title", normalizeNaNone: true);
-                if (string.IsNullOrWhiteSpace(rawTitle) ||
-                    string.Equals(rawTitle, "[Private video]", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(rawTitle, "[Deleted video]", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                string? liveStatus = GetJsonString(entry, "live_status", normalizeNaNone: true);
-                if (string.Equals(liveStatus, "is_upcoming", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                string? videoUrl = ResolveSearchEntryUrl(entry, out string? videoId);
-                if (videoUrl is null || !seenUrls.Add(videoUrl))
-                {
-                    continue;
-                }
-
-                string title = SanitizeTitle(rawTitle);
-                if (string.IsNullOrWhiteSpace(title))
-                {
-                    continue;
-                }
-
-                bool isLive = GetJsonBool(entry, "is_live") ||
-                              string.Equals(liveStatus, "is_live", StringComparison.OrdinalIgnoreCase);
-                string? duration = isLive
-                    ? null
-                    : GetJsonString(entry, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(entry, "duration"));
-                string? rawChannel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
-                                     GetJsonString(entry, "uploader", normalizeNaNone: true);
-                string? channel = SanitizeTextOrNull(rawChannel);
-                string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId);
-                string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
-                string? uploadedAgo = isLive ? null : FormatRelativeAge(GetJsonDouble(entry, "timestamp"));
-
-                results.Add(new OnlineVideoSearchResult(videoUrl, title, thumbnailUrl, duration, channel, isLive, viewCount, uploadedAgo));
             }
 
             return results;
         }
     }
+
+    private static bool TryParseSearchEntry(JsonElement entry, HashSet<string> seenUrls, out OnlineVideoSearchResult? result)
+    {
+        result = null;
+        if (entry.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        string? entryType = GetJsonString(entry, "_type");
+        if (entryType is not null &&
+            !string.Equals(entryType, "url", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(entryType, "video", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string? ieKey = GetJsonString(entry, "ie_key");
+        if (ieKey is not null && !string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string? rawTitle = GetJsonString(entry, "title", normalizeNaNone: true);
+        if (string.IsNullOrWhiteSpace(rawTitle) ||
+            string.Equals(rawTitle, "[Private video]", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(rawTitle, "[Deleted video]", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string? liveStatus = GetJsonString(entry, "live_status", normalizeNaNone: true);
+        if (string.Equals(liveStatus, "is_upcoming", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string? videoUrl = ResolveSearchEntryUrl(entry, out string? videoId);
+        if (videoUrl is null || !seenUrls.Add(videoUrl))
+        {
+            return false;
+        }
+
+        string title = SanitizeTitle(rawTitle);
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return false;
+        }
+
+        bool isLive = GetJsonBool(entry, "is_live") ||
+                      string.Equals(liveStatus, "is_live", StringComparison.OrdinalIgnoreCase);
+        string? duration = isLive
+            ? null
+            : GetJsonString(entry, "duration_string", normalizeNaNone: true) ?? FormatDuration(GetJsonDouble(entry, "duration"));
+        string? rawChannel = GetJsonString(entry, "channel", normalizeNaNone: true) ??
+                             GetJsonString(entry, "uploader", normalizeNaNone: true);
+        string? channel = SanitizeTextOrNull(rawChannel);
+        string? thumbnailUrl = SelectSearchThumbnailUrl(entry, videoId);
+        string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
+        string? uploadedAgo = isLive ? null : FormatRelativeAge(GetJsonDouble(entry, "timestamp"));
+
+        result = new OnlineVideoSearchResult(videoUrl, title, thumbnailUrl, duration, channel, isLive, viewCount, uploadedAgo);
+        return true;
+    }
+
+    private static void KillProcessTree(Process process) =>
+        Safe.TryIgnore(() => process.Kill(entireProcessTree: true), "OnlineVideoResolver.KillProcess");
 
     private static string? ResolveSearchEntryUrl(JsonElement entry, out string? videoId)
     {

@@ -113,23 +113,26 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private const string DefaultResolveStatus = "Fetching video info…";
     private const string DefaultSearchError = "Couldn't search YouTube right now. Try again.";
     private const string NoResultsError = "No videos found.";
+    internal const int SearchPageSize = 16;
     private static readonly TimeSpan DefaultSuggestDebounce = TimeSpan.FromMilliseconds(200);
 
     private readonly SettingsService _settingsService;
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
     private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
-    private readonly Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>> _youtubeSearcher;
+    private readonly Func<string, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _youtubeStreamSearcher;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>> _youtubeSuggester;
     private readonly TimeSpan _suggestDebounce;
     private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly List<OnlineVideoSearchResult> _pendingSearchResults = [];
 
     private CancellationTokenSource? _resolveCts;
     private CancellationTokenSource? _previewThumbCts;
     private CancellationTokenSource? _searchThumbCts;
     private CancellationTokenSource? _suggestCts;
     private bool _suppressSuggestions;
+    private bool _isLoadingMore;
     private volatile bool _disposed;
 
     [ObservableProperty]
@@ -205,13 +208,17 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? youtubeSearcher = null,
         Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null,
         Func<string, CancellationToken, Task<IReadOnlyList<string>>>? youtubeSuggester = null,
-        TimeSpan? suggestDebounce = null)
+        TimeSpan? suggestDebounce = null,
+        Func<string, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
         _thumbnailLoader = thumbnailLoader ?? OnlineVideoThumbnailCache.GetOrDownloadAsync;
         _faviconLoader = faviconLoader ?? LoadDefaultFaviconAsync;
-        _youtubeSearcher = youtubeSearcher ?? OnlineVideoResolver.Instance.SearchYouTubeAsync;
+        _youtubeStreamSearcher = youtubeStreamSearcher
+            ?? (youtubeSearcher is not null
+                ? (q, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
+                : (q, ct) => OnlineVideoResolver.Instance.SearchYouTubeStreamAsync(q, null, ct));
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
@@ -479,6 +486,19 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
     }
 
+    private static async IAsyncEnumerable<OnlineVideoSearchResult> StreamFromBatchSearchAsync(
+        Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>> batchSearcher,
+        string query,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        IReadOnlyList<OnlineVideoSearchResult> results = await batchSearcher(query, null, ct).ConfigureAwait(false);
+        foreach (OnlineVideoSearchResult item in results)
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return item;
+        }
+    }
+
     private async Task SearchYouTubeQueryAsync(string query)
     {
         CancelCts(ref _resolveCts);
@@ -488,60 +508,71 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         ClearPreview();
         IsResolving = false;
         ClearSearchCardItems();
+        _pendingSearchResults.Clear();
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         CancellationToken ct = cts.Token;
         _resolveCts = cts;
 
+        var searchThumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _searchThumbCts = searchThumbCts;
+
         IsShowingSearchResults = true;
         IsSearching = true;
+        bool firstBatchShown = false;
+        var firstBatch = new List<OnlineVideoCardItem>(SearchPageSize);
         int sid = VideoWallpaperLog.NextId();
 
         try
         {
-            IReadOnlyList<OnlineVideoSearchResult> results = await _youtubeSearcher(query, null, ct)
-                .ConfigureAwait(true);
+            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(query, ct).ConfigureAwait(true))
+            {
+                if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
+                {
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(r.Url)) continue;
+
+                if (!firstBatchShown)
+                {
+                    OnlineVideoCardItem card = CreateSearchCard(r);
+                    SearchResults.Add(card);
+                    firstBatch.Add(card);
+
+                    if (firstBatch.Count >= SearchPageSize)
+                    {
+                        firstBatchShown = true;
+                        IsSearching = false;
+                        LoadSearchThumbnailsAsync(firstBatch, searchThumbCts.Token)
+                            .FireAndForget("OnlineVideoDialogViewModel.LoadSearchThumbnails");
+                    }
+                }
+                else
+                {
+                    _pendingSearchResults.Add(r);
+                }
+            }
 
             if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
             {
                 return;
             }
 
-            if (results.Count == 0)
+            if (SearchResults.Count == 0)
             {
                 ClearSearchResults();
                 ErrorText = NoResultsError;
                 return;
             }
 
-            var cards = new List<OnlineVideoCardItem>(results.Count);
-            foreach (OnlineVideoSearchResult r in results)
+            if (!firstBatchShown)
             {
-                if (string.IsNullOrWhiteSpace(r.Url)) continue;
-                var card = new OnlineVideoCardItem(
-                    r.Url,
-                    string.IsNullOrWhiteSpace(r.Title) ? r.Url : r.Title,
-                    r.ThumbnailUrl,
-                    r.Duration,
-                    r.Channel,
-                    r.IsLive,
-                    isSearchResult: true,
-                    metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo));
-                SearchResults.Add(card);
-                cards.Add(card);
+                firstBatchShown = true;
+                IsSearching = false;
+                LoadSearchThumbnailsAsync(firstBatch, searchThumbCts.Token)
+                    .FireAndForget("OnlineVideoDialogViewModel.LoadSearchThumbnails");
             }
-
-            if (cards.Count == 0)
-            {
-                ClearSearchResults();
-                ErrorText = NoResultsError;
-                return;
-            }
-
-            var searchThumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-            _searchThumbCts = searchThumbCts;
-            LoadSearchThumbnailsAsync(cards, searchThumbCts)
-                .FireAndForget("OnlineVideoDialogViewModel.LoadSearchThumbnails");
         }
         catch (OperationCanceledException)
         {
@@ -550,7 +581,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         catch (Exception ex)
         {
             VideoWallpaperLog.Error(ex, "OnlineVideoDialogViewModel.SearchYouTubeQueryAsync", "UI", "Failed", $"YouTube search #{sid}");
-            if (!ct.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed)
+            if (!ct.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed && !firstBatchShown)
             {
                 ClearSearchResults();
                 ErrorText = FormatSearchError(ex);
@@ -566,6 +597,53 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             cts.Dispose();
         }
     }
+
+    public int LoadMoreSearchResults()
+    {
+        if (_disposed || !IsShowingSearchResults || IsSearching || _isLoadingMore || _pendingSearchResults.Count == 0)
+        {
+            return 0;
+        }
+
+        CancellationTokenSource? thumbCts = _searchThumbCts;
+        if (thumbCts is null || thumbCts.IsCancellationRequested)
+        {
+            return 0;
+        }
+
+        _isLoadingMore = true;
+        try
+        {
+            int count = Math.Min(SearchPageSize, _pendingSearchResults.Count);
+            var batch = new List<OnlineVideoCardItem>(count);
+            for (int i = 0; i < count; i++)
+            {
+                OnlineVideoCardItem card = CreateSearchCard(_pendingSearchResults[i]);
+                SearchResults.Add(card);
+                batch.Add(card);
+            }
+            _pendingSearchResults.RemoveRange(0, count);
+
+            LoadSearchThumbnailsAsync(batch, thumbCts.Token)
+                .FireAndForget("OnlineVideoDialogViewModel.LoadMoreSearchThumbnails");
+            return count;
+        }
+        finally
+        {
+            _isLoadingMore = false;
+        }
+    }
+
+    private static OnlineVideoCardItem CreateSearchCard(OnlineVideoSearchResult r) =>
+        new(
+            r.Url,
+            string.IsNullOrWhiteSpace(r.Title) ? r.Url : r.Title,
+            r.ThumbnailUrl,
+            r.Duration,
+            r.Channel,
+            r.IsLive,
+            isSearchResult: true,
+            metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo));
 
     public void AddPreview()
     {
@@ -644,6 +722,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
 
         CancelCts(ref _searchThumbCts);
+        _pendingSearchResults.Clear();
         ClearSearchCardItems();
         IsShowingSearchResults = false;
     }
@@ -729,6 +808,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         ResolvingSourceIcon = null;
         ClearPreview();
+        _pendingSearchResults.Clear();
         ClearSearchCardItems();
         SearchSuggestions.Clear();
 
@@ -984,46 +1064,37 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             : msg;
     }
 
-    private async Task LoadSearchThumbnailsAsync(List<OnlineVideoCardItem> cards, CancellationTokenSource ownedCts)
+    private async Task LoadSearchThumbnailsAsync(List<OnlineVideoCardItem> cards, CancellationToken ct)
     {
-        try
+        using var gate = new SemaphoreSlim(4, 4);
+        await Task.WhenAll(cards.Select(async card =>
         {
-            using var gate = new SemaphoreSlim(4, 4);
-            CancellationToken ct = ownedCts.Token;
-            await Task.WhenAll(cards.Select(async card =>
+            bool entered = false;
+            try
             {
-                bool entered = false;
-                try
-                {
-                    await gate.WaitAsync(ct).ConfigureAwait(true);
-                    entered = true;
-                    if (ct.IsCancellationRequested || _disposed || card.IsRemoved) return;
+                await gate.WaitAsync(ct).ConfigureAwait(true);
+                entered = true;
+                if (ct.IsCancellationRequested || _disposed || card.IsRemoved) return;
 
-                    BitmapImage? bmp = await _searchThumbnailLoader(card.ThumbnailUrl, ct).ConfigureAwait(true);
-                    if (bmp is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
-                    {
-                        card.Thumbnail = bmp;
-                    }
-                }
-                catch (OperationCanceledException ex)
+                BitmapImage? bmp = await _searchThumbnailLoader(card.ThumbnailUrl, ct).ConfigureAwait(true);
+                if (bmp is not null && !ct.IsCancellationRequested && !_disposed && !card.IsRemoved)
                 {
-                    Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadSearchThumbnailCancelled");
+                    card.Thumbnail = bmp;
                 }
-                catch (Exception ex)
-                {
-                    Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadSearchThumbnail");
-                }
-                finally
-                {
-                    if (entered) gate.Release();
-                }
-            })).ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.CompareExchange(ref _searchThumbCts, null, ownedCts);
-            ownedCts.Dispose();
-        }
+            }
+            catch (OperationCanceledException ex)
+            {
+                Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadSearchThumbnailCancelled");
+            }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, "OnlineVideoDialogViewModel.LoadSearchThumbnail");
+            }
+            finally
+            {
+                if (entered) gate.Release();
+            }
+        })).ConfigureAwait(false);
     }
 
     private void ClearSearchCardItems()

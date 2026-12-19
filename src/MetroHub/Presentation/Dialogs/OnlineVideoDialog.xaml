@@ -746,12 +746,14 @@
         </Grid>
 
         <!-- Wide 4-Col Lightweight Grid (Recent or Search Results) -->
-        <ScrollViewer Grid.Row="3"
+        <ScrollViewer x:Name="GridScrollViewer"
+                      Grid.Row="3"
                       Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
                       controls:AutoHideScrollBehavior.IsEnabled="True"
                       controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
+                      ScrollChanged="OnGridScrollChanged"
                       Margin="24,0,16,0"
                       Padding="0,0,8,20">
             <Grid>
