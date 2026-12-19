@@ -1215,12 +1215,12 @@ public class OnlineVideoDialogViewModelTests
                         : Task.FromResult<OnlineVideoSearchResult?>(null));
 
             Assert.True(vm.IsYouTubeSource);
-            Assert.Equal("Search YouTube or paste URL...", vm.SearchPlaceholder);
+            Assert.Equal("Search YouTube, or paste any link...", vm.SearchPlaceholder);
 
             // Switch to Kick: placeholder changes, autocomplete is skipped, and no auto-search runs.
             vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
             Assert.True(vm.IsKickSource);
-            Assert.Equal("Enter streamer's name or paste URL...", vm.SearchPlaceholder);
+            Assert.Equal("Find a Kick streamer, or paste any link...", vm.SearchPlaceholder);
             int suggestBefore = suggestCalls;
             vm.InputUrl = "xqc";
             await Task.Delay(30);

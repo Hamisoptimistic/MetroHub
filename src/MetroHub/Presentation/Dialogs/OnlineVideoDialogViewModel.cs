@@ -203,7 +203,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsYouTubeSource => SearchSource == OnlineVideoSearchSource.YouTube;
     public bool IsTwitchSource => SearchSource == OnlineVideoSearchSource.Twitch;
     public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
-    public string SearchPlaceholder => IsYouTubeSource ? "Search YouTube or paste URL..." : "Enter streamer's name or paste URL...";
+    public string SearchPlaceholder => SearchSource switch
+    {
+        OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
+        OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
+        _ => "Search YouTube, or paste any link..."
+    };
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];

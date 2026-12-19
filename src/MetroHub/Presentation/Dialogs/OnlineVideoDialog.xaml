@@ -338,24 +338,36 @@
                                         Background="Transparent"
                                         Padding="{TemplateBinding Padding}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Image Width="24"
-                                               Height="24"
-                                               Stretch="Uniform"
-                                               RenderOptions.BitmapScalingMode="HighQuality">
-                                            <Image.Style>
-                                                <Style TargetType="Image">
-                                                    <Setter Property="Source" Value="{StaticResource YouTubeVectorImage}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsTwitchSource}" Value="True">
-                                                            <Setter Property="Source" Value="{StaticResource TwitchVectorImage}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsKickSource}" Value="True">
-                                                            <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Image.Style>
-                                        </Image>
+                                        <Grid Width="24" Height="24">
+                                            <TextBlock x:Name="PickerSearchGlyph"
+                                                       FontFamily="{DynamicResource AppIconFontFamily}"
+                                                       Text="&#xE721;"
+                                                       FontSize="17"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding IsYouTubeSource, Converter={StaticResource BoolToVis}}" />
+                                            <Image Width="22"
+                                                   Height="22"
+                                                   Stretch="Uniform"
+                                                   RenderOptions.BitmapScalingMode="HighQuality">
+                                                <Image.Style>
+                                                    <Style TargetType="Image">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsTwitchSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource TwitchVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsKickSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Image.Style>
+                                            </Image>
+                                        </Grid>
                                         <Path x:Name="PickerChevron"
                                               Width="8"
                                               Height="4.5"
@@ -372,10 +384,12 @@
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
                                         <Setter TargetName="PickerBorder" Property="Background" Value="#0EFFFFFF" />
+                                        <Setter TargetName="PickerSearchGlyph" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                         <Setter TargetName="PickerChevron" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
                                     </Trigger>
                                     <DataTrigger Binding="{Binding IsSourceMenuOpen}" Value="True">
                                         <Setter TargetName="PickerBorder" Property="Background" Value="#16FFFFFF" />
+                                        <Setter TargetName="PickerSearchGlyph" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                         <Setter TargetName="PickerChevron" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
                                     </DataTrigger>
                                 </ControlTemplate.Triggers>
