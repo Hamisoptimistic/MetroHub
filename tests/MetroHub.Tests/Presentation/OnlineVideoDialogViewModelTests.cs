@@ -1168,7 +1168,7 @@ public class OnlineVideoDialogViewModelTests
     }
 
     [Fact]
-    public async Task SearchSource_DefaultsToYouTube_UpdatesPlaceholder_SkipsSuggestOnBilibili_AndWaitsForSearch()
+    public async Task SearchSource_TwitchAndKick_ShowLivePinHeading_OfflineHeading_AndBrandFlags()
     {
         var current = SettingsService.Instance.Current;
         var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
@@ -1177,20 +1177,24 @@ public class OnlineVideoDialogViewModelTests
         {
             current.OnlineVideoHistory = [];
             int suggestCalls = 0;
+            var liveGate = new TaskCompletionSource<OnlineVideoSearchResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var searchedSources = new List<OnlineVideoSearchSource>();
 
             async IAsyncEnumerable<OnlineVideoSearchResult> FakeStream(
-                string _,
+                string channel,
                 OnlineVideoSearchSource source,
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken __)
             {
                 searchedSources.Add(source);
                 await Task.CompletedTask;
-                yield return new OnlineVideoSearchResult(
-                    source == OnlineVideoSearchSource.Bilibili
-                        ? "https://www.bilibili.com/video/BV1test"
-                        : "https://www.youtube.com/watch?v=yt1",
-                    "Test Video");
+                if (source == OnlineVideoSearchSource.Kick)
+                {
+                    yield return new OnlineVideoSearchResult($"https://kick.com/{channel}/videos/v1", "Kick VOD", null, "2:00:00", "xQc");
+                }
+                else if (source == OnlineVideoSearchSource.Twitch)
+                {
+                    yield return new OnlineVideoSearchResult("https://www.twitch.tv/videos/1", "Twitch VOD", "https://static-cdn.jtvnw.net/t.jpg", "1:00:00", "shroud");
+                }
             }
 
             using var vm = new OnlineVideoDialogViewModel(
@@ -1204,33 +1208,163 @@ public class OnlineVideoDialogViewModelTests
                     return Task.FromResult<IReadOnlyList<string>>(["rain 4k"]);
                 },
                 suggestDebounce: TimeSpan.Zero,
-                youtubeStreamSearcher: FakeStream);
+                youtubeStreamSearcher: FakeStream,
+                channelLiveChecker: (channel, source, _) =>
+                    source == OnlineVideoSearchSource.Kick
+                        ? liveGate.Task
+                        : Task.FromResult<OnlineVideoSearchResult?>(null));
 
             Assert.True(vm.IsYouTubeSource);
             Assert.Equal("Search YouTube or paste URL...", vm.SearchPlaceholder);
 
-            vm.InputUrl = "rain";
-            await vm.SearchAsync();
-            Assert.Single(searchedSources);
-            Assert.Equal(OnlineVideoSearchSource.YouTube, searchedSources[0]);
-
-            // Switching to Bilibili updates placeholder and closes suggestions without auto-searching.
-            vm.SelectSearchSource(OnlineVideoSearchSource.Bilibili);
-            Assert.True(vm.IsBilibiliSource);
-            Assert.False(vm.IsSourceMenuOpen);
-            Assert.False(vm.IsSuggestionsOpen);
-            Assert.Equal("Search Bilibili or paste URL...", vm.SearchPlaceholder);
-            Assert.Single(searchedSources);
-
-            int suggestCountBefore = suggestCalls;
-            vm.InputUrl = "rain night";
+            // Switch to Kick: placeholder changes, autocomplete is skipped, and no auto-search runs.
+            vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
+            Assert.True(vm.IsKickSource);
+            Assert.Equal("Enter streamer's name or paste URL...", vm.SearchPlaceholder);
+            int suggestBefore = suggestCalls;
+            vm.InputUrl = "xqc";
             await Task.Delay(30);
-            Assert.Equal(suggestCountBefore, suggestCalls);
+            Assert.Equal(suggestBefore, suggestCalls);
+            Assert.Empty(searchedSources);
 
-            // Pressing search uses the newly selected Bilibili source.
+            // VODs appear immediately while live check is still in flight; then LIVE pins at index 0.
             await vm.SearchAsync();
-            Assert.Equal(2, searchedSources.Count);
-            Assert.Equal(OnlineVideoSearchSource.Bilibili, searchedSources[1]);
+            Assert.Single(vm.SearchResults);
+            Assert.True(vm.SearchResults[0].IsKickCard);
+            Assert.False(vm.SearchResults[0].IsLive);
+
+            liveGate.SetResult(new OnlineVideoSearchResult("https://kick.com/xqc", "Live Stream", null, null, "xQc", IsLive: true));
+            for (int i = 0; i < 40 && vm.SearchResults.Count < 2; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            Assert.Equal("xQc is live", vm.GridHeading);
+            Assert.True(vm.SearchResults[0].IsLive);
+            Assert.Equal("https://kick.com/xqc", vm.SearchResults[0].Url);
+
+            // Twitch offline shows friendly offline heading with no error.
+            vm.SelectSearchSource(OnlineVideoSearchSource.Twitch);
+            vm.InputUrl = "shroud";
+            await vm.SearchAsync();
+            Assert.Equal("shroud is offline", vm.GridHeading);
+            Assert.False(vm.HasError);
+            Assert.Single(vm.SearchResults);
+            Assert.True(vm.SearchResults[0].IsTwitchCard);
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    [Theory]
+    [InlineData(0)] // Live check resolves before first VOD arrives
+    [InlineData(5)] // Live check resolves mid-batch after 5 VODs
+    public async Task SearchSource_LiveResolvesBeforeFirstPageComplete_StillShowsFull16AndLoadsAllThumbnails(int vodsBeforeLive)
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [];
+            var vodsGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var liveGate = new TaskCompletionSource<OnlineVideoSearchResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestedThumbs = new HashSet<string>(StringComparer.Ordinal);
+            var thumbsLock = new object();
+
+            async IAsyncEnumerable<OnlineVideoSearchResult> FakeStream(
+                string _,
+                OnlineVideoSearchSource __,
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    if (i == vodsBeforeLive)
+                    {
+                        await vodsGate.Task.WaitAsync(ct);
+                    }
+
+                    yield return new OnlineVideoSearchResult(
+                        $"https://www.twitch.tv/videos/{i}",
+                        $"VOD {i}",
+                        $"https://static-cdn.jtvnw.net/v{i}.jpg",
+                        "1:00:00",
+                        "shroud");
+                }
+            }
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                null,
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                searchThumbnailLoader: (thumbUrl, _) =>
+                {
+                    if (thumbUrl is not null)
+                    {
+                        lock (thumbsLock) requestedThumbs.Add(thumbUrl);
+                    }
+                    return Task.FromResult<BitmapImage?>(null);
+                },
+                youtubeStreamSearcher: FakeStream,
+                channelLiveChecker: (_, _, _) => liveGate.Task);
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Twitch);
+            vm.InputUrl = "shroud";
+            Task searchTask = vm.SearchAsync();
+
+            for (int i = 0; i < 50 && vm.SearchResults.Count < vodsBeforeLive; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            // Complete live check while VOD stream is paused before page completion.
+            liveGate.SetResult(new OnlineVideoSearchResult(
+                "https://www.twitch.tv/shroud",
+                "Live Stream",
+                "https://static-cdn.jtvnw.net/live.jpg",
+                null,
+                "shroud",
+                IsLive: true));
+
+            for (int i = 0; i < 50 && !vm.SearchResults.Any(c => c.IsLive); i++)
+            {
+                await Task.Delay(10);
+            }
+
+            // Release remaining VODs so the first page completes to 16 total (1 live + 15 VODs).
+            vodsGate.SetResult();
+            await searchTask;
+
+            Assert.False(vm.IsSearching);
+            Assert.Equal("shroud is live", vm.GridHeading);
+            Assert.Equal(16, vm.SearchResults.Count);
+            Assert.True(vm.SearchResults[0].IsLive);
+
+            for (int i = 0; i < 50; i++)
+            {
+                lock (thumbsLock)
+                {
+                    if (requestedThumbs.Count == 16) break;
+                }
+                await Task.Delay(10);
+            }
+
+            lock (thumbsLock)
+            {
+                Assert.Contains("https://static-cdn.jtvnw.net/live.jpg", requestedThumbs);
+                for (int i = 0; i < 15; i++)
+                {
+                    Assert.Contains($"https://static-cdn.jtvnw.net/v{i}.jpg", requestedThumbs);
+                }
+                Assert.Equal(16, requestedThumbs.Count);
+            }
+
+            // Remaining 5 VODs (15..19) stay buffered for paging.
+            Assert.Equal(5, vm.LoadMoreSearchResults());
+            Assert.Equal(21, vm.SearchResults.Count);
         }
         finally
         {

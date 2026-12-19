@@ -65,6 +65,13 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public bool HasSourceIcon => SourceIcon is not null;
     public string? SourceHost { get; }
     public bool HasSourceHost => !string.IsNullOrWhiteSpace(SourceHost);
+    public bool IsTwitchCard => IsHostMatch(SourceHost, "twitch.tv");
+    public bool IsKickCard => IsHostMatch(SourceHost, "kick.com");
+
+    private static bool IsHostMatch(string? host, string domain) =>
+        host is not null &&
+        (string.Equals(host, domain, StringComparison.OrdinalIgnoreCase) ||
+         host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
 
     [ObservableProperty]
     private bool _isActive;
@@ -121,6 +128,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
     private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
     private readonly Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _youtubeStreamSearcher;
+    private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>> _channelLiveChecker;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>> _youtubeSuggester;
     private readonly TimeSpan _suggestDebounce;
@@ -133,6 +141,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private CancellationTokenSource? _suggestCts;
     private bool _suppressSuggestions;
     private bool _isLoadingMore;
+    private int _searchSessionId;
     private volatile bool _disposed;
 
     [ObservableProperty]
@@ -179,17 +188,23 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsYouTubeSource))]
-    [NotifyPropertyChangedFor(nameof(IsBilibiliSource))]
+    [NotifyPropertyChangedFor(nameof(IsTwitchSource))]
+    [NotifyPropertyChangedFor(nameof(IsKickSource))]
     [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GridHeading))]
+    private string? _channelHeading;
 
     [ObservableProperty]
     private bool _isSourceMenuOpen;
 
     public int SelectedSuggestionIndex { get; private set; } = -1;
     public bool IsYouTubeSource => SearchSource == OnlineVideoSearchSource.YouTube;
-    public bool IsBilibiliSource => SearchSource == OnlineVideoSearchSource.Bilibili;
-    public string SearchPlaceholder => IsBilibiliSource ? "Search Bilibili or paste URL..." : "Search YouTube or paste URL...";
+    public bool IsTwitchSource => SearchSource == OnlineVideoSearchSource.Twitch;
+    public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
+    public string SearchPlaceholder => IsYouTubeSource ? "Search YouTube or paste URL..." : "Enter streamer's name or paste URL...";
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];
@@ -202,7 +217,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool HasPreview => Preview is not null;
     public bool HasResolvingSourceIcon => ResolvingSourceIcon is not null;
     public bool ShowPreviewCard => IsResolving || HasPreview;
-    public string GridHeading => IsShowingSearchResults ? "Results" : "Recent";
+    public string GridHeading => IsShowingSearchResults
+        ? (string.IsNullOrWhiteSpace(ChannelHeading) ? "Results" : ChannelHeading)
+        : "Recent";
     public bool ShowGridHeading => IsShowingSearchResults || HistoryItems.Count > 0;
     public bool ShowClearResultsButton => IsShowingSearchResults && !IsSearching;
     public bool ShowGridItems => !IsSearching;
@@ -221,7 +238,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null,
         Func<string, CancellationToken, Task<IReadOnlyList<string>>>? youtubeSuggester = null,
         TimeSpan? suggestDebounce = null,
-        Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null)
+        Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null,
+        Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>>? channelLiveChecker = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
@@ -231,6 +249,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ?? (youtubeSearcher is not null
                 ? (q, _, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
                 : (q, source, ct) => OnlineVideoResolver.Instance.SearchYouTubeStreamAsync(q, null, source, ct));
+        _channelLiveChecker = channelLiveChecker ?? OnlineVideoResolver.Instance.CheckChannelLiveAsync;
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
@@ -528,6 +547,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     private async Task SearchYouTubeQueryAsync(string query)
     {
+        OnlineVideoSearchSource activeSource = SearchSource;
+        string normalizedQuery = activeSource == OnlineVideoSearchSource.YouTube
+            ? query
+            : OnlineVideoResolver.NormalizeChannelName(query);
+        if (activeSource != OnlineVideoSearchSource.YouTube && normalizedQuery.Length == 0)
+        {
+            ErrorText = "Enter a valid streamer username.";
+            return;
+        }
+
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
         CancelCts(ref _searchThumbCts);
@@ -544,16 +573,56 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         var searchThumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _searchThumbCts = searchThumbCts;
 
+        ChannelHeading = activeSource == OnlineVideoSearchSource.YouTube ? null : normalizedQuery;
         IsShowingSearchResults = true;
         IsSearching = true;
-        OnlineVideoSearchSource activeSource = SearchSource;
         bool firstBatchShown = false;
+        bool liveCheckHandled = activeSource == OnlineVideoSearchSource.YouTube;
+        string? displayChannelName = activeSource == OnlineVideoSearchSource.YouTube ? null : normalizedQuery;
         var firstBatch = new List<OnlineVideoCardItem>(SearchPageSize);
         int sid = VideoWallpaperLog.NextId();
+        int searchSession = Interlocked.Increment(ref _searchSessionId);
+
+        Task<OnlineVideoSearchResult?> liveCheckTask = activeSource == OnlineVideoSearchSource.YouTube
+            ? Task.FromResult<OnlineVideoSearchResult?>(null)
+            : StartLivePinCheckAsync(normalizedQuery, activeSource, searchSession, live =>
+            {
+                if (searchSession != Volatile.Read(ref _searchSessionId) || _disposed)
+                {
+                    return;
+                }
+
+                liveCheckHandled = true;
+                if (live is not null)
+                {
+                    displayChannelName = string.IsNullOrWhiteSpace(live.Channel) ? (displayChannelName ?? normalizedQuery) : live.Channel;
+                    ChannelHeading = $"{displayChannelName} is live";
+
+                    if (!SearchResults.Any(c => string.Equals(c.Url, live.Url, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        OnlineVideoCardItem liveCard = CreateSearchCard(live);
+                        SearchResults.Insert(0, liveCard);
+                        if (!firstBatchShown)
+                        {
+                            // Keep firstBatchShown false so incoming VODs still fill the 16-card page and get thumbnails.
+                            firstBatch.Insert(0, liveCard);
+                        }
+                        else
+                        {
+                            LoadSearchThumbnailsAsync([liveCard], searchThumbCts.Token)
+                                .FireAndForget("OnlineVideoDialogViewModel.LoadLiveCardThumb");
+                        }
+                    }
+                }
+                else
+                {
+                    ChannelHeading = $"{displayChannelName ?? normalizedQuery} is offline";
+                }
+            }, searchThumbCts.Token);
 
         try
         {
-            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(query, activeSource, ct).ConfigureAwait(true))
+            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(normalizedQuery, activeSource, ct).ConfigureAwait(true))
             {
                 if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
                 {
@@ -561,6 +630,23 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 }
 
                 if (string.IsNullOrWhiteSpace(r.Url)) continue;
+                if (activeSource != OnlineVideoSearchSource.YouTube &&
+                    string.Equals(displayChannelName, normalizedQuery, StringComparison.Ordinal) &&
+                    !string.IsNullOrWhiteSpace(r.Channel))
+                {
+                    displayChannelName = r.Channel;
+                    if (liveCheckHandled)
+                    {
+                        ChannelHeading = ChannelHeading?.EndsWith("is live", StringComparison.Ordinal) == true
+                            ? $"{displayChannelName} is live"
+                            : $"{displayChannelName} is offline";
+                    }
+                }
+
+                if (SearchResults.Any(c => string.Equals(c.Url, r.Url, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
 
                 if (!firstBatchShown)
                 {
@@ -582,6 +668,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 }
             }
 
+            if (activeSource != OnlineVideoSearchSource.YouTube && SearchResults.Count == 0 && !liveCheckTask.IsCompleted)
+            {
+                await liveCheckTask.ConfigureAwait(true);
+            }
+
             if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
             {
                 return;
@@ -590,7 +681,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (SearchResults.Count == 0)
             {
                 ClearSearchResults();
-                ErrorText = NoResultsError;
+                ErrorText = activeSource == OnlineVideoSearchSource.YouTube
+                    ? NoResultsError
+                    : $"No live stream or videos found for \"{normalizedQuery}\".";
                 return;
             }
 
@@ -604,11 +697,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
         catch (OperationCanceledException)
         {
-            VideoWallpaperLog.Info("UI", "Cancel", $"YouTube search #{sid} cancelled");
+            VideoWallpaperLog.Info("UI", "Cancel", $"Search #{sid} cancelled");
         }
         catch (Exception ex)
         {
-            VideoWallpaperLog.Error(ex, "OnlineVideoDialogViewModel.SearchYouTubeQueryAsync", "UI", "Failed", $"YouTube search #{sid}");
+            VideoWallpaperLog.Error(ex, "OnlineVideoDialogViewModel.SearchYouTubeQueryAsync", "UI", "Failed", $"Search #{sid}");
             if (!ct.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed && !firstBatchShown)
             {
                 ClearSearchResults();
@@ -623,6 +716,40 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             }
 
             cts.Dispose();
+        }
+    }
+
+    private async Task<OnlineVideoSearchResult?> StartLivePinCheckAsync(
+        string channelName,
+        OnlineVideoSearchSource source,
+        int searchSession,
+        Action<OnlineVideoSearchResult?> onResolved,
+        CancellationToken ct)
+    {
+        try
+        {
+            OnlineVideoSearchResult? live = await _channelLiveChecker(channelName, source, ct)
+                .ConfigureAwait(true);
+            if (!ct.IsCancellationRequested && !_disposed && searchSession == Volatile.Read(ref _searchSessionId))
+            {
+                onResolved(live);
+            }
+
+            return live;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.LiveCheck");
+            if (!ct.IsCancellationRequested && !_disposed && searchSession == Volatile.Read(ref _searchSessionId))
+            {
+                onResolved(null);
+            }
+
+            return null;
         }
     }
 
@@ -749,9 +876,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             IsSearching = false;
         }
 
+        Interlocked.Increment(ref _searchSessionId);
         CancelCts(ref _searchThumbCts);
         _pendingSearchResults.Clear();
         ClearSearchCardItems();
+        ChannelHeading = null;
         IsShowingSearchResults = false;
     }
 
@@ -1092,15 +1221,21 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             return msg;
         }
 
-        return source == OnlineVideoSearchSource.Bilibili
-            ? "Couldn't search Bilibili right now. Try again."
-            : DefaultSearchError;
+        return source == OnlineVideoSearchSource.YouTube
+            ? DefaultSearchError
+            : $"Couldn't load {OnlineVideoResolver.FormatSearchSourceName(source)} right now. Try again.";
     }
 
     private async Task LoadSearchThumbnailsAsync(List<OnlineVideoCardItem> cards, CancellationToken ct)
     {
+        var withThumbs = cards.Where(c => !string.IsNullOrWhiteSpace(c.ThumbnailUrl)).ToList();
+        if (withThumbs.Count == 0)
+        {
+            return;
+        }
+
         using var gate = new SemaphoreSlim(4, 4);
-        await Task.WhenAll(cards.Select(async card =>
+        await Task.WhenAll(withThumbs.Select(async card =>
         {
             bool entered = false;
             try

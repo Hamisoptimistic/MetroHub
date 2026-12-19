@@ -1690,41 +1690,54 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
-    public void BuildSearchStartInfo_And_ParseSearchResultLine_SupportBilibili()
+    public void BuildSearchStartInfo_And_ParseSearchResultLine_SupportTwitchAndKick()
     {
-        ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo(
-            "4k rain",
+        Assert.Equal("shroud", OnlineVideoResolver.NormalizeChannelName("  @shroud  "));
+        Assert.Equal(string.Empty, OnlineVideoResolver.NormalizeChannelName("two words"));
+
+        ProcessStartInfo twitchPsi = OnlineVideoResolver.BuildSearchStartInfo(
+            "@Shroud",
             fetchCount: 80,
             streamJsonLines: true,
-            source: OnlineVideoSearchSource.Bilibili);
-        Assert.Contains("--dump-json", psi.ArgumentList);
-        Assert.Equal("bilisearch80:4k rain", psi.ArgumentList[^1]);
+            source: OnlineVideoSearchSource.Twitch);
+        Assert.Contains("--dump-json", twitchPsi.ArgumentList);
+        Assert.Contains("--playlist-end", twitchPsi.ArgumentList);
+        Assert.Equal("https://www.twitch.tv/shroud/videos", twitchPsi.ArgumentList[^1]);
+
+        ProcessStartInfo kickLivePsi = OnlineVideoResolver.BuildChannelLiveCheckStartInfo("@xQc", OnlineVideoSearchSource.Kick);
+        Assert.Contains("--skip-download", kickLivePsi.ArgumentList);
+        Assert.Equal("https://kick.com/xqc", kickLivePsi.ArgumentList[^1]);
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Wrong ie_key is skipped.
-        Assert.Null(OnlineVideoResolver.ParseSearchResultLine(
-            """{"_type":"url","ie_key":"Youtube","id":"abc123","title":"Wrong Site"}""",
+        // Twitch flat VOD uses url_transparent, playlist_id fallback for channel, and keeps static-cdn thumbnail.
+        OnlineVideoSearchResult? twitchVod = OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url_transparent","ie_key":"TwitchVod","id":"v2962393040","url":"https://www.twitch.tv/videos/2962393040","title":"FPS Mode","thumbnail":"https://static-cdn.jtvnw.net/cf_vods/t.jpg","duration":3661,"view_count":1720,"playlist_id":"shroud"}""",
             seen,
-            OnlineVideoSearchSource.Bilibili));
+            OnlineVideoSearchSource.Twitch);
+        Assert.NotNull(twitchVod);
+        Assert.Equal("https://www.twitch.tv/videos/2962393040", twitchVod.Url);
+        Assert.Equal("https://static-cdn.jtvnw.net/cf_vods/t.jpg", twitchVod.ThumbnailUrl);
+        Assert.Equal("shroud", twitchVod.Channel);
 
-        // Relative protocol thumbnail is normalized to https; id falls back to bilibili.com/video/.
-        OnlineVideoSearchResult? bili = OnlineVideoResolver.ParseSearchResultLine(
-            """{"_type":"url","ie_key":"BiliBili","id":"BV1xx411c7mD","title":"Rain 4K","thumbnail":"//i0.hdslb.com/bfs/archive/test.jpg","duration":125,"uploader":"RainMaker"}""",
+        // Kick flat VOD strips #__youtubedl_smuggle fragment and does not invent a YouTube thumbnail.
+        OnlineVideoSearchResult? kickVod = OnlineVideoResolver.ParseSearchResultLine(
+            """{"_type":"url_transparent","ie_key":"KickVOD","id":"01a2860c","url":"https://kick.com/xqc/videos/01a2860c#__youtubedl_smuggle=%7B%22availability%22%3A+%22public%22%7D","title":"Late Night","duration":600,"channel":"xQc"}""",
             seen,
-            OnlineVideoSearchSource.Bilibili);
-        Assert.NotNull(bili);
-        Assert.Equal("https://www.bilibili.com/video/BV1xx411c7mD", bili.Url);
-        Assert.Equal("https://i0.hdslb.com/bfs/archive/test.jpg", bili.ThumbnailUrl);
-        Assert.Equal("2:05", bili.Duration);
-        Assert.Equal("RainMaker", bili.Channel);
+            OnlineVideoSearchSource.Kick);
+        Assert.NotNull(kickVod);
+        Assert.Equal("https://kick.com/xqc/videos/01a2860c", kickVod.Url);
+        Assert.Equal("xQc", kickVod.Channel);
+        Assert.Null(kickVod.ThumbnailUrl);
 
-        // Missing thumbnail must NOT fall back to YouTube i.ytimg.com.
-        OnlineVideoSearchResult? noThumb = OnlineVideoResolver.ParseSearchResultLine(
-            """{"_type":"url","ie_key":"BiliBili","id":"BV1yy411c7mE","title":"No Thumb"}""",
-            seen,
-            OnlineVideoSearchSource.Bilibili);
-        Assert.NotNull(noThumb);
-        Assert.Null(noThumb.ThumbnailUrl);
+        // Live check normalizes canonical channel URL and forces IsLive with null duration.
+        OnlineVideoSearchResult? live = OnlineVideoResolver.ParseLiveCheckLine(
+            """{"_type":"video","ie_key":"KickLive","id":"123","url":"https://kick.com/xqc/live","title":"LIVE NOW","channel":"xQc","is_live":true,"duration":123}""",
+            "xqc",
+            OnlineVideoSearchSource.Kick);
+        Assert.NotNull(live);
+        Assert.Equal("https://kick.com/xqc", live.Url);
+        Assert.True(live.IsLive);
+        Assert.Null(live.Duration);
     }
 }

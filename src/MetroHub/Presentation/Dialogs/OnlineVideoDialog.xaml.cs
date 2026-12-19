@@ -109,7 +109,13 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         _viewModel.IsSourceMenuOpen = false;
     }
 
-    private void OnSourceOptionMouseDown(object sender, MouseButtonEventArgs e)
+    private void OnDropdownMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Keep focus on the input/picker and stop mouse-down from passing through to cards below.
+        e.Handled = true;
+    }
+
+    private void OnSourceOptionMouseUp(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string tag } &&
             Enum.TryParse(tag, out OnlineVideoSearchSource source))
@@ -120,7 +126,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         }
     }
 
-    private void OnSuggestionMouseDown(object sender, MouseButtonEventArgs e)
+    private void OnSuggestionMouseUp(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: SearchSuggestionItem item })
         {
