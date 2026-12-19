@@ -1,6 +1,7 @@
 <dialogs:MetroDialog x:Class="MetroHub.Presentation.Dialogs.OnlineVideoDialog"
                      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                     xmlns:sys="clr-namespace:System;assembly=mscorlib"
                      xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                      xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
@@ -46,6 +47,25 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Shared lightweight pill styles (used by preview card and grid cards) -->
+        <Style x:Key="OnlineVideoBadgeBorderStyle" TargetType="Border">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="6" />
+            <Setter Property="Padding" Value="5,2" />
+            <Setter Property="Background" Value="#D60B0C10" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+
+        <Style x:Key="OnlineVideoBadgeTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LineHeight" Value="12" />
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+            <Setter Property="Foreground" Value="#FFFFFFFF" />
+        </Style>
 
         <DataTemplate x:Key="OnlineVideoThumbnailFallbackTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
             <Grid IsHitTestVisible="False">
@@ -103,37 +123,27 @@
                        Stretch="UniformToFill"
                        RenderOptions.BitmapScalingMode="HighQuality" />
 
-                <!-- LIVE Pill -->
-                <Border HorizontalAlignment="Right"
-                        VerticalAlignment="Bottom"
-                        Margin="6"
+                <!-- Bottom-Right LIVE Pill -->
+                <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
                         Padding="6,2"
-                        Background="{DynamicResource StatusDangerBrush}"
-                        CornerRadius="{DynamicResource ControlCornerRadius}"
                         Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="LIVE"
-                               FontSize="10"
-                               FontWeight="Bold"
-                               Foreground="#FFFFFF" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="5"
+                                 Height="5"
+                                 Fill="{DynamicResource StatusDangerBrush}"
+                                 Margin="0,0,4,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Text="LIVE"
+                                   Style="{StaticResource OnlineVideoBadgeTextStyle}"
+                                   FontWeight="Bold" />
+                    </StackPanel>
                 </Border>
 
-                <!-- Duration Pill -->
-                <Border HorizontalAlignment="Right"
-                        VerticalAlignment="Bottom"
-                        Margin="6"
-                        Padding="6,3"
-                        Background="#FF000000"
-                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                <!-- Bottom-Right Duration Pill -->
+                <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
                         Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Duration}"
-                               FontSize="10"
-                               FontWeight="SemiBold"
-                               LineHeight="12"
-                               LineStackingStrategy="BlockLineHeight"
-                               TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Foreground="#FFFFFFFF" />
+                               Style="{StaticResource OnlineVideoBadgeTextStyle}" />
                 </Border>
             </Grid>
         </DataTemplate>
@@ -179,6 +189,32 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Single shared skeleton card template for search loading grid -->
+        <DataTemplate x:Key="OnlineVideoSkeletonItemTemplate">
+            <StackPanel>
+                <Border Height="135"
+                        Background="{DynamicResource SurfaceInsetWellBrush}"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        ClipToBounds="True">
+                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                </Border>
+                <Border Height="12"
+                        Margin="0,8,32,0"
+                        Background="{DynamicResource SurfaceInsetWellBrush}"
+                        CornerRadius="2"
+                        ClipToBounds="True">
+                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                </Border>
+                <Border Height="10"
+                        Margin="0,6,110,0"
+                        Background="{DynamicResource SurfaceInsetWellBrush}"
+                        CornerRadius="2"
+                        ClipToBounds="True">
+                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                </Border>
+            </StackPanel>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid>
@@ -720,100 +756,29 @@
                       Padding="0,0,8,20">
             <Grid>
                 <!-- Search Loading Skeletons (8 lightweight 4-col placeholders) -->
-                <controls:SpacedUniformGrid Columns="4"
-                                            ColumnGap="16"
-                                            RowGap="20"
-                                            VerticalAlignment="Top"
-                                            Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                    <StackPanel>
-                        <Border Height="135" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="12" Margin="0,8,32,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                        <Border Height="10" Margin="0,6,110,0" Background="{DynamicResource SurfaceInsetWellBrush}" CornerRadius="2" ClipToBounds="True">
-                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                        </Border>
-                    </StackPanel>
-                </controls:SpacedUniformGrid>
+                <ItemsControl ItemTemplate="{StaticResource OnlineVideoSkeletonItemTemplate}"
+                              VerticalAlignment="Top"
+                              Focusable="False"
+                              IsHitTestVisible="False"
+                              Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemsSource>
+                        <x:Array Type="{x:Type sys:Byte}">
+                            <sys:Byte>0</sys:Byte>
+                            <sys:Byte>1</sys:Byte>
+                            <sys:Byte>2</sys:Byte>
+                            <sys:Byte>3</sys:Byte>
+                            <sys:Byte>4</sys:Byte>
+                            <sys:Byte>5</sys:Byte>
+                            <sys:Byte>6</sys:Byte>
+                            <sys:Byte>7</sys:Byte>
+                        </x:Array>
+                    </ItemsControl.ItemsSource>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <controls:SpacedUniformGrid Columns="4" ColumnGap="16" RowGap="20" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
 
                 <ItemsControl ItemsSource="{Binding ActiveItems}"
                               Visibility="{Binding ShowGridItems, Converter={StaticResource BoolToVis}}">
@@ -829,31 +794,16 @@
                                         Cursor="Hand"
                                         ToolTip="{Binding Title}"
                                         MouseLeftButtonUp="OnHistoryCardClick">
-                                <!-- Lightweight 16:9 Thumbnail (no scrim, no ContentControl, no transforms) -->
+                                <!-- Lightweight 16:9 Thumbnail (flat tree, no ContentControl, overlay ring) -->
                                 <Border Height="135"
                                         Background="{DynamicResource SurfaceInsetWellBrush}"
                                         CornerRadius="{DynamicResource ControlCornerRadius}"
                                         SnapsToDevicePixels="True"
                                         UseLayoutRounding="True">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="BorderThickness" Value="0" />
-                                            <Setter Property="BorderBrush" Value="Transparent" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
-                                                    <Setter Property="BorderThickness" Value="1" />
-                                                    <Setter Property="BorderBrush" Value="#4DFFFFFF" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                    <Setter Property="BorderThickness" Value="2" />
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Grid controls:ClipHelper.IsCornerClipped="True"
-                                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                          controls:ClipHelper.BorderThickness="0">
+                                    <Grid>
+                                        <Grid controls:ClipHelper.IsCornerClipped="True"
+                                              controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                                              controls:ClipHelper.BorderThickness="0">
                                         <!-- Fallback Icon / Favicon (flat siblings, only shown when Thumbnail is null) -->
                                         <ui:SymbolIcon Symbol="Video24"
                                                        FontSize="24"
@@ -903,16 +853,11 @@
 
                                         <Image Source="{Binding Thumbnail}"
                                                Stretch="UniformToFill"
-                                               RenderOptions.BitmapScalingMode="Linear" />
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
 
                                         <!-- Bottom-Right LIVE Pill -->
-                                        <Border HorizontalAlignment="Right"
-                                                VerticalAlignment="Bottom"
-                                                Margin="6"
+                                        <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
                                                 Padding="6,2"
-                                                Background="#D60B0C10"
-                                                CornerRadius="2"
-                                                IsHitTestVisible="False"
                                                 Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Ellipse Width="5"
@@ -921,29 +866,16 @@
                                                          Margin="0,0,4,0"
                                                          VerticalAlignment="Center" />
                                                 <TextBlock Text="LIVE"
-                                                           FontSize="10"
-                                                           FontWeight="Bold"
-                                                           LineHeight="12"
-                                                           LineStackingStrategy="BlockLineHeight"
-                                                           Foreground="#FFFFFF" />
+                                                           Style="{StaticResource OnlineVideoBadgeTextStyle}"
+                                                           FontWeight="Bold" />
                                             </StackPanel>
                                         </Border>
 
                                         <!-- Bottom-Right Duration Pill -->
-                                        <Border HorizontalAlignment="Right"
-                                                VerticalAlignment="Bottom"
-                                                Margin="6"
-                                                Padding="5,2"
-                                                Background="#D60B0C10"
-                                                CornerRadius="2"
-                                                IsHitTestVisible="False"
+                                        <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
                                                 Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding Duration}"
-                                                       FontSize="10"
-                                                       FontWeight="SemiBold"
-                                                       LineHeight="12"
-                                                       LineStackingStrategy="BlockLineHeight"
-                                                       Foreground="#FFFFFFFF" />
+                                                       Style="{StaticResource OnlineVideoBadgeTextStyle}" />
                                         </Border>
 
                                         <!-- Top-Right Hover-Only Remove Button (Recent only) -->
@@ -983,6 +915,29 @@
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
                                         </Button>
+                                        </Grid>
+
+                                        <!-- Overlay Border Ring (prevents clipping/shrink on hover & active) -->
+                                        <Border CornerRadius="{DynamicResource ControlCornerRadius}"
+                                                IsHitTestVisible="False"
+                                                SnapsToDevicePixels="True">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                            <Setter Property="BorderThickness" Value="1" />
+                                                            <Setter Property="BorderBrush" Value="#4DFFFFFF" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                            <Setter Property="BorderThickness" Value="2" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                        </Border>
                                     </Grid>
                                 </Border>
 
