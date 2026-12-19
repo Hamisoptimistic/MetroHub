@@ -1163,4 +1163,51 @@
     <Style TargetType="{x:Type ui:CardExpander}" BasedOn="{StaticResource MetroSettingsExpanderStyle}" />
     <Style TargetType="{x:Type ui:CardAction}" BasedOn="{StaticResource MetroSettingsActionCardStyle}" />
 
+    <!-- Slim Indeterminate Accent Progress Bar (no track gutter; starts/stops on IsVisible) -->
+    <Style x:Key="MetroProgressBarStyle" TargetType="ProgressBar">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Height" Value="2" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Rectangle x:Name="PART_Sweep"
+                               Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
+                        <Rectangle.OpacityMask>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Offset="0.0" Color="#00000000" />
+                                <GradientStop Offset="0.35" Color="#FFFFFFFF" />
+                                <GradientStop Offset="0.65" Color="#FFFFFFFF" />
+                                <GradientStop Offset="1.0" Color="#00000000" />
+                                <LinearGradientBrush.RelativeTransform>
+                                    <TranslateTransform X="-1" />
+                                </LinearGradientBrush.RelativeTransform>
+                            </LinearGradientBrush>
+                        </Rectangle.OpacityMask>
+                    </Rectangle>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
+                            <DataTrigger.EnterActions>
+                                <BeginStoryboard x:Name="ProgressSweepStoryboard">
+                                    <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
+                                        <DoubleAnimation Storyboard.TargetName="PART_Sweep"
+                                                         Storyboard.TargetProperty="(UIElement.OpacityMask).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
+                                                         From="-1"
+                                                         To="1"
+                                                         Duration="0:0:1.2" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </DataTrigger.EnterActions>
+                            <DataTrigger.ExitActions>
+                                <StopStoryboard BeginStoryboardName="ProgressSweepStoryboard" />
+                            </DataTrigger.ExitActions>
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
 </ResourceDictionary>

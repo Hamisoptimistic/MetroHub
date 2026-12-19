@@ -60,9 +60,39 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private void OnUrlInputKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter) return;
-        e.Handled = true;
-        _viewModel.SearchAsync().FireAndForget("OnlineVideoDialog.SearchEnter");
+        switch (e.Key)
+        {
+            case Key.Down when _viewModel.IsSuggestionsOpen:
+                e.Handled = true;
+                _viewModel.MoveSuggestionSelection(1);
+                break;
+            case Key.Up when _viewModel.IsSuggestionsOpen:
+                e.Handled = true;
+                _viewModel.MoveSuggestionSelection(-1);
+                break;
+            case Key.Escape when _viewModel.IsSuggestionsOpen:
+                e.Handled = true;
+                _viewModel.CloseSuggestions();
+                break;
+            case Key.Enter:
+                e.Handled = true;
+                _viewModel.AcceptSuggestionAsync().FireAndForget("OnlineVideoDialog.SearchEnter");
+                break;
+        }
+    }
+
+    private void OnUrlInputLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _viewModel.CloseSuggestions();
+    }
+
+    private void OnSuggestionMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: SearchSuggestionItem item })
+        {
+            e.Handled = true;
+            _viewModel.AcceptSuggestionAsync(item.Text).FireAndForget("OnlineVideoDialog.AcceptSuggestion");
+        }
     }
 
     private void OnAddPreviewClick(object sender, RoutedEventArgs e)

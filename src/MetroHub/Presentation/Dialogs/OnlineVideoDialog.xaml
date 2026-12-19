@@ -179,51 +179,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <!-- Shared indeterminate accent sweep bar (starts/stops on visibility; zero layout height when overlaid) -->
-        <Style x:Key="AccentProgressSweepStyle" TargetType="Control">
-            <Setter Property="IsHitTestVisible" Value="False" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="Height" Value="2" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Control">
-                        <Rectangle x:Name="PART_Sweep"
-                                   Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
-                            <Rectangle.OpacityMask>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                    <GradientStop Offset="0.0" Color="#00000000" />
-                                    <GradientStop Offset="0.35" Color="#FFFFFFFF" />
-                                    <GradientStop Offset="0.65" Color="#FFFFFFFF" />
-                                    <GradientStop Offset="1.0" Color="#00000000" />
-                                    <LinearGradientBrush.RelativeTransform>
-                                        <TranslateTransform X="-1" />
-                                    </LinearGradientBrush.RelativeTransform>
-                                </LinearGradientBrush>
-                            </Rectangle.OpacityMask>
-                        </Rectangle>
-                        <ControlTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
-                                <DataTrigger.EnterActions>
-                                    <BeginStoryboard x:Name="ProgressSweepStoryboard">
-                                        <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
-                                            <DoubleAnimation Storyboard.TargetName="PART_Sweep"
-                                                             Storyboard.TargetProperty="(UIElement.OpacityMask).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
-                                                             From="-1"
-                                                             To="1"
-                                                             Duration="0:0:1.2" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </DataTrigger.EnterActions>
-                                <DataTrigger.ExitActions>
-                                    <StopStoryboard BeginStoryboardName="ProgressSweepStoryboard" />
-                                </DataTrigger.ExitActions>
-                            </DataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </Window.Resources>
 
     <Grid>
@@ -235,8 +190,8 @@
         </Grid.RowDefinitions>
 
         <!-- Compact Single Top Bar -->
-        <Grid Grid.Row="0">
-            <StackPanel Margin="24,16,64,16">
+        <Grid Grid.Row="0" Panel.ZIndex="50">
+            <StackPanel Panel.ZIndex="1" Margin="24,16,64,16">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -271,32 +226,91 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Border Grid.Column="0"
-                                Height="36"
-                                CornerRadius="{DynamicResource ControlCornerRadius}"
-                                Padding="10,0"
-                                VerticalAlignment="Center">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
-                                    <Style.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="Background" Value="#1CFFFFFF" />
-                                        </Trigger>
-                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                            <Setter Property="Background" Value="#22FFFFFF" />
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <TextBox x:Name="UrlInputBox"
-                                     controls:InputHelper.Icon="Search24"
-                                     controls:InputHelper.IsBorderless="True"
-                                     controls:InputHelper.Placeholder="Search YouTube or paste URL..."
-                                     Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
-                                     PreviewKeyDown="OnUrlInputKeyDown"
-                                     VerticalAlignment="Center" />
-                        </Border>
+                        <Grid Grid.Column="0">
+                            <Border x:Name="UrlInputBoxBorder"
+                                    Height="36"
+                                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                                    Padding="10,0"
+                                    VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="#1CFFFFFF" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                <Setter Property="Background" Value="#22FFFFFF" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBox x:Name="UrlInputBox"
+                                         controls:InputHelper.Icon="Search24"
+                                         controls:InputHelper.IsBorderless="True"
+                                         controls:InputHelper.Placeholder="Search YouTube or paste URL..."
+                                         Text="{Binding InputUrl, UpdateSourceTrigger=PropertyChanged}"
+                                         PreviewKeyDown="OnUrlInputKeyDown"
+                                         LostKeyboardFocus="OnUrlInputLostFocus"
+                                         VerticalAlignment="Center" />
+                            </Border>
+
+                            <!-- Opaque In-Tree Autocomplete Overlay (zero Popup glitches, 0px layout shift) -->
+                            <Canvas Height="0"
+                                    VerticalAlignment="Bottom"
+                                    Visibility="{Binding IsSuggestionsOpen, Converter={StaticResource BoolToVis}}">
+                                <Border Canvas.Top="4"
+                                        Width="{Binding ActualWidth, ElementName=UrlInputBoxBorder}"
+                                        Background="{DynamicResource FlyoutBackgroundBrush}"
+                                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                                        Padding="0,4"
+                                        SnapsToDevicePixels="True">
+                                    <ItemsControl ItemsSource="{Binding SearchSuggestions}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type dialogs:SearchSuggestionItem}">
+                                                <Border Padding="11,7"
+                                                        Cursor="Hand"
+                                                        PreviewMouseLeftButtonDown="OnSuggestionMouseDown">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="Transparent" />
+                                                            <Style.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter Property="Background" Value="#1FFFFFFF" />
+                                                                </Trigger>
+                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                    <Setter Property="Background" Value="#1FFFFFFF" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ui:SymbolIcon Grid.Column="0"
+                                                                       Symbol="Search24"
+                                                                       FontSize="13"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                       Margin="0,0,10,0"
+                                                                       VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding Text}"
+                                                                   FontSize="{DynamicResource TypeBodyFontSize}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </Canvas>
+                        </Grid>
 
                         <Button x:Name="SearchButton"
                                 Grid.Column="1"
@@ -365,10 +379,11 @@
             <!-- Shared Hairline Divider + Zero-Shift Search Progress Overlay -->
             <Border VerticalAlignment="Bottom"
                     Style="{StaticResource WidgetHairlineDividerStyle}" />
-            <Control Style="{StaticResource AccentProgressSweepStyle}"
-                     Height="2"
-                     VerticalAlignment="Bottom"
-                     Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}" />
+            <ProgressBar Style="{StaticResource MetroProgressBarStyle}"
+                         IsIndeterminate="True"
+                         Height="2"
+                         VerticalAlignment="Bottom"
+                         Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
         <!-- Preview Card (Pinned Above ScrollViewer) -->
@@ -385,13 +400,13 @@
                   controls:ClipHelper.BorderThickness="0">
                 <Grid Margin="14" Height="108">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="176" />
+                        <ColumnDefinition Width="192" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0"
-                            Width="176"
-                            Height="99"
+                            Width="192"
+                            Height="108"
                             VerticalAlignment="Center"
                             Background="{DynamicResource SurfaceInsetWellBrush}"
                             BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
@@ -474,7 +489,7 @@
                             <Border Height="16"
                                     CornerRadius="{DynamicResource ControlCornerRadius}"
                                     Background="{DynamicResource SurfaceGlassBrush}"
-                                    Margin="0,2,48,0"
+                                    Margin="0,0,48,0"
                                     ClipToBounds="True">
                                 <Control Style="{StaticResource SkeletonShimmerStyle}" />
                             </Border>
@@ -657,10 +672,11 @@
                 </Grid>
 
                 <!-- Bottom Indeterminate Accent Bar (Overlaid — 0px layout shift) -->
-                <Control Style="{StaticResource AccentProgressSweepStyle}"
-                         Height="3"
-                         VerticalAlignment="Bottom"
-                         Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
+                <ProgressBar Style="{StaticResource MetroProgressBarStyle}"
+                             IsIndeterminate="True"
+                             Height="3"
+                             VerticalAlignment="Bottom"
+                             Visibility="{Binding IsResolving, Converter={StaticResource BoolToVis}}" />
             </Grid>
         </Border>
 

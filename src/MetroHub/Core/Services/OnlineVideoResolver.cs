@@ -345,8 +345,103 @@ public sealed class OnlineVideoResolver
 
     private const int SearchFetchCount = 30;
     internal const int MaxSearchResults = 18;
+    internal const int MaxSuggestions = 6;
     private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SuggestTimeout = TimeSpan.FromSeconds(3);
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
+
+    public static Task<IReadOnlyList<string>> GetYouTubeSuggestionsAsync(
+        string? query,
+        CancellationToken ct = default) =>
+        GetYouTubeSuggestionsAsync(query, httpClient: null, ct);
+
+    internal static async Task<IReadOnlyList<string>> GetYouTubeSuggestionsAsync(
+        string? query,
+        HttpClient? httpClient,
+        CancellationToken ct = default)
+    {
+        string sanitized = SanitizeSearchQuery(query);
+        if (sanitized.Length < 2 || TryNormalizeInputUrl(sanitized, out _))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(SuggestTimeout);
+
+            string url = $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={Uri.EscapeDataString(sanitized)}";
+            HttpClient client = httpClient ?? HttpHelper.Client;
+            using HttpResponseMessage response = await client.GetAsync(url, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return [];
+            }
+
+            string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            return ParseSuggestionsJson(json, MaxSuggestions);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoResolver.GetYouTubeSuggestionsAsync");
+            return [];
+        }
+    }
+
+    internal static IReadOnlyList<string> ParseSuggestionsJson(string? json, int maxResults = MaxSuggestions)
+    {
+        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0)
+        {
+            return [];
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        using (doc)
+        {
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 2 || root[1].ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<string>(Math.Min(maxResults, root[1].GetArrayLength()));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement el in root[1].EnumerateArray())
+            {
+                if (results.Count >= maxResults)
+                {
+                    break;
+                }
+
+                if (el.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                string cleaned = SanitizeTitle(el.GetString());
+                if (cleaned.Length > 0 && seen.Add(cleaned))
+                {
+                    results.Add(cleaned);
+                }
+            }
+
+            return results;
+        }
+    }
 
     public async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchYouTubeAsync(
         string query,

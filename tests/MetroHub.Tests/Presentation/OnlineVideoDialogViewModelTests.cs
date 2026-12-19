@@ -971,8 +971,91 @@ public class OnlineVideoDialogViewModelTests
 
             Assert.Equal(loadingHeight, oneLineHeight);
             Assert.Equal(loadingHeight, twoLineHeight);
+
+            // Verify autocomplete overlay renders cleanly without template errors
+            vm.SearchSuggestions.Add(new SearchSuggestionItem("tokyo rain"));
+            vm.SearchSuggestions.Add(new SearchSuggestionItem("tokyo rain walk") { IsSelected = true });
+            vm.IsSuggestionsOpen = true;
+            dlg.UpdateLayout();
+            Assert.True(vm.IsSuggestionsOpen);
             dlg.Close();
         });
+    }
+
+    [Fact]
+    public async Task Suggestions_SkipUrlsAndShortQueries_NavigateAndAcceptWithoutReopening()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory = [];
+            var suggestQueries = new List<string>();
+            string? searchedQuery = null;
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution("https://stream.example.com/v.mp4", url, IsDirect: false)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                (query, _, _) =>
+                {
+                    searchedQuery = query;
+                    return Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                        [new OnlineVideoSearchResult("https://www.youtube.com/watch?v=x1", "Tokyo Rain")]);
+                },
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                (query, _) =>
+                {
+                    suggestQueries.Add(query);
+                    return Task.FromResult<IReadOnlyList<string>>(["tokyo rain", "tokyo rain walk", "tokyo rain lofi"]);
+                },
+                suggestDebounce: TimeSpan.Zero);
+
+            // Short query and URLs do not fetch suggestions
+            vm.InputUrl = "t";
+            vm.InputUrl = "https://youtu.be/abc";
+            vm.InputUrl = "youtu.be/abc";
+            await Task.Delay(25);
+            Assert.Empty(suggestQueries);
+            Assert.False(vm.IsSuggestionsOpen);
+
+            // Normal query opens suggestions
+            vm.InputUrl = "tokyo";
+            for (int i = 0; i < 40 && !vm.IsSuggestionsOpen; i++)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.True(vm.IsSuggestionsOpen);
+            Assert.Equal(3, vm.SearchSuggestions.Count);
+            Assert.Equal(-1, vm.SelectedSuggestionIndex);
+
+            // Arrow navigation wraps cleanly
+            vm.MoveSuggestionSelection(1);
+            Assert.Equal(0, vm.SelectedSuggestionIndex);
+            Assert.True(vm.SearchSuggestions[0].IsSelected);
+
+            vm.MoveSuggestionSelection(1);
+            Assert.Equal(1, vm.SelectedSuggestionIndex);
+            Assert.False(vm.SearchSuggestions[0].IsSelected);
+            Assert.True(vm.SearchSuggestions[1].IsSelected);
+
+            // Accepting closes dropdown, searches chosen suggestion, and does not re-open suggestions
+            int countBeforeAccept = suggestQueries.Count;
+            await vm.AcceptSuggestionAsync();
+            await Task.Delay(25);
+
+            Assert.Equal("tokyo rain walk", vm.InputUrl);
+            Assert.Equal("tokyo rain walk", searchedQuery);
+            Assert.False(vm.IsSuggestionsOpen);
+            Assert.Equal(countBeforeAccept, suggestQueries.Count);
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+        }
     }
 
     private static BitmapImage CreateFrozenTestBitmap()

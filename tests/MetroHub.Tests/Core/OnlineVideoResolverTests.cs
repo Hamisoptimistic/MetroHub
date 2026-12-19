@@ -1636,4 +1636,21 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("15.2K views", results[1].ViewCount);
         Assert.Null(results[1].UploadedAgo);
     }
+
+    [Fact]
+    public void ParseSuggestionsJson_CleansDedupesCapsAndRejectsInvalid()
+    {
+        const string json = """
+            ["tokyo rain", ["tokyo rain", "  TOKYO\u3000RAIN ", "４Ｋ tokyo", "tokyo lofi", "tokyo cafe", "tokyo night", "tokyo walk", "extra item"]]
+            """;
+
+        IReadOnlyList<string> results = OnlineVideoResolver.ParseSuggestionsJson(json, maxResults: 6);
+        Assert.Equal(6, results.Count);
+        Assert.Equal("tokyo rain", results[0]);
+        Assert.Equal("4K tokyo", results[1]);
+        Assert.Equal("tokyo walk", results[5]);
+
+        Assert.Empty(OnlineVideoResolver.ParseSuggestionsJson("not json"));
+        Assert.Empty(OnlineVideoResolver.ParseSuggestionsJson("[\"only query\"]"));
+    }
 }

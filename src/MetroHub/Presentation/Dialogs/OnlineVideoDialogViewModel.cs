@@ -95,6 +95,17 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
 }
 
 /// <summary>
+/// Represents one autocomplete suggestion row in <see cref="OnlineVideoDialog"/>.
+/// </summary>
+public sealed partial class SearchSuggestionItem(string text) : ObservableObject
+{
+    public string Text { get; } = text;
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
+
+/// <summary>
 /// ViewModel for managing, previewing, switching, and removing online video wallpapers.
 /// </summary>
 public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisposable
@@ -102,6 +113,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private const string DefaultResolveStatus = "Fetching video info…";
     private const string DefaultSearchError = "Couldn't search YouTube right now. Try again.";
     private const string NoResultsError = "No videos found.";
+    private static readonly TimeSpan DefaultSuggestDebounce = TimeSpan.FromMilliseconds(200);
 
     private readonly SettingsService _settingsService;
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
@@ -109,11 +121,15 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
     private readonly Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>> _youtubeSearcher;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
+    private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>> _youtubeSuggester;
+    private readonly TimeSpan _suggestDebounce;
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     private CancellationTokenSource? _resolveCts;
     private CancellationTokenSource? _previewThumbCts;
     private CancellationTokenSource? _searchThumbCts;
+    private CancellationTokenSource? _suggestCts;
+    private bool _suppressSuggestions;
     private volatile bool _disposed;
 
     [ObservableProperty]
@@ -155,8 +171,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(HasResolvingSourceIcon))]
     private BitmapImage? _resolvingSourceIcon;
 
+    [ObservableProperty]
+    private bool _isSuggestionsOpen;
+
+    public int SelectedSuggestionIndex { get; private set; } = -1;
+
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];
+    public ObservableCollection<SearchSuggestionItem> SearchSuggestions { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> ActiveItems => IsShowingSearchResults ? SearchResults : HistoryItems;
 
     public bool IsNotResolving => !IsResolving;
@@ -181,7 +203,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string, string?, CancellationToken, Task<BitmapImage?>>? thumbnailLoader = null,
         Func<string, CancellationToken, Task<BitmapImage?>>? faviconLoader = null,
         Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? youtubeSearcher = null,
-        Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null)
+        Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null,
+        Func<string, CancellationToken, Task<IReadOnlyList<string>>>? youtubeSuggester = null,
+        TimeSpan? suggestDebounce = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
@@ -189,6 +213,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _faviconLoader = faviconLoader ?? LoadDefaultFaviconAsync;
         _youtubeSearcher = youtubeSearcher ?? OnlineVideoResolver.Instance.SearchYouTubeAsync;
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
+        _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
+        _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
         HistoryItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowGridHeading));
         LoadHistoryFromSettings();
@@ -196,9 +222,130 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     partial void OnInputUrlChanged(string value)
     {
-        if (!_disposed && string.IsNullOrWhiteSpace(value) && (IsShowingSearchResults || IsSearching))
+        if (_disposed) return;
+
+        if (string.IsNullOrWhiteSpace(value) && (IsShowingSearchResults || IsSearching))
         {
             ClearSearchResults();
+        }
+
+        if (_suppressSuggestions)
+        {
+            return;
+        }
+
+        string trimmed = value?.Trim() ?? string.Empty;
+        if (trimmed.Length < 2 || OnlineVideoResolver.TryNormalizeInputUrl(trimmed, out _))
+        {
+            CloseSuggestions();
+            return;
+        }
+
+        CancelCts(ref _suggestCts);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _suggestCts = cts;
+        FetchSuggestionsAsync(trimmed, cts).FireAndForget("OnlineVideoDialogViewModel.FetchSuggestions");
+    }
+
+    public void CloseSuggestions()
+    {
+        CancelCts(ref _suggestCts);
+        IsSuggestionsOpen = false;
+        SelectedSuggestionIndex = -1;
+        SearchSuggestions.Clear();
+    }
+
+    public void MoveSuggestionSelection(int delta)
+    {
+        if (!IsSuggestionsOpen || SearchSuggestions.Count == 0)
+        {
+            return;
+        }
+
+        int count = SearchSuggestions.Count;
+        int next = SelectedSuggestionIndex < 0
+            ? (delta > 0 ? 0 : count - 1)
+            : (SelectedSuggestionIndex + delta + count) % count;
+
+        SelectedSuggestionIndex = next;
+        for (int i = 0; i < count; i++)
+        {
+            SearchSuggestions[i].IsSelected = i == next;
+        }
+    }
+
+    public Task AcceptSuggestionAsync(string? text = null)
+    {
+        string? chosen = text;
+        if (chosen is null && SelectedSuggestionIndex >= 0 && SelectedSuggestionIndex < SearchSuggestions.Count)
+        {
+            chosen = SearchSuggestions[SelectedSuggestionIndex].Text;
+        }
+
+        if (string.IsNullOrWhiteSpace(chosen))
+        {
+            return SearchAsync();
+        }
+
+        _suppressSuggestions = true;
+        try
+        {
+            InputUrl = chosen.Trim();
+        }
+        finally
+        {
+            _suppressSuggestions = false;
+        }
+
+        CloseSuggestions();
+        return SearchAsync();
+    }
+
+    private async Task FetchSuggestionsAsync(string query, CancellationTokenSource cts)
+    {
+        CancellationToken ct = cts.Token;
+        try
+        {
+            if (_suggestDebounce > TimeSpan.Zero)
+            {
+                await Task.Delay(_suggestDebounce, ct).ConfigureAwait(true);
+            }
+
+            if (ct.IsCancellationRequested || !ReferenceEquals(_suggestCts, cts) || _disposed)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> suggestions = await _youtubeSuggester(query, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || !ReferenceEquals(_suggestCts, cts) || _disposed)
+            {
+                return;
+            }
+
+            SelectedSuggestionIndex = -1;
+            SearchSuggestions.Clear();
+            foreach (string item in suggestions)
+            {
+                if (!string.IsNullOrWhiteSpace(item))
+                {
+                    SearchSuggestions.Add(new SearchSuggestionItem(item));
+                }
+            }
+
+            IsSuggestionsOpen = SearchSuggestions.Count > 0;
+        }
+        catch (OperationCanceledException ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchSuggestionsCancelled");
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchSuggestions");
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _suggestCts, null, cts);
+            cts.Dispose();
         }
     }
 
@@ -206,6 +353,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (_disposed) return Task.CompletedTask;
 
+        CloseSuggestions();
         ErrorText = string.Empty;
         string trimmed = InputUrl?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmed))
@@ -470,7 +618,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
 
         ClearSearchResults();
-        InputUrl = string.Empty;
+        CloseSuggestions();
+        _suppressSuggestions = true;
+        try
+        {
+            InputUrl = string.Empty;
+        }
+        finally
+        {
+            _suppressSuggestions = false;
+        }
         ErrorText = string.Empty;
 
         _settingsService.NotifyChanged(backdropChanged
@@ -566,12 +723,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
         CancelCts(ref _searchThumbCts);
+        CancelCts(ref _suggestCts);
         Safe.TryIgnore(_lifetimeCts.Cancel, "OnlineVideoDialogViewModel.Dispose.Cancel");
         _lifetimeCts.Dispose();
 
         ResolvingSourceIcon = null;
         ClearPreview();
         ClearSearchCardItems();
+        SearchSuggestions.Clear();
 
         foreach (OnlineVideoCardItem card in HistoryItems)
         {
