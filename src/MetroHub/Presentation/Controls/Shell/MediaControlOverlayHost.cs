@@ -88,7 +88,14 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
         _barControl.Attach(backdropManager, settingsProvider, () =>
         {
             Hide(immediate: true);
-            _openDialogAction?.Invoke();
+            // Defer ShowDialog until after the overlay window finishes hiding so click/capture unwinds cleanly.
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!_isDisposed)
+                {
+                    _openDialogAction?.Invoke();
+                }
+            }).FireAndForget("MediaControlOverlayHost.OpenDialog");
         });
 
         _intentTimer = new DispatcherTimer(DispatcherPriority.Normal)

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using MetroHub.Core.Services;
 
 namespace MetroHub.Presentation.Controls;
@@ -22,6 +23,9 @@ internal sealed class MediaControlOverlayWindow : Window
 
     private HwndSource? _hwndSource;
     private bool _allowClose;
+    private bool _hasWarmedBackdrop;
+    private bool _isCloaked;
+    private int _showVersion;
 
     public MediaControlOverlayWindow(MediaControlOverlayControl content)
     {
@@ -58,24 +62,63 @@ internal sealed class MediaControlOverlayWindow : Window
 
     public void ShowBar()
     {
+        IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
+        if (!_hasWarmedBackdrop)
+        {
+            _hasWarmedBackdrop = true;
+            // Cloak the first show until WPF renders and DWM commits active Acrylic so it never flashes dark grey.
+            SetCloaked(hwnd, true);
+            if (!IsVisible)
+            {
+                Show();
+            }
+            ActivateNonClientFrame(hwnd);
+
+            int version = ++_showVersion;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (version != _showVersion || !IsVisible) return;
+                ActivateNonClientFrame(hwnd);
+                _ = NativeMethods.DwmFlush();
+                SetCloaked(hwnd, false);
+            }, DispatcherPriority.Loaded).FireAndForget("MediaControlOverlayWindow.Uncloak");
+            return;
+        }
+
         if (!IsVisible)
         {
             Show();
         }
 
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-        {
-            NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW, NativeMethods.DWMWCP_ROUND);
-            _ = NativeMethods.DefWindowProc(hwnd, WM_NCACTIVATE, new IntPtr(1), IntPtr.Zero);
-        }
+        ActivateNonClientFrame(hwnd);
+        SetCloaked(hwnd, false);
     }
 
     public void HideBar()
     {
+        ++_showVersion;
         if (IsVisible)
         {
             Hide();
+        }
+        SetCloaked(new WindowInteropHelper(this).Handle, false);
+    }
+
+    private static void ActivateNonClientFrame(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero)
+        {
+            _ = NativeMethods.DefWindowProc(hwnd, WM_NCACTIVATE, new IntPtr(1), IntPtr.Zero);
+        }
+    }
+
+    private void SetCloaked(IntPtr hwnd, bool cloaked)
+    {
+        if (hwnd == IntPtr.Zero || _isCloaked == cloaked) return;
+        int val = cloaked ? 1 : 0;
+        if (NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAK, ref val, sizeof(int)) == 0)
+        {
+            _isCloaked = cloaked;
         }
     }
 
@@ -107,7 +150,11 @@ internal sealed class MediaControlOverlayWindow : Window
         }
         _hwndSource?.AddHook(OnOverlayWndProc);
 
+        int disableTransitions = 1;
+        _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
+
         NativeMethods.ApplyMica(hwnd, dark: true, NativeMethods.DWMSBT_TRANSIENTWINDOW, NativeMethods.DWMWCP_ROUND);
+        ActivateNonClientFrame(hwnd);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)

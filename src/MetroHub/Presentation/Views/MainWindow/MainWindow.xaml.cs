@@ -657,40 +657,45 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
             return;
         }
 
-        IntPtr foreHwnd = NativeMethods.GetForegroundWindow();
-        uint currentProcessId = (uint)Environment.ProcessId;
-        uint foreProcessId = 0;
-        if (foreHwnd != IntPtr.Zero)
-        {
-            _ = NativeMethods.GetWindowThreadProcessId(foreHwnd, out foreProcessId);
-        }
-
-        // If focus shifted internally to one of our own windows (like a MetroDialog or SettingsWindow), do not dismiss
-        if (foreProcessId == currentProcessId)
+        if (!ShouldDismissForForegroundWindow(NativeMethods.GetForegroundWindow()))
         {
             return;
         }
 
-        // If the incoming foreground window is PowerToys Peek, keep MetroHub visible and floating underneath
+        if (IsVisible && !_isDismissing && Settings.DismissOnDeactivate)
+        {
+            DismissOpenDialogs();
+            HideScreen(restorePreviousFocus: false);
+        }
+    }
+
+    private bool ShouldDismissForForegroundWindow(IntPtr foreHwnd)
+    {
+        // Transient null/invalid foreground handles during owned-window Hide() or modal ShowDialog()
+        // must never dismiss MetroHub.
+        if (foreHwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        uint currentProcessId = (uint)Environment.ProcessId;
+        _ = NativeMethods.GetWindowThreadProcessId(foreHwnd, out uint foreProcessId);
+        if (foreProcessId == 0 || foreProcessId == currentProcessId)
+        {
+            return false;
+        }
+
         if (HandlePeekOverlay(foreHwnd, foreProcessId))
         {
-            return;
+            return false;
         }
 
-        // If the incoming foreground window is a transient tool window or screen capture overlay (Snipping Tool, etc.), do not dismiss
         if (IsTransientToolOverlay(foreHwnd, foreProcessId))
         {
-            return;
+            return false;
         }
 
-        if (IsVisible && !_isDismissing)
-        {
-            if (Settings.DismissOnDeactivate)
-            {
-                DismissOpenDialogs();
-                HideScreen(restorePreviousFocus: false);
-            }
-        }
+        return true;
     }
 
     private void LoadData()
@@ -845,14 +850,14 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
 
             Dispatcher.InvokeAsync(() =>
             {
-                if (IsVisible && !_isDismissing)
-                {
-                    if (Settings.DismissOnDeactivate)
-                    {
-                        DismissOpenDialogs();
-                        HideScreen(restorePreviousFocus: false);
-                    }
-                }
+                if (!IsVisible || _isDismissing || !Settings.DismissOnDeactivate) return;
+
+                // Re-check live foreground window on the UI thread so stale switch events
+                // during owned-window hide or modal dialog open never dismiss MetroHub.
+                if (!ShouldDismissForForegroundWindow(NativeMethods.GetForegroundWindow())) return;
+
+                DismissOpenDialogs();
+                HideScreen(restorePreviousFocus: false);
             }).FireAndForget("MainWindow.DismissOnDeactivate");
         }
     }
