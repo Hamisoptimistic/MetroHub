@@ -1,13 +1,29 @@
 using System;
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 using MetroHub.Core.Services;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Media.Streaming.Adaptive;
+using Windows.Storage.Streams;
 
 namespace MetroHub.Presentation.Controllers;
 
 internal readonly record struct DriftCorrection(double PlaybackRate, bool ShouldSeek, bool UpdateCooldown);
+internal readonly record struct Mp4SidxInfo(int InitEnd, int SidxStart, int SidxEnd, double? DurationSeconds);
+internal enum PendingSeekStatus
+{
+    Pending,
+    Advanced,
+    TimedOut
+}
 
 /// <summary>
 /// Coordinates companion audio playback for split-stream online video wallpapers
@@ -19,13 +35,20 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private const double DriftHardSeekMs = 500.0;
     private const double DriftNudgeFastRate = 1.03;
     private const double DriftNudgeSlowRate = 0.97;
+    private const double SeekAdvanceClearMs = 200.0;
     private static readonly TimeSpan DriftCorrectionCooldown = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan AudioSeekTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan DriftSeekTimeoutBackoff = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan SidxProbeTimeout = TimeSpan.FromSeconds(3);
+    private const int SidxProbeInitialBytes = 8192;
+    private const int SidxProbeMaxBytes = 65536;
 
     private readonly Dispatcher _dispatcher;
     private readonly Action<string, string>? _onAudioFailed;
 
     private MediaPlayer? _audioPlayer;
     private MediaSource? _currentAudioSource;
+    private AdaptiveMediaSource? _currentAdaptiveSource;
     private string? _audioUrl;
     private string? _loadedAudioUrl;
     private bool _isLive;
@@ -36,13 +59,19 @@ internal sealed class VideoBackdropAudioSync : IDisposable
     private bool _isQualitySwapHold;
     private bool _isAudioOpening;
     private bool _isAudioBuffering;
+    private bool _isAudioSeeking;
+    private bool _holdVideoForAudioSeek;
     private bool _isAudioOpened;
     private bool _pendingSeekToVideoPosition;
     private bool _hasRetriedCurrentAudioUrl;
     private bool _isHoldingVideo;
     private bool _isDisposed;
     private int _generation;
+    private int _seekToken;
     private TimeSpan _livePosOffset;
+    private TimeSpan _audioSeekTarget;
+    private DateTime _audioSeekStartedUtc = DateTime.MinValue;
+    private DateTime _nextDriftAllowedUtc = DateTime.MinValue;
     private DateTime _lastDriftCorrectionUtc = DateTime.MinValue;
 
     private Func<(TimeSpan Position, bool CanSeek)>? _getVideoPosition;
@@ -148,12 +177,8 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         }
 
         ResetPlaybackRate();
-        _lastDriftCorrectionUtc = DateTime.MinValue;
-        if (_audioPlayer.PlaybackSession.CanSeek)
-        {
-            TimeSpan clamped = position < TimeSpan.Zero ? TimeSpan.Zero : position;
-            Safe.TryIgnore(() => _audioPlayer.PlaybackSession.Position = clamped, "VideoBackdropAudioSync.Seek");
-        }
+        _lastDriftCorrectionUtc = DateTime.UtcNow;
+        BeginAudioSeek(position, holdVideo: true, "VideoBackdropAudioSync.Seek");
 
         SyncPlaybackState();
     }
@@ -193,10 +218,10 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         }
 
         ResetPlaybackRate();
-        _lastDriftCorrectionUtc = DateTime.MinValue;
-        if (!_isLive && _audioPlayer.PlaybackSession.CanSeek)
+        _lastDriftCorrectionUtc = DateTime.UtcNow;
+        if (!_isLive)
         {
-            Safe.TryIgnore(() => _audioPlayer.PlaybackSession.Position = position, "VideoBackdropAudioSync.LoopSeek");
+            BeginAudioSeek(position, holdVideo: false, "VideoBackdropAudioSync.LoopSeek");
         }
 
         SyncPlaybackState();
@@ -240,6 +265,26 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             : new DriftCorrection(1.0, ShouldSeek: false, UpdateCooldown: false);
     }
 
+    internal static PendingSeekStatus EvaluatePendingSeek(
+        TimeSpan seekTarget,
+        TimeSpan currentAudioPos,
+        bool isPlaying,
+        DateTime seekStartedUtc,
+        DateTime utcNow)
+    {
+        if (isPlaying && (currentAudioPos - seekTarget).TotalMilliseconds >= SeekAdvanceClearMs)
+        {
+            return PendingSeekStatus.Advanced;
+        }
+
+        if (seekStartedUtc != DateTime.MinValue && (utcNow - seekStartedUtc) >= AudioSeekTimeout)
+        {
+            return PendingSeekStatus.TimedOut;
+        }
+
+        return PendingSeekStatus.Pending;
+    }
+
     public void TickDriftSync(DateTime utcNow)
     {
         if (_isDisposed ||
@@ -247,19 +292,61 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _isMuted ||
             !_isAudioOpened ||
             _isAudioOpening ||
-            _isAudioBuffering ||
             _isVideoPaused ||
-            _isVideoBuffering ||
             _isQualitySwapHold ||
-            (_isVideoBusy?.Invoke() ?? false) ||
             _audioPlayer == null ||
             _getVideoPosition == null)
         {
             return;
         }
 
+        bool videoBusyNow = _isVideoBusy?.Invoke() ?? false;
+        if (_isVideoBuffering && !videoBusyNow)
+        {
+            _isVideoBuffering = false;
+            _lastDriftCorrectionUtc = utcNow;
+            SyncPlaybackState();
+            return;
+        }
+
+        if (_isVideoBuffering || videoBusyNow)
+        {
+            return;
+        }
+
         MediaPlaybackSession session = _audioPlayer.PlaybackSession;
-        if (session.PlaybackState != MediaPlaybackState.Playing)
+        MediaPlaybackState state = session.PlaybackState;
+
+        if (_isAudioSeeking)
+        {
+            TimeSpan currentAudioPos = session.Position;
+            PendingSeekStatus status = EvaluatePendingSeek(
+                _audioSeekTarget,
+                currentAudioPos,
+                state == MediaPlaybackState.Playing,
+                _audioSeekStartedUtc,
+                utcNow);
+            if (status == PendingSeekStatus.Advanced)
+            {
+                ClearAudioSeek(resetBackoff: true);
+                _lastDriftCorrectionUtc = utcNow;
+                SyncPlaybackState();
+            }
+            else if (status == PendingSeekStatus.TimedOut)
+            {
+                VideoWallpaperLog.Warn(
+                    "AudioSync",
+                    "SeekTimeout",
+                    $"target={_audioSeekTarget:mm\\:ss\\.fff}, pos={currentAudioPos:mm\\:ss\\.fff}, backoff={DriftSeekTimeoutBackoff.TotalSeconds:0}s");
+                ClearAudioSeek(resetBackoff: false);
+                _nextDriftAllowedUtc = utcNow + DriftSeekTimeoutBackoff;
+                _lastDriftCorrectionUtc = utcNow;
+                SyncPlaybackState();
+            }
+            return;
+        }
+
+        if (_isAudioBuffering || state != MediaPlaybackState.Playing || utcNow < _nextDriftAllowedUtc)
         {
             return;
         }
@@ -281,12 +368,12 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             ResetPlaybackRate();
             if (allowSeek)
             {
-                Safe.TryIgnore(() => session.Position = alignedVideoPos, "VideoBackdropAudioSync.DriftSeek");
+                double driftMs = (alignedVideoPos - audioPos).TotalMilliseconds;
+                BeginAudioSeek(alignedVideoPos, holdVideo: false, "VideoBackdropAudioSync.DriftSeek");
                 if (correction.UpdateCooldown)
                 {
                     _lastDriftCorrectionUtc = utcNow;
                 }
-                double driftMs = (alignedVideoPos - audioPos).TotalMilliseconds;
                 if (Math.Abs(driftMs) >= 500.0)
                 {
                     VideoWallpaperLog.Info("AudioSync", "DriftSeek", $"drift={driftMs:0}ms, pos={alignedVideoPos:mm\\:ss\\.fff}");
@@ -332,6 +419,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _audioPlayer.PlaybackSession.PlaybackStateChanged -= OnAudioPlaybackStateChanged;
             _audioPlayer.PlaybackSession.BufferingStarted -= OnAudioBufferingStarted;
             _audioPlayer.PlaybackSession.BufferingEnded -= OnAudioBufferingEnded;
+            _audioPlayer.PlaybackSession.SeekCompleted -= OnAudioSeekCompleted;
             _audioPlayer.Dispose();
             _audioPlayer = null;
         }
@@ -355,6 +443,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _audioPlayer.PlaybackSession.PlaybackStateChanged += OnAudioPlaybackStateChanged;
         _audioPlayer.PlaybackSession.BufferingStarted += OnAudioBufferingStarted;
         _audioPlayer.PlaybackSession.BufferingEnded += OnAudioBufferingEnded;
+        _audioPlayer.PlaybackSession.SeekCompleted += OnAudioSeekCompleted;
     }
 
     private void OpenCurrentAudioUrl()
@@ -371,31 +460,217 @@ internal sealed class VideoBackdropAudioSync : IDisposable
 
             SetVideoHold(true);
 
-            var nextSource = MediaSource.CreateFromUri(new Uri(_audioUrl, UriKind.Absolute));
-            MediaSource? previousSource = _currentAudioSource;
-            string? previousUrl = _loadedAudioUrl;
-
-            _currentAudioSource = nextSource;
-            _loadedAudioUrl = _audioUrl;
-            if (!string.Equals(previousUrl, _audioUrl, StringComparison.OrdinalIgnoreCase))
+            string targetUrl = _audioUrl;
+            if (!_isLive &&
+                Uri.TryCreate(targetUrl, UriKind.Absolute, out Uri? uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+                !targetUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) &&
+                !targetUrl.Contains(".mpd", StringComparison.OrdinalIgnoreCase))
             {
-                WinInetVideoCacheCleaner.Acquire(_audioUrl);
-            }
-            _audioPlayer!.IsMuted = false;
-            _audioPlayer.Volume = _volume;
-            _audioPlayer.Source = nextSource;
+                Task.Run(async () =>
+                {
+                    (MediaSource? dashSource, AdaptiveMediaSource? ams) = await TryCreateDashAudioSourceAsync(targetUrl).ConfigureAwait(false);
+                    if (_isDisposed || gen != Volatile.Read(ref _generation))
+                    {
+                        dashSource?.Dispose();
+                        ams?.Dispose();
+                        return;
+                    }
 
-            previousSource?.Dispose();
-            if (!string.Equals(previousUrl, _audioUrl, StringComparison.OrdinalIgnoreCase))
-            {
-                WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
+                    _dispatcher.InvokeAsync(() =>
+                    {
+                        if (_isDisposed || gen != Volatile.Read(ref _generation) || _isMuted || !string.Equals(_audioUrl, targetUrl, StringComparison.Ordinal))
+                        {
+                            dashSource?.Dispose();
+                            ams?.Dispose();
+                            return;
+                        }
+
+                        AttachAudioSource(targetUrl, dashSource ?? MediaSource.CreateFromUri(uri), ams);
+                    }).FireAndForget("VideoBackdropAudioSync.AttachDashAudioSource");
+                }).FireAndForget("VideoBackdropAudioSync.ProbeDashAudioSource");
+                return;
             }
+
+            AttachAudioSource(targetUrl, MediaSource.CreateFromUri(new Uri(targetUrl, UriKind.Absolute)), null);
         }
         catch (Exception ex)
         {
             VideoWallpaperLog.Warn("AudioSync", "OpenFail", $"source={VideoWallpaperLog.SummarizeUrl(_audioUrl)}", ex);
             ResetAudioState();
         }
+    }
+
+    private void AttachAudioSource(string url, MediaSource nextSource, AdaptiveMediaSource? nextAdaptiveSource)
+    {
+        try
+        {
+            MediaSource? previousSource = _currentAudioSource;
+            AdaptiveMediaSource? previousAdaptive = _currentAdaptiveSource;
+            string? previousUrl = _loadedAudioUrl;
+
+            _currentAudioSource = nextSource;
+            _currentAdaptiveSource = nextAdaptiveSource;
+            _loadedAudioUrl = url;
+            if (!string.Equals(previousUrl, url, StringComparison.OrdinalIgnoreCase))
+            {
+                WinInetVideoCacheCleaner.Acquire(url);
+            }
+            _audioPlayer!.IsMuted = false;
+            _audioPlayer.Volume = _volume;
+            _audioPlayer.Source = nextSource;
+
+            previousSource?.Dispose();
+            previousAdaptive?.Dispose();
+            if (!string.Equals(previousUrl, url, StringComparison.OrdinalIgnoreCase))
+            {
+                WinInetVideoCacheCleaner.ReleaseAndEvict(previousUrl);
+            }
+        }
+        catch (Exception ex)
+        {
+            nextSource.Dispose();
+            nextAdaptiveSource?.Dispose();
+            VideoWallpaperLog.Warn("AudioSync", "OpenFail", $"source={VideoWallpaperLog.SummarizeUrl(url)}", ex);
+            ResetAudioState();
+        }
+    }
+
+    internal static bool TryParseMp4Sidx(ReadOnlySpan<byte> data, out Mp4SidxInfo info)
+    {
+        info = default;
+        int off = 0;
+        while (off + 8 <= data.Length)
+        {
+            uint size = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(off, 4));
+            if (size < 8) return false;
+            ReadOnlySpan<byte> boxType = data.Slice(off + 4, 4);
+            if (boxType.SequenceEqual("sidx"u8))
+            {
+                if (off == 0) return false;
+                int sidxEnd = off + (int)size - 1;
+                double? durationSeconds = null;
+                if (sidxEnd < data.Length && size >= 32)
+                {
+                    byte version = data[off + 8];
+                    uint timescale = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(off + 16, 4));
+                    int refCountOff = version == 0 ? off + 30 : off + 38;
+                    int entriesOff = refCountOff + 2;
+                    if (timescale > 0 && refCountOff + 2 <= sidxEnd + 1)
+                    {
+                        ushort refCount = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(refCountOff, 2));
+                        if (entriesOff + refCount * 12 <= sidxEnd + 1)
+                        {
+                            ulong totalDuration = 0;
+                            for (int i = 0; i < refCount; i++)
+                            {
+                                totalDuration += BinaryPrimitives.ReadUInt32BigEndian(data.Slice(entriesOff + i * 12 + 4, 4));
+                            }
+                            if (totalDuration > 0)
+                            {
+                                durationSeconds = totalDuration / (double)timescale;
+                            }
+                        }
+                    }
+                }
+
+                info = new Mp4SidxInfo(off - 1, off, sidxEnd, durationSeconds);
+                return true;
+            }
+
+            if (off > int.MaxValue - (int)size) return false;
+            off += (int)size;
+        }
+
+        return false;
+    }
+
+    internal static string BuildAudioDashMpd(string url, Mp4SidxInfo sidx)
+    {
+        string dur = sidx.DurationSeconds!.Value.ToString("0.###", CultureInfo.InvariantCulture);
+        string escapedUrl = SecurityElement.Escape(url) ?? string.Empty;
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT{dur}S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
+              <Period>
+                <AdaptationSet mimeType="audio/mp4" segmentAlignment="true">
+                  <Representation id="1" bandwidth="128000">
+                    <BaseURL>{escapedUrl}</BaseURL>
+                    <SegmentBase indexRange="{sidx.SidxStart}-{sidx.SidxEnd}">
+                      <Initialization range="0-{sidx.InitEnd}" />
+                    </SegmentBase>
+                  </Representation>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+            """;
+    }
+
+    private static async Task<(MediaSource? Source, AdaptiveMediaSource? Adaptive)> TryCreateDashAudioSourceAsync(string url)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(SidxProbeTimeout);
+            byte[]? head = await FetchRangeBytesAsync(url, 0, SidxProbeInitialBytes - 1, cts.Token).ConfigureAwait(false);
+            if (head == null || !TryParseMp4Sidx(head, out Mp4SidxInfo sidx))
+            {
+                return (null, null);
+            }
+
+            if (sidx.DurationSeconds is null && sidx.SidxEnd < SidxProbeMaxBytes)
+            {
+                byte[]? fullHead = await FetchRangeBytesAsync(url, 0, sidx.SidxEnd, cts.Token).ConfigureAwait(false);
+                if (fullHead == null || !TryParseMp4Sidx(fullHead, out sidx) || sidx.DurationSeconds is null)
+                {
+                    return (null, null);
+                }
+            }
+
+            if (sidx.DurationSeconds is not > 0)
+            {
+                return (null, null);
+            }
+
+            string mpd = BuildAudioDashMpd(url, sidx);
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteString(mpd);
+                await writer.StoreAsync();
+                await writer.FlushAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+
+            AdaptiveMediaSourceCreationResult result = await AdaptiveMediaSource.CreateFromStreamAsync(
+                stream,
+                new Uri("https://localhost/audio.mpd"),
+                "application/dash+xml");
+            if (result.Status != AdaptiveMediaSourceCreationStatus.Success || result.MediaSource == null)
+            {
+                return (null, null);
+            }
+
+            MediaSource mediaSource = MediaSource.CreateFromAdaptiveMediaSource(result.MediaSource);
+            return (mediaSource, result.MediaSource);
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "VideoBackdropAudioSync.TryCreateDashAudioSourceAsync");
+            return (null, null);
+        }
+    }
+
+    private static async Task<byte[]?> FetchRangeBytesAsync(string url, long from, long to, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Range = new RangeHeaderValue(from, to);
+        using HttpResponseMessage resp = await HttpHelper.Client.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+        if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent)
+        {
+            return null;
+        }
+        return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
     }
 
     private void ResetAudioState(bool clearUrl = false)
@@ -408,11 +683,48 @@ internal sealed class VideoBackdropAudioSync : IDisposable
         _livePosOffset = TimeSpan.Zero;
         _isAudioOpening = false;
         _isAudioBuffering = false;
+        Interlocked.Increment(ref _seekToken);
+        ClearAudioSeek(resetBackoff: true);
         _isAudioOpened = false;
         _lastDriftCorrectionUtc = DateTime.MinValue;
         ResetPlaybackRate();
         ReleaseSource();
         SetVideoHold(false);
+    }
+
+    private void BeginAudioSeek(TimeSpan target, bool holdVideo, string logContext)
+    {
+        if (_audioPlayer == null || !_audioPlayer.PlaybackSession.CanSeek) return;
+
+        TimeSpan clamped = target < TimeSpan.Zero ? TimeSpan.Zero : target;
+        DateTime nowUtc = DateTime.UtcNow;
+        Interlocked.Increment(ref _seekToken);
+        _isAudioSeeking = true;
+        _holdVideoForAudioSeek = holdVideo;
+        _audioSeekStartedUtc = nowUtc;
+        _audioSeekTarget = clamped;
+        _lastDriftCorrectionUtc = nowUtc;
+
+        try
+        {
+            _audioPlayer.PlaybackSession.Position = clamped;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, logContext);
+            ClearAudioSeek(resetBackoff: false);
+        }
+    }
+
+    private void ClearAudioSeek(bool resetBackoff)
+    {
+        _isAudioSeeking = false;
+        _holdVideoForAudioSeek = false;
+        _audioSeekStartedUtc = DateTime.MinValue;
+        if (resetBackoff)
+        {
+            _nextDriftAllowedUtc = DateTime.MinValue;
+        }
     }
 
     private void SyncPlaybackState()
@@ -424,10 +736,10 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             return;
         }
 
-        bool audioBusy = _isAudioOpening || _isAudioBuffering;
-        SetVideoHold(audioBusy);
-
+        bool audioBusy = _isAudioOpening || _isAudioBuffering || (_isAudioSeeking && _holdVideoForAudioSeek);
         bool videoBusy = _isVideoBuffering || _isQualitySwapHold || (_isVideoBusy?.Invoke() ?? false);
+        SetVideoHold(audioBusy && !videoBusy);
+
         if (_isVideoPaused || videoBusy)
         {
             PauseAudioPlayer();
@@ -483,6 +795,12 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _currentAudioSource = null;
         }
 
+        if (_currentAdaptiveSource != null)
+        {
+            Safe.TryIgnore(() => _currentAdaptiveSource.Dispose(), "VideoBackdropAudioSync.DisposeAdaptiveSource");
+            _currentAdaptiveSource = null;
+        }
+
         WinInetVideoCacheCleaner.ReleaseAndEvict(urlToEvict);
     }
 
@@ -519,10 +837,10 @@ internal sealed class VideoBackdropAudioSync : IDisposable
                                       Math.Abs((videoPos - audioPos).TotalMilliseconds) > 150.0;
                     if (shouldSeek)
                     {
-                        Safe.TryIgnore(
-                            () => _audioPlayer.PlaybackSession.Position = videoPos,
+                        BeginAudioSeek(
+                            videoPos,
+                            holdVideo: true,
                             forceSeek ? "VideoBackdropAudioSync.SeekOnUnmute" : "VideoBackdropAudioSync.InitialAlign");
-                        _lastDriftCorrectionUtc = DateTime.UtcNow;
                     }
                 }
             }
@@ -629,5 +947,27 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             _isAudioBuffering = false;
             SyncPlaybackState();
         }).FireAndForget("VideoBackdropAudioSync.OnAudioBufferingEnded");
+    }
+
+    private void OnAudioSeekCompleted(MediaPlaybackSession sender, object args)
+    {
+        int gen = Volatile.Read(ref _generation);
+        int seekToken = Volatile.Read(ref _seekToken);
+        _dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed ||
+                gen != Volatile.Read(ref _generation) ||
+                seekToken != Volatile.Read(ref _seekToken) ||
+                _audioUrl == null ||
+                _isMuted ||
+                !_isAudioSeeking)
+            {
+                return;
+            }
+
+            ClearAudioSeek(resetBackoff: true);
+            _lastDriftCorrectionUtc = DateTime.UtcNow;
+            SyncPlaybackState();
+        }).FireAndForget("VideoBackdropAudioSync.OnAudioSeekCompleted");
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using MetroHub.Presentation.Controllers;
 using Windows.Media.Playback;
 using Xunit;
@@ -151,5 +152,118 @@ public class VideoBackdropAudioSyncTests
         Assert.Equal(
             "Unknown: Audio failed",
             VideoBackdropAudioSync.FormatMediaFailedMessage(MediaPlayerError.Unknown, "", null));
+    }
+
+    [Theory]
+    [InlineData(0, true, 1)]
+    [InlineData(199, true, 5)]
+    [InlineData(500, false, 2)]
+    public void EvaluatePendingSeek_BeforeAdvanceOrTimeout_RemainsPending(int advanceMs, bool isPlaying, int elapsedSeconds)
+    {
+        TimeSpan target = TimeSpan.FromSeconds(120);
+        PendingSeekStatus status = VideoBackdropAudioSync.EvaluatePendingSeek(
+            target,
+            target + TimeSpan.FromMilliseconds(advanceMs),
+            isPlaying,
+            BaseUtc,
+            BaseUtc + TimeSpan.FromSeconds(elapsedSeconds));
+
+        Assert.Equal(PendingSeekStatus.Pending, status);
+    }
+
+    [Fact]
+    public void EvaluatePendingSeek_WhenPlayingAndAdvancedPastTarget_ReturnsAdvanced()
+    {
+        TimeSpan target = TimeSpan.FromSeconds(120);
+        PendingSeekStatus status = VideoBackdropAudioSync.EvaluatePendingSeek(
+            target,
+            target + TimeSpan.FromMilliseconds(200),
+            isPlaying: true,
+            BaseUtc,
+            BaseUtc + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(PendingSeekStatus.Advanced, status);
+    }
+
+    [Fact]
+    public void EvaluatePendingSeek_WhenStuckPastTimeout_ReturnsTimedOut()
+    {
+        TimeSpan target = TimeSpan.FromSeconds(120);
+        PendingSeekStatus status = VideoBackdropAudioSync.EvaluatePendingSeek(
+            target,
+            target,
+            isPlaying: false,
+            BaseUtc,
+            BaseUtc + TimeSpan.FromSeconds(6));
+
+        Assert.Equal(PendingSeekStatus.TimedOut, status);
+    }
+
+    [Fact]
+    public void TryParseMp4Sidx_ValidFragmentedHeader_ReturnsExactRangesAndDuration()
+    {
+        // ftyp (12B) + sidx v0 (32 + 2*12 = 56B)
+        byte[] buf = new byte[12 + 56];
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0, 4), 12);
+        "ftyp"u8.CopyTo(buf.AsSpan(4, 4));
+
+        int sidxOff = 12;
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(sidxOff, 4), 56);
+        "sidx"u8.CopyTo(buf.AsSpan(sidxOff + 4, 4));
+        buf[sidxOff + 8] = 0; // version 0
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(sidxOff + 16, 4), 44100); // timescale
+        BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(sidxOff + 30, 2), 2); // refCount
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(sidxOff + 32 + 4, 4), 441000); // 10s
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(sidxOff + 44 + 4, 4), 220500); // 5s
+
+        bool ok = VideoBackdropAudioSync.TryParseMp4Sidx(buf, out Mp4SidxInfo info);
+
+        Assert.True(ok);
+        Assert.Equal(11, info.InitEnd);
+        Assert.Equal(12, info.SidxStart);
+        Assert.Equal(67, info.SidxEnd);
+        Assert.Equal(15.0, info.DurationSeconds);
+    }
+
+    [Fact]
+    public void TryParseMp4Sidx_TruncatedSidx_ReturnsRangesWithNullDuration()
+    {
+        byte[] buf = new byte[12 + 16];
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0, 4), 12);
+        "ftyp"u8.CopyTo(buf.AsSpan(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(12, 4), 1640);
+        "sidx"u8.CopyTo(buf.AsSpan(16, 4));
+
+        bool ok = VideoBackdropAudioSync.TryParseMp4Sidx(buf, out Mp4SidxInfo info);
+
+        Assert.True(ok);
+        Assert.Equal(11, info.InitEnd);
+        Assert.Equal(12, info.SidxStart);
+        Assert.Equal(1651, info.SidxEnd);
+        Assert.Null(info.DurationSeconds);
+    }
+
+    [Fact]
+    public void TryParseMp4Sidx_WithoutSidx_ReturnsFalse()
+    {
+        byte[] buf = new byte[24];
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0, 4), 12);
+        "ftyp"u8.CopyTo(buf.AsSpan(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(12, 4), 12);
+        "moov"u8.CopyTo(buf.AsSpan(16, 4));
+
+        Assert.False(VideoBackdropAudioSync.TryParseMp4Sidx(buf, out _));
+    }
+
+    [Fact]
+    public void BuildAudioDashMpd_EscapesUrlAndFormatsRanges()
+    {
+        var sidx = new Mp4SidxInfo(InitEnd: 722, SidxStart: 723, SidxEnd: 2362, DurationSeconds: 1337.748);
+        string mpd = VideoBackdropAudioSync.BuildAudioDashMpd("https://example.com/audio?a=1&b=2", sidx);
+
+        Assert.Contains("mediaPresentationDuration=\"PT1337.748S\"", mpd);
+        Assert.Contains("<BaseURL>https://example.com/audio?a=1&amp;b=2</BaseURL>", mpd);
+        Assert.Contains("indexRange=\"723-2362\"", mpd);
+        Assert.Contains("<Initialization range=\"0-722\" />", mpd);
     }
 }

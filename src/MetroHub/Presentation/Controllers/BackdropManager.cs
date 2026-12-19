@@ -211,9 +211,8 @@ public sealed class BackdropManager : IDisposable
 
         if (_compositionVideoHost is { IsActive: true } compHost)
         {
-            if (!compHost.CanSeek) return;
-            compHost.Seek(position);
-            _audioSync?.NotifyVideoSeeked(compHost.Position);
+            if (compHost.Seek(position) is not TimeSpan target) return;
+            _audioSync?.NotifyVideoSeeked(target);
             OnlineVideoStateChanged?.Invoke();
             return;
         }
@@ -2657,11 +2656,8 @@ public sealed class BackdropManager : IDisposable
         {
             if (isComposition && _compositionVideoHost is { IsActive: true, CanSeek: true } compHost)
             {
-                if (pos > TimeSpan.Zero)
-                {
-                    compHost.Seek(pos);
-                }
-                _audioSync?.NotifyVideoSeeked(pos);
+                TimeSpan target = pos > TimeSpan.Zero ? (compHost.Seek(pos) ?? pos) : pos;
+                _audioSync?.NotifyVideoSeeked(target);
             }
             else if (!isComposition && _wallpaperVideo is { Visibility: Visibility.Visible, Source: not null } &&
                      _wallpaperVideo.NaturalDuration.HasTimeSpan)

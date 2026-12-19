@@ -76,6 +76,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private bool _isDisposed;
     private int _loadGeneration;
     private long _sourceSetTimestamp;
+    private static readonly TimeSpan VideoSeekTimeout = TimeSpan.FromSeconds(6);
+    private bool _isSeeking;
+    private long _seekStartedTimestamp;
+    private int _seekToken;
     private long _bufferingStartedTimestamp;
     private TimeSpan _lastObservedPosition;
     private Action<TimeSpan>? _videoLooped;
@@ -101,7 +105,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     public string LastDurationText { get; private set; } = string.Empty;
     public bool LastCanSeek { get; private set; }
     public double LastOpenElapsedMs { get; private set; }
-    public bool IsOpeningOrBuffering => _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
+    private bool IsSeekInProgress =>
+        _isSeeking &&
+        _seekStartedTimestamp > 0 &&
+        Stopwatch.GetElapsedTime(_seekStartedTimestamp) < VideoSeekTimeout;
+
+    public bool IsOpeningOrBuffering =>
+        _mediaPlayer?.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering ||
+        IsSeekInProgress;
     public double BufferingProgress => ReadBufferingProgress(_mediaPlayer?.PlaybackSession);
     public TimeSpan Position => _mediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
     public TimeSpan NaturalDuration => _mediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
@@ -153,6 +164,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             }
 
             _loadGeneration++;
+            ClearSeekState();
             _sourceSetTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
             Volatile.Write(ref _lastBufferingProgress, 0.0);
@@ -243,11 +255,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public void Seek(TimeSpan position)
+    public TimeSpan? Seek(TimeSpan position)
     {
-        if (_isDisposed || _mediaPlayer == null) return;
+        if (_isDisposed || _mediaPlayer == null) return null;
         MediaPlaybackSession session = _mediaPlayer.PlaybackSession;
-        if (!session.CanSeek) return;
+        if (!session.CanSeek) return null;
 
         TimeSpan target = position < TimeSpan.Zero ? TimeSpan.Zero : position;
         TimeSpan duration = session.NaturalDuration;
@@ -256,8 +268,22 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             target = duration;
         }
 
+        Interlocked.Increment(ref _seekToken);
+        _isSeeking = true;
+        Interlocked.Exchange(ref _seekStartedTimestamp, Stopwatch.GetTimestamp());
         _lastObservedPosition = target;
-        Safe.TryIgnore(() => session.Position = target, "CompositionVideoBackdropHost.Seek");
+        BufferingStateChanged?.Invoke(true);
+        try
+        {
+            session.Position = target;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "CompositionVideoBackdropHost.Seek");
+            ClearSeekState();
+            BufferingStateChanged?.Invoke(IsOpeningOrBuffering);
+        }
+        return target;
     }
 
     public void SetAudioBufferingHold(bool hold)
@@ -433,6 +459,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
         _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
         _mediaPlayer.PlaybackSession.BufferingProgressChanged += OnBufferingProgressChanged;
+        _mediaPlayer.PlaybackSession.SeekCompleted += OnSeekCompleted;
         SyncLoopTrackingSubscription();
 
         _mediaPlayer.SetSurfaceSize(new Windows.Foundation.Size(Math.Max(1, _pixelWidth), Math.Max(1, _pixelHeight)));
@@ -766,9 +793,32 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         {
             if (!_isDisposed && _isActive && gen == _loadGeneration)
             {
-                BufferingStateChanged?.Invoke(false);
+                BufferingStateChanged?.Invoke(IsSeekInProgress);
             }
         }).FireAndForget("CompositionVideoBackdropHost.OnBufferingEnded");
+    }
+
+    private void ClearSeekState()
+    {
+        Interlocked.Increment(ref _seekToken);
+        _isSeeking = false;
+        Interlocked.Exchange(ref _seekStartedTimestamp, 0);
+    }
+
+    private void OnSeekCompleted(MediaPlaybackSession sender, object args)
+    {
+        int gen = _loadGeneration;
+        int seekToken = Volatile.Read(ref _seekToken);
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isActive || gen != _loadGeneration || seekToken != Volatile.Read(ref _seekToken) || !_isSeeking)
+            {
+                return;
+            }
+
+            ClearSeekState();
+            BufferingStateChanged?.Invoke(IsOpeningOrBuffering);
+        }).FireAndForget("CompositionVideoBackdropHost.OnSeekCompleted");
     }
 
     private void OnBufferingProgressChanged(MediaPlaybackSession sender, object args)
@@ -1003,6 +1053,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
             _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;
             _mediaPlayer.PlaybackSession.BufferingProgressChanged -= OnBufferingProgressChanged;
+            _mediaPlayer.PlaybackSession.SeekCompleted -= OnSeekCompleted;
             ReleaseMediaSource();
         }
         VideoOpened = null;
