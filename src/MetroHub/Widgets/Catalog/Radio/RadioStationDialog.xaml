@@ -677,7 +677,7 @@
                                     </Grid.Style>
                                     <TextBox x:Name="RadioDirectUrlInput"
                                              controls:InputHelper.Icon="Link24"
-                                             controls:InputHelper.Placeholder="Stream link..."
+                                             controls:InputHelper.Placeholder="Paste stream link"
                                              TextChanged="OnRadioDirectUrlTextChanged"
                                              KeyDown="OnRadioDirectInputKeyDown" />
                                 </Grid>
@@ -719,7 +719,7 @@
 
                                 <TextBox x:Name="RadioDirectNameInput"
                                          controls:InputHelper.Icon="Rename20"
-                                         controls:InputHelper.Placeholder="Station Name..."
+                                         controls:InputHelper.Placeholder="Station name"
                                          TextChanged="OnRadioDirectNameTextChanged"
                                          KeyDown="OnRadioDirectInputKeyDown" />
 
