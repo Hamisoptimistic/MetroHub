@@ -54,12 +54,6 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         base.OnClosed(e);
     }
 
-    private void OnSearchClick(object sender, RoutedEventArgs e)
-    {
-        GridScrollViewer.ScrollToTop();
-        _viewModel.SearchAsync().FireAndForget("OnlineVideoDialog.SearchClick");
-    }
-
     private void OnUrlInputKeyDown(object sender, KeyEventArgs e)
     {
         switch (e.Key)

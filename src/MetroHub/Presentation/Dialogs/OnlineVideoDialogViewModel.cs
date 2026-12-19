@@ -145,7 +145,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private volatile bool _disposed;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasInputText))]
     private string _inputUrl = string.Empty;
 
     [ObservableProperty]
@@ -212,7 +211,6 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public ObservableCollection<OnlineVideoCardItem> ActiveItems => IsShowingSearchResults ? SearchResults : HistoryItems;
 
     public bool IsNotResolving => !IsResolving;
-    public bool HasInputText => !string.IsNullOrWhiteSpace(InputUrl);
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasPreview => Preview is not null;
     public bool HasResolvingSourceIcon => ResolvingSourceIcon is not null;
