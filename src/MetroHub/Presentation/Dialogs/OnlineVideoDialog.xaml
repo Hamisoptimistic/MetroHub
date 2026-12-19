@@ -31,45 +31,11 @@
                     </Border>
 
                     <Button x:Name="PART_CloseButton"
+                            Style="{DynamicResource WindowCloseButtonStyle}"
                             Width="48"
                             Height="48"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Top"
-                            Margin="0"
                             Panel.ZIndex="100"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Foreground="{DynamicResource TextSecondaryBrush}"
-                            Cursor="Hand"
-                            FocusVisualStyle="{x:Null}"
-                            ToolTip="Close (Esc)">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="CloseBorder" Background="{TemplateBinding Background}">
-                                    <Path x:Name="CloseIcon"
-                                          Width="10" Height="10"
-                                          Data="M 0.5,0.5 L 9.5,9.5 M 0.5,9.5 L 9.5,0.5"
-                                          Stroke="{TemplateBinding Foreground}"
-                                          StrokeThickness="1.2"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          SnapsToDevicePixels="False"
-                                          UseLayoutRounding="False"
-                                          HorizontalAlignment="Center"
-                                          VerticalAlignment="Center" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="CloseBorder" Property="Background" Value="#0EFFFFFF" />
-                                        <Setter TargetName="CloseIcon" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsPressed" Value="True">
-                                        <Setter TargetName="CloseBorder" Property="Background" Value="#16FFFFFF" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
+                            ToolTip="Close (Esc)" />
                 </Grid>
             </Border>
         </ControlTemplate>

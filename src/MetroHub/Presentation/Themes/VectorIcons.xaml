@@ -551,7 +551,7 @@
             <DrawingGroup>
                 <GeometryDrawing Brush="Transparent">
                     <GeometryDrawing.Geometry>
-                        <RectangleGeometry Rect="0,0,36,36" />
+                        <RectangleGeometry Rect="6,4,24,28" />
                     </GeometryDrawing.Geometry>
                 </GeometryDrawing>
                 <GeometryDrawing Geometry="M 6.5,4 H 29.5 A 0.5,0.5 0 0 1 30,4.5 V 23.5 H 6 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z">
@@ -616,7 +616,7 @@
             <DrawingGroup>
                 <GeometryDrawing Brush="Transparent">
                     <GeometryDrawing.Geometry>
-                        <RectangleGeometry Rect="0,0,36,36" />
+                        <RectangleGeometry Rect="6,4,24,28" />
                     </GeometryDrawing.Geometry>
                 </GeometryDrawing>
                 <GeometryDrawing Geometry="M 6.5,4 H 29.5 A 0.5,0.5 0 0 1 30,4.5 V 23.5 H 6 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z">
