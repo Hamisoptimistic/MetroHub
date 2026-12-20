@@ -252,7 +252,6 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <ui:SymbolIcon x:Name="CommandBarIcon"
@@ -273,15 +272,8 @@
                          PreviewKeyDown="OnRadioSearchInputKeyDown"
                          VerticalAlignment="Stretch" />
 
-                <Rectangle Grid.Column="2"
-                           Width="1"
-                           Height="20"
-                           Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                           VerticalAlignment="Center"
-                           SnapsToDevicePixels="True" />
-
                 <Button x:Name="RadioCategoriesButton"
-                        Grid.Column="3"
+                        Grid.Column="2"
                         Style="{StaticResource CommandBarIconButtonStyle}"
                         ToolTip="Manage categories"
                         Click="OnOpenCategoriesClick">
