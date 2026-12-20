@@ -898,6 +898,9 @@ public sealed class SmoothPhysicsScrollBehaviorTests
                     BitrateKbps = 128
                 });
             }
+            dlg.ResultsHeadingRow.Visibility = Visibility.Visible;
+            dlg.RadioSearchResultsBorder.Visibility = Visibility.Visible;
+            dlg.RadioEmptyStatePanel.Visibility = Visibility.Collapsed;
 
             dlg.Show();
             dlg.UpdateLayout();

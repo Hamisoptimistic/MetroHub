@@ -296,6 +296,8 @@ public class RadioStationDialogTests
             };
             dlg.RadioSearchResults.Add(badItem);
             dlg.RadioSearchResults.Add(secondItem);
+            dlg.RadioSearchResultsBorder.Visibility = System.Windows.Visibility.Visible;
+            dlg.RadioEmptyStatePanel.Visibility = System.Windows.Visibility.Collapsed;
 
             dlg.Show();
             dlg.UpdateLayout();
@@ -322,22 +324,92 @@ public class RadioStationDialogTests
                 secondPlayBtn!.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchStatusMessage.Visibility);
 
-                // 3. Editing name fields clears validation errors in Search Editor & Direct URL tabs
+                // 3. Editing name field in unified preview card clears validation errors
                 dlg.SelectRadioSearchResult(secondItem);
                 dlg.RadioSearchEditorStatusMessage.Text = "Please enter a station name.";
                 dlg.RadioSearchEditorStatusMessage.Visibility = System.Windows.Visibility.Visible;
                 dlg.RadioSearchNameInput.Text = "Updated Name";
                 Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchEditorStatusMessage.Visibility);
-
-                dlg.RadioDirectStatusMessage.Text = "Please enter a station name.";
-                dlg.RadioDirectStatusMessage.Visibility = System.Windows.Visibility.Visible;
-                dlg.RadioDirectNameInput.Text = "Custom Name";
-                Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioDirectStatusMessage.Visibility);
             }
             finally
             {
                 dlg.Close();
             }
+        });
+    }
+
+    [Fact]
+    public void RadioStationDialog_SelectStation_PinsPreviewAndKeepsResultsVisible()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dlg = new RadioStationDialog
+            {
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Left = -20000,
+                Top = -20000
+            };
+            dlg.Setup("ambient");
+
+            var item = new RadioSearchResultItem
+            {
+                Name = "SomaFM Groove Salad",
+                Subtitle = "US / ambient",
+                BitrateDisplay = "128 kbps",
+                ResolvedStreamUrl = "https://ice1.somafm.com/groovesalad-128-mp3",
+                StationUuid = "uuid-1",
+                BitrateKbps = 128,
+                Codec = "MP3",
+                CountryCode = "US"
+            };
+            dlg.RadioSearchResults.Add(item);
+            dlg.ResultsHeadingRow.Visibility = System.Windows.Visibility.Visible;
+            dlg.RadioSearchResultsBorder.Visibility = System.Windows.Visibility.Visible;
+            dlg.RadioEmptyStatePanel.Visibility = System.Windows.Visibility.Collapsed;
+
+            dlg.SelectRadioSearchResult(item);
+
+            Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioSearchSelectionPanel.Visibility);
+            Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioSearchResultsBorder.Visibility);
+            Assert.Equal("Other Results", dlg.ResultsHeadingText.Text);
+            Assert.True(dlg.PrimaryActionButton.IsEnabled);
+
+            dlg.PreviewCancelButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+            Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchSelectionPanel.Visibility);
+            Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioSearchResultsBorder.Visibility);
+            Assert.Equal("Results", dlg.ResultsHeadingText.Text);
+            Assert.False(dlg.PrimaryActionButton.IsEnabled);
+
+            dlg.Close();
+        });
+    }
+
+    [Fact]
+    public void RadioStationDialog_CategoriesToggle_SwapsHeadersAndHidesPreviewCard()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var dlg = new RadioStationDialog
+            {
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Left = -20000,
+                Top = -20000
+            };
+            dlg.Setup("ambient");
+
+            dlg.RadioCategoriesButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+            Assert.Equal("Manage Categories", dlg.Title);
+            Assert.Equal(System.Windows.Visibility.Visible, dlg.CategoriesHeaderRow.Visibility);
+            Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioCategoriesPanel.Visibility);
+            Assert.Equal(System.Windows.Visibility.Collapsed, dlg.DiscoverHeaderRow.Visibility);
+            Assert.Equal(System.Windows.Visibility.Collapsed, dlg.RadioSearchPanel.Visibility);
+            Assert.False(dlg.PrimaryActionButton.IsDefault);
+
+            dlg.Close();
         });
     }
 }

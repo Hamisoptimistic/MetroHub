@@ -4,22 +4,20 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
-using MetroHub.Widgets.Catalog.Radio;
-using MetroHub.Widgets.Catalog.Radio.Services;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Dialogs;
 using MetroHub.Presentation.Themes;
-using System.Windows.Interop;
-using System.Windows.Shell;
+using MetroHub.Widgets.Catalog.Radio;
+using MetroHub.Widgets.Catalog.Radio.Services;
 using Wpf.Ui.Controls;
 using TextBlock = System.Windows.Controls.TextBlock;
 using TextBox = System.Windows.Controls.TextBox;
@@ -27,7 +25,8 @@ using TextBox = System.Windows.Controls.TextBox;
 namespace MetroHub.Presentation.Controls;
 
 /// <summary>
-/// Dedicated modal dialog for searching and adding online radio stations or direct stream URLs.
+/// Modal dialog for searching online radio stations, adding direct stream URLs,
+/// and managing station categories using a unified command bar and pinned preview card.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Window lifecycle manages disposable fields via OnDialogClosed.")]
 public sealed partial class RadioStationDialog : MetroDialog
@@ -41,11 +40,8 @@ public sealed partial class RadioStationDialog : MetroDialog
     private string? _initialRadioCategoryId;
     private RadioSearchResultItem? _selectedRadioSearchResult;
     private StreamProbeResult? _lastProbeResult;
-    private bool _userManuallyEditedRadioName;
-
-    private static readonly Brush ProbeStatusHintBrush = ThemeTokens.TextSecondaryBrush;
-    private static readonly Brush ProbeStatusActiveBrush = ThemeTokens.TextPrimaryBrush;
-    private static readonly Brush SearchStatusSelectedBrush = ThemeTokens.TextPrimaryBrush;
+    private bool _isDirectUrlSelection;
+    private bool _isCategoriesMode;
 
     internal ObservableCollection<RadioSearchResultItem> RadioSearchResults { get; } = new();
     internal ObservableCollection<RadioCategory> RadioCategories { get; } = new();
@@ -66,100 +62,59 @@ public sealed partial class RadioStationDialog : MetroDialog
         IsVisibleChanged += OnWindowIsVisibleChanged;
         PreviewKeyDown += OnDialogPreviewKeyDown;
         PreviewMouseDown += OnDialogPreviewMouseDown;
-        RowIconPickerPopup.Closed += (s, e) => RowIconPickerPopup.Tag = null;
+        RowIconPickerPopup.Closed += (_, _) => RowIconPickerPopup.Tag = null;
 
         _previewController.PreviewError += OnPreviewError;
     }
 
-    private void OnPreviewError(object? sender, string msg)
+    public static RadioStation? Show(Window? owner, string activeCategoryId = "ambient")
     {
-        Dispatcher.InvokeAsync(() =>
+        var window = new RadioStationDialog
         {
-            ShowPreviewError(msg);
-            UpdateView2PreviewState();
-        }).FireAndForget("RadioStationDialog.PreviewError");
-    }
-
-    private void ShowPreviewError(string message)
-    {
-        _previewBannerGeneration++;
-        _previewErrorFadeTimer?.Stop();
-
-        ShowStatusLabel(RadioSearchStatusMessage, message);
-        if (RadioSearchSelectionPanel.Visibility == Visibility.Visible)
-        {
-            ShowStatusLabel(RadioSearchEditorStatusMessage, message);
-        }
-
-        if (_previewErrorFadeTimer == null)
-        {
-            _previewErrorFadeTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(3500)
-            };
-            _previewErrorFadeTimer.Tick += OnPreviewErrorFadeTimerTick;
-        }
-        _previewErrorFadeTimer.Start();
-    }
-
-    private void OnPreviewErrorFadeTimerTick(object? sender, EventArgs e)
-    {
-        _previewErrorFadeTimer?.Stop();
-        long generation = _previewBannerGeneration;
-        FadeOutAndCollapse(RadioSearchStatusMessage, generation);
-        FadeOutAndCollapse(RadioSearchEditorStatusMessage, generation);
-    }
-
-    private void FadeOutAndCollapse(TextBlock label, long generation)
-    {
-        if (label.Visibility != Visibility.Visible) return;
-
-        var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(250))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            Owner = owner
         };
-        anim.Completed += (_, _) =>
-        {
-            if (_previewBannerGeneration == generation)
-            {
-                HideStatusLabel(label);
-            }
-        };
-        label.BeginAnimation(UIElement.OpacityProperty, anim);
+        window.Setup(activeCategoryId);
+        return window.ShowDialog() == true ? window.RadioStationResult : null;
     }
 
-    private static void ShowStatusLabel(TextBlock label, string message)
+    public void Setup(string activeCategoryId = "ambient")
     {
-        label.BeginAnimation(UIElement.OpacityProperty, null);
-        label.Opacity = 1.0;
-        label.Text = message;
-        label.Foreground = ThemeTokens.StatusErrorBrush;
-        label.Visibility = Visibility.Visible;
+        _initialRadioCategoryId = string.IsNullOrWhiteSpace(activeCategoryId) ? "ambient" : activeCategoryId.ToLowerInvariant();
+        _radioStationResult = null;
+        _lastProbeResult = null;
+        _isDirectUrlSelection = false;
+        _isCategoriesMode = false;
+
+        Title = "Add Radio Station";
+        PrimaryActionButton.Content = "Add Station";
+        PrimaryActionButton.IsEnabled = false;
+        PrimaryActionButton.IsDefault = true;
+
+        LoadCategories();
+        CategoryViewModel.RefreshCategories();
+
+        SetCategoriesMode(false);
+        RadioSearchInput.Text = string.Empty;
+        CommandBarIcon.Symbol = SymbolRegular.Search24;
+        CommandProgressBar.Visibility = Visibility.Collapsed;
+        RadioSearchResults.Clear();
+        ClearPreviewCard(restoreSearchFocus: false);
+        ShowEmptyState("Search stations or paste a stream URL");
+        ClearPreviewStatus();
     }
 
-    private static void HideStatusLabel(TextBlock? label)
+    private void OnDialogLoaded(object sender, RoutedEventArgs e)
     {
-        if (label == null) return;
-        label.BeginAnimation(UIElement.OpacityProperty, null);
-        label.Opacity = 1.0;
-        label.Visibility = Visibility.Collapsed;
-    }
-
-    private void ClearPreviewStatus()
-    {
-        _previewBannerGeneration++;
-        _previewErrorFadeTimer?.Stop();
-        HideStatusLabel(RadioSearchStatusMessage);
-        HideStatusLabel(RadioSearchEditorStatusMessage);
+        LoadLinkFaviconAsync("https://fmstream.org/index.php", FMStreamFaviconImage, FMStreamFallbackIcon)
+            .FireAndForget("RadioStationDialog.LoadFMStreamFavicon");
+        LoadLinkFaviconAsync("https://streamurl.link/genre/", StreamUrlFaviconImage, StreamUrlFallbackIcon)
+            .FireAndForget("RadioStationDialog.LoadStreamUrlFavicon");
+        RadioSearchInput.Focus();
     }
 
     private void OnDialogClosed(object? sender, EventArgs e)
     {
-        if (_selectedRadioSearchResult != null)
-        {
-            _selectedRadioSearchResult.PropertyChanged -= OnSelectedSearchResultPropertyChanged;
-            _selectedRadioSearchResult = null;
-        }
+        DetachSelectedItem();
         if (_previewErrorFadeTimer != null)
         {
             _previewErrorFadeTimer.Stop();
@@ -189,17 +144,7 @@ public sealed partial class RadioStationDialog : MetroDialog
 
     private void OnCatalogChanged(object? sender, EventArgs e)
     {
-        Dispatcher.InvokeAsync(() =>
-        {
-            string currentSelectedId = GetSelectedCategoryId();
-            LoadCategories();
-            var match = RadioCategories.FirstOrDefault(c => string.Equals(c.Id, currentSelectedId, StringComparison.OrdinalIgnoreCase))
-                        ?? RadioCategories.FirstOrDefault();
-            if (match != null)
-            {
-                RadioCategoryComboBox.SelectedItem = match;
-            }
-        }).FireAndForget("RadioStationDialog.OnCatalogChanged");
+        Dispatcher.InvokeAsync(SyncCategoryComboBox).FireAndForget("RadioStationDialog.OnCatalogChanged");
     }
 
     private void LoadCategories()
@@ -216,122 +161,9 @@ public sealed partial class RadioStationDialog : MetroDialog
 
         var match = RadioCategories.FirstOrDefault(c => string.Equals(c.Id, _initialRadioCategoryId, StringComparison.OrdinalIgnoreCase))
                     ?? RadioCategories.FirstOrDefault();
-
         if (match != null)
         {
             RadioCategoryComboBox.SelectedItem = match;
-        }
-    }
-
-    public static RadioStation? Show(Window? owner, string activeCategoryId = "ambient")
-    {
-        var window = new RadioStationDialog
-        {
-            Owner = owner
-        };
-        window.Setup(activeCategoryId);
-        bool? result = window.ShowDialog();
-        return result == true ? window.RadioStationResult : null;
-    }
-
-    public void Setup(string activeCategoryId = "ambient")
-    {
-        _initialRadioCategoryId = string.IsNullOrWhiteSpace(activeCategoryId) ? "ambient" : activeCategoryId.ToLowerInvariant();
-        _radioStationResult = null;
-        _selectedRadioSearchResult = null;
-        _lastProbeResult = null;
-        _userManuallyEditedRadioName = false;
-
-        Title = "Add Radio Station";
-        PrimaryActionButton.Content = "Add Station";
-        PrimaryActionButton.IsEnabled = false;
-        PrimaryActionButton.IsDefault = true;
-        DialogFooterPanel.Visibility = Visibility.Visible;
-
-        LoadCategories();
-        CategoryViewModel.RefreshCategories();
-
-        RadioModeTabSelector.SelectedIndex = 0;
-        RadioSearchPanel.Visibility = Visibility.Visible;
-        RadioDirectPanel.Visibility = Visibility.Collapsed;
-        RadioCategoriesPanel.Visibility = Visibility.Collapsed;
-
-        RadioSearchInput.Text = string.Empty;
-        RadioSearchResults.Clear();
-        RadioSearchPlaceholderText.Text = "Search by station or genre";
-        RadioSearchPlaceholderText.Visibility = Visibility.Visible;
-        RadioSearchBrowseView.Visibility = Visibility.Visible;
-        RadioSearchSelectionPanel.Visibility = Visibility.Collapsed;
-        RadioSearchNameInput.Text = string.Empty;
-        ClearPreviewStatus();
-
-        RadioDirectUrlInput.Text = string.Empty;
-        RadioDirectNameInput.Text = string.Empty;
-        RadioProbeSpinner.Visibility = Visibility.Collapsed;
-        RadioProbeIcon.Visibility = Visibility.Collapsed;
-        RadioProbeStatusText.Text = "Paste a direct audio stream or playlist link";
-        RadioProbeStatusText.Foreground = ProbeStatusHintBrush;
-        HideStatusLabel(RadioDirectStatusMessage);
-    }
-
-    private void OnRadioTabSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        _previewController.Stop();
-        if (RadioModeTabSelector == null || RadioSearchPanel == null || RadioDirectPanel == null || RadioCategoriesPanel == null || DialogFooterPanel == null) return;
-
-        ClearPreviewStatus();
-        HideStatusLabel(RadioDirectStatusMessage);
-
-        if (RadioModeTabSelector.SelectedIndex == 0)
-        {
-            Title = "Add Radio Station";
-            DialogFooterPanel.Visibility = Visibility.Visible;
-            PrimaryActionButton.IsDefault = true;
-
-            RadioSearchPanel.Visibility = Visibility.Visible;
-            RadioDirectPanel.Visibility = Visibility.Collapsed;
-            RadioCategoriesPanel.Visibility = Visibility.Collapsed;
-
-            SyncCategoryComboBox();
-
-            if (RadioSearchSelectionPanel.Visibility == Visibility.Visible)
-            {
-                UpdateSearchButtonState();
-                RadioSearchNameInput.Focus();
-            }
-            else
-            {
-                PrimaryActionButton.IsEnabled = false;
-                RadioSearchInput.Focus();
-            }
-        }
-        else if (RadioModeTabSelector.SelectedIndex == 1)
-        {
-            Title = "Add Radio Station";
-            DialogFooterPanel.Visibility = Visibility.Visible;
-            PrimaryActionButton.IsDefault = true;
-
-            RadioSearchPanel.Visibility = Visibility.Collapsed;
-            RadioDirectPanel.Visibility = Visibility.Visible;
-            RadioCategoriesPanel.Visibility = Visibility.Collapsed;
-
-            SyncCategoryComboBox();
-
-            UpdateDirectButtonState();
-            RadioDirectUrlInput.Focus();
-        }
-        else if (RadioModeTabSelector.SelectedIndex == 2)
-        {
-            Title = "Manage Categories";
-            DialogFooterPanel.Visibility = Visibility.Collapsed;
-            PrimaryActionButton.IsDefault = false;
-
-            RadioSearchPanel.Visibility = Visibility.Collapsed;
-            RadioDirectPanel.Visibility = Visibility.Collapsed;
-            RadioCategoriesPanel.Visibility = Visibility.Visible;
-
-            CategoryViewModel.RefreshCategories();
-            NewCategoryNameTextBox.Focus();
         }
     }
 
@@ -347,70 +179,117 @@ public sealed partial class RadioStationDialog : MetroDialog
         }
     }
 
-    private void OnDialogPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            var renamingItem = CategoryViewModel.Categories.FirstOrDefault(c => c.IsRenaming);
-            if (renamingItem != null)
-            {
-                CategoryViewModel.CancelRenameCommand.Execute(renamingItem);
-                e.Handled = true;
-                return;
-            }
+    #region Mode Switching & Keyboard Navigation
 
-            var pendingDeleteItem = CategoryViewModel.Categories.FirstOrDefault(c => c.IsPendingDelete);
-            if (pendingDeleteItem != null)
-            {
-                CategoryViewModel.CancelDeleteCommand.Execute(pendingDeleteItem);
-                e.Handled = true;
-                return;
-            }
+    private void OnOpenCategoriesClick(object sender, RoutedEventArgs e) => SetCategoriesMode(true);
+
+    private void OnCloseCategoriesClick(object sender, RoutedEventArgs e) => SetCategoriesMode(false);
+
+    private void SetCategoriesMode(bool openCategories)
+    {
+        _isCategoriesMode = openCategories;
+        _previewController.Stop();
+        ClearPreviewStatus();
+
+        if (openCategories)
+        {
+            Title = "Manage Categories";
+            PrimaryActionButton.IsDefault = false;
+            DiscoverHeaderRow.Visibility = Visibility.Collapsed;
+            CategoriesHeaderRow.Visibility = Visibility.Visible;
+            RadioSearchPanel.Visibility = Visibility.Collapsed;
+            RadioSearchSelectionPanel.Visibility = Visibility.Collapsed;
+            RadioCategoriesPanel.Visibility = Visibility.Visible;
+            CommandProgressBar.Visibility = Visibility.Collapsed;
+
+            CategoryViewModel.RefreshCategories();
+            NewCategoryNameTextBox.Focus();
+        }
+        else
+        {
+            Title = "Add Radio Station";
+            PrimaryActionButton.IsDefault = true;
+            CategoriesHeaderRow.Visibility = Visibility.Collapsed;
+            DiscoverHeaderRow.Visibility = Visibility.Visible;
+            RadioCategoriesPanel.Visibility = Visibility.Collapsed;
+            RadioSearchPanel.Visibility = Visibility.Visible;
+            RadioSearchSelectionPanel.Visibility = _selectedRadioSearchResult != null ? Visibility.Visible : Visibility.Collapsed;
+
+            SyncCategoryComboBox();
+            UpdateAddButtonState();
+            UpdateResultsHeading();
+            RadioSearchInput.Focus();
         }
     }
 
+    private void OnDialogPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+
+        var renamingItem = CategoryViewModel.Categories.FirstOrDefault(c => c.IsRenaming);
+        if (renamingItem != null)
+        {
+            CategoryViewModel.CancelRenameCommand.Execute(renamingItem);
+            e.Handled = true;
+            return;
+        }
+
+        var pendingDeleteItem = CategoryViewModel.Categories.FirstOrDefault(c => c.IsPendingDelete);
+        if (pendingDeleteItem != null)
+        {
+            CategoryViewModel.CancelDeleteCommand.Execute(pendingDeleteItem);
+            e.Handled = true;
+            return;
+        }
+
+        if (_isCategoriesMode)
+        {
+            SetCategoriesMode(false);
+            e.Handled = true;
+            return;
+        }
+
+        if (RadioSearchSelectionPanel.Visibility == Visibility.Visible)
+        {
+            ClearPreviewCard(restoreSearchFocus: true);
+            e.Handled = true;
+        }
+    }
+
+    #endregion
+
+    #region Unified Command Bar (Search + Direct URL Auto-Detect)
+
+    private static bool IsDirectStreamUrl(string text)
+        => text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+           || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
     private void OnRadioSearchInputKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Down)
+        if (e.Key == Key.Down && RadioSearchResults.Count > 0)
         {
-            if (RadioSearchResults.Count > 0)
-            {
-                if (RadioSearchResultsList.SelectedIndex < RadioSearchResults.Count - 1)
-                {
-                    RadioSearchResultsList.SelectedIndex++;
-                }
-                else
-                {
-                    RadioSearchResultsList.SelectedIndex = 0;
-                }
-                RadioSearchResultsList.ScrollIntoView(RadioSearchResultsList.SelectedItem);
-                e.Handled = true;
-            }
+            RadioSearchResultsList.SelectedIndex = RadioSearchResultsList.SelectedIndex < RadioSearchResults.Count - 1
+                ? RadioSearchResultsList.SelectedIndex + 1
+                : 0;
+            RadioSearchResultsList.ScrollIntoView(RadioSearchResultsList.SelectedItem);
+            e.Handled = true;
         }
-        else if (e.Key == Key.Up)
+        else if (e.Key == Key.Up && RadioSearchResults.Count > 0)
         {
-            if (RadioSearchResults.Count > 0)
-            {
-                if (RadioSearchResultsList.SelectedIndex > 0)
-                {
-                    RadioSearchResultsList.SelectedIndex--;
-                }
-                else
-                {
-                    RadioSearchResultsList.SelectedIndex = RadioSearchResults.Count - 1;
-                }
-                RadioSearchResultsList.ScrollIntoView(RadioSearchResultsList.SelectedItem);
-                e.Handled = true;
-            }
+            RadioSearchResultsList.SelectedIndex = RadioSearchResultsList.SelectedIndex > 0
+                ? RadioSearchResultsList.SelectedIndex - 1
+                : RadioSearchResults.Count - 1;
+            RadioSearchResultsList.ScrollIntoView(RadioSearchResultsList.SelectedItem);
+            e.Handled = true;
         }
         else if (e.Key == Key.Enter)
         {
-            if (RadioSearchResultsList.SelectedItem is RadioSearchResultItem item)
+            if (RadioSearchResultsList.SelectedItem is RadioSearchResultItem selected)
             {
-                SelectRadioSearchResult(item);
+                SelectRadioSearchResult(selected);
                 e.Handled = true;
             }
-            else if (RadioSearchResults.Count > 0)
+            else if (!_isDirectUrlSelection && RadioSearchResults.Count > 0)
             {
                 RadioSearchResultsList.SelectedIndex = 0;
                 SelectRadioSearchResult(RadioSearchResults[0]);
@@ -422,27 +301,55 @@ public sealed partial class RadioStationDialog : MetroDialog
     private void OnRadioSearchInputTextChanged(object sender, TextChangedEventArgs e)
     {
         _previewController.Stop();
-        string query = RadioSearchInput.Text;
         ClearPreviewStatus();
-
         CancelPendingSearch();
-        _radioSearchCts = new CancellationTokenSource();
-        var token = _radioSearchCts.Token;
+        CancelPendingProbe();
 
-        string trimmed = query.Trim();
-        if (trimmed.Length < 2)
+        string trimmed = RadioSearchInput.Text.Trim();
+        if (IsDirectStreamUrl(trimmed))
         {
-            RadioSearchSpinner.Visibility = Visibility.Collapsed;
+            CommandBarIcon.Symbol = SymbolRegular.Link24;
             RadioSearchResults.Clear();
-            RadioSearchPlaceholderText.Text = "Search by station or genre";
-            RadioSearchPlaceholderText.Visibility = Visibility.Visible;
-            _selectedRadioSearchResult = null;
-            PrimaryActionButton.IsEnabled = false;
+            HideResultsView();
+            StartUrlProbe(trimmed);
             return;
         }
 
-        RadioSearchPlaceholderText.Visibility = Visibility.Collapsed;
-        RadioSearchSpinner.Visibility = Visibility.Visible;
+        CommandBarIcon.Symbol = SymbolRegular.Search24;
+        if (_isDirectUrlSelection)
+        {
+            _lastProbeResult = null;
+            ClearPreviewCard(restoreSearchFocus: false);
+        }
+
+        if (trimmed.Length < 2)
+        {
+            CommandProgressBar.Visibility = Visibility.Collapsed;
+            RadioSearchResults.Clear();
+            ShowEmptyState("Search stations or paste a stream URL");
+            if (_selectedRadioSearchResult != null && !_isDirectUrlSelection)
+            {
+                ClearPreviewCard(restoreSearchFocus: false);
+            }
+            return;
+        }
+
+        StartStationSearch(trimmed);
+    }
+
+    private void OnClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        RadioSearchInput.Text = string.Empty;
+        ClearPreviewCard(restoreSearchFocus: true);
+    }
+
+    private void StartStationSearch(string query)
+    {
+        _radioSearchCts = new CancellationTokenSource();
+        var token = _radioSearchCts.Token;
+
+        RadioEmptyStatePanel.Visibility = Visibility.Collapsed;
+        CommandProgressBar.Visibility = Visibility.Visible;
 
         Task.Run(async () =>
         {
@@ -451,31 +358,28 @@ public sealed partial class RadioStationDialog : MetroDialog
                 await Task.Delay(350, token);
                 if (token.IsCancellationRequested) return;
 
-                var results = await RadioBrowserClient.Instance.SearchStationsAsync(trimmed, limit: 50, ct: token);
+                var results = await RadioBrowserClient.Instance.SearchStationsAsync(query, limit: 50, ct: token);
                 if (token.IsCancellationRequested) return;
 
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    RadioSearchSpinner.Visibility = Visibility.Collapsed;
+                    CommandProgressBar.Visibility = Visibility.Collapsed;
                     RadioSearchResults.Clear();
 
                     if (results.Count == 0)
                     {
-                        string displayQuery = trimmed.Length > 36 ? trimmed[..36] + "..." : trimmed;
-                        RadioSearchPlaceholderText.Text = $"No stations found matching \"{displayQuery}\".";
-                        RadioSearchPlaceholderText.Visibility = Visibility.Visible;
-                        PrimaryActionButton.IsEnabled = false;
+                        string displayQuery = query.Length > 36 ? query[..36] + "..." : query;
+                        ShowEmptyState($"No stations found matching \"{displayQuery}\".");
                         return;
                     }
 
-                    RadioSearchPlaceholderText.Visibility = Visibility.Collapsed;
                     foreach (var s in results)
                     {
                         var parts = new List<string>(2);
                         if (!string.IsNullOrWhiteSpace(s.CountryCode)) parts.Add(s.CountryCode.Trim());
                         if (!string.IsNullOrWhiteSpace(s.Tags))
                         {
-                            var topTags = string.Join(", ", s.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(3));
+                            string topTags = string.Join(", ", s.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(3));
                             if (!string.IsNullOrWhiteSpace(topTags)) parts.Add(topTags);
                         }
 
@@ -495,6 +399,8 @@ public sealed partial class RadioStationDialog : MetroDialog
                             Tags = parts.Count > 1 ? parts[1] : (!string.IsNullOrWhiteSpace(s.Tags) ? s.Tags.Trim() : null)
                         });
                     }
+
+                    ShowResultsView();
                 });
             }
             catch (OperationCanceledException ex)
@@ -508,15 +414,140 @@ public sealed partial class RadioStationDialog : MetroDialog
                 {
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        RadioSearchSpinner.Visibility = Visibility.Collapsed;
+                        CommandProgressBar.Visibility = Visibility.Collapsed;
                         _previewBannerGeneration++;
                         _previewErrorFadeTimer?.Stop();
                         ShowStatusLabel(RadioSearchStatusMessage, "Search failed. Check your connection and try again.");
+                        if (RadioSearchResults.Count == 0)
+                        {
+                            ShowEmptyState("Search stations or paste a stream URL");
+                        }
                     });
                 }
             }
         }, token).FireAndForget("RadioStationDialog.SearchStations");
     }
+
+    private void StartUrlProbe(string rawUrl)
+    {
+        _lastProbeResult = null;
+        _radioProbeCts = new CancellationTokenSource();
+        var token = _radioProbeCts.Token;
+
+        CommandProgressBar.Visibility = Visibility.Visible;
+        ShowEmptyState("Checking stream link...");
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(350, token);
+                if (token.IsCancellationRequested) return;
+
+                var result = await StreamUrlProbeService.Instance.ProbeUrlAsync(rawUrl, token);
+                if (token.IsCancellationRequested) return;
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    CommandProgressBar.Visibility = Visibility.Collapsed;
+                    _lastProbeResult = result;
+
+                    if (result.IsValid)
+                    {
+                        string inferredName = !string.IsNullOrWhiteSpace(result.InferredName)
+                            ? result.InferredName
+                            : InferHostName(rawUrl);
+
+                        var directItem = new RadioSearchResultItem
+                        {
+                            Name = inferredName,
+                            Subtitle = "Direct Stream",
+                            BitrateDisplay = result.BitrateKbps > 0 ? $"{result.BitrateKbps} kbps" : "Stream",
+                            ResolvedStreamUrl = result.ResolvedStreamUrl ?? rawUrl,
+                            StationUuid = null,
+                            BitrateKbps = result.BitrateKbps > 0 ? result.BitrateKbps : 128,
+                            Codec = InferCodecFromContentType(result.ContentType),
+                            CountryCode = "Direct"
+                        };
+
+                        ShowEmptyState("Search stations or paste a stream URL");
+                        ShowPreviewCard(directItem, isDirectUrl: true, focusNameInput: false);
+                    }
+                    else
+                    {
+                        ClearPreviewCard(restoreSearchFocus: false);
+                        ShowEmptyState("Search stations or paste a stream URL");
+                        ShowStatusLabel(RadioSearchStatusMessage, result.ErrorMessage ?? "Invalid stream link.");
+                    }
+                });
+            }
+            catch (OperationCanceledException ex)
+            {
+                Safe.Ignore(ex, "RadioStationDialog.ProbeUrlCancelled");
+            }
+            catch (Exception ex)
+            {
+                Safe.Log("RadioStationDialog.ProbeUrl", ex);
+                if (!token.IsCancellationRequested)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        CommandProgressBar.Visibility = Visibility.Collapsed;
+                        ClearPreviewCard(restoreSearchFocus: false);
+                        ShowEmptyState("Search stations or paste a stream URL");
+                        ShowStatusLabel(RadioSearchStatusMessage, "Couldn't check this link. Verify it and try again.");
+                    });
+                }
+            }
+        }, token).FireAndForget("RadioStationDialog.ProbeUrl");
+    }
+
+    private static string InferHostName(string rawUrl)
+    {
+        try
+        {
+            string host = new Uri(rawUrl).Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase);
+            int dot = host.IndexOf('.');
+            return dot > 0 ? char.ToUpperInvariant(host[0]) + host[1..dot] : host;
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "RadioStationDialog.InferHostName");
+            return "Radio Stream";
+        }
+    }
+
+    private void ShowResultsView()
+    {
+        RadioEmptyStatePanel.Visibility = Visibility.Collapsed;
+        ResultsHeadingRow.Visibility = Visibility.Visible;
+        RadioSearchResultsBorder.Visibility = Visibility.Visible;
+        UpdateResultsHeading();
+    }
+
+    private void HideResultsView()
+    {
+        ResultsHeadingRow.Visibility = Visibility.Collapsed;
+        RadioSearchResultsBorder.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowEmptyState(string message)
+    {
+        HideResultsView();
+        RadioSearchPlaceholderText.Text = message;
+        RadioEmptyStatePanel.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateResultsHeading()
+    {
+        ResultsHeadingText.Text = RadioSearchSelectionPanel.Visibility == Visibility.Visible
+            ? "Other Results"
+            : "Results";
+    }
+
+    #endregion
+
+    #region Unified Pinned Preview Card & Playback
 
     private void OnRadioSearchResultsSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -543,11 +574,11 @@ public sealed partial class RadioStationDialog : MetroDialog
         if (_selectedRadioSearchResult != null)
         {
             _previewController.TogglePlayPause(_selectedRadioSearchResult);
-            UpdateView2PreviewState();
+            UpdatePreviewCardPlaybackState();
         }
     }
 
-    private void UpdateView2PreviewState()
+    private void UpdatePreviewCardPlaybackState()
     {
         if (RadioSelectedStationPlayIcon == null || RadioSelectedStationBufferingRing == null || RadioSelectedStationPauseIcon == null)
             return;
@@ -576,23 +607,31 @@ public sealed partial class RadioStationDialog : MetroDialog
     {
         if (e.PropertyName is nameof(RadioSearchResultItem.IsPlaying) or nameof(RadioSearchResultItem.IsBuffering))
         {
-            Dispatcher.InvokeAsync(UpdateView2PreviewState).FireAndForget("RadioStationDialog.UpdateView2PreviewState");
+            Dispatcher.InvokeAsync(UpdatePreviewCardPlaybackState).FireAndForget("RadioStationDialog.UpdatePreviewCardPlaybackState");
         }
     }
 
-    internal void SelectRadioSearchResult(RadioSearchResultItem item)
+    private void DetachSelectedItem()
     {
         if (_selectedRadioSearchResult != null)
         {
             _selectedRadioSearchResult.PropertyChanged -= OnSelectedSearchResultPropertyChanged;
+            _selectedRadioSearchResult = null;
         }
+    }
+
+    internal void SelectRadioSearchResult(RadioSearchResultItem item)
+        => ShowPreviewCard(item, isDirectUrl: false, focusNameInput: true);
+
+    private void ShowPreviewCard(RadioSearchResultItem item, bool isDirectUrl, bool focusNameInput)
+    {
+        DetachSelectedItem();
+        _isDirectUrlSelection = isDirectUrl;
         _selectedRadioSearchResult = item;
         _selectedRadioSearchResult.PropertyChanged += OnSelectedSearchResultPropertyChanged;
-        UpdateView2PreviewState();
+        UpdatePreviewCardPlaybackState();
 
-        RadioSearchBrowseView.Visibility = Visibility.Collapsed;
         RadioSearchSelectionPanel.Visibility = Visibility.Visible;
-
         RadioSelectedStationOriginalName.Text = item.Name;
         RadioSelectedStationStreamUrl.Text = item.ResolvedStreamUrl;
         RadioSelectedStationStreamUrl.ToolTip = item.ResolvedStreamUrl;
@@ -603,240 +642,237 @@ public sealed partial class RadioStationDialog : MetroDialog
 
         bool hasKbps = item.BitrateDisplay.Contains("kbps", StringComparison.OrdinalIgnoreCase);
         bool hasCodec = !string.IsNullOrWhiteSpace(item.Codec);
-        string formatText;
+        RadioSelectedStationFormatText.Text = (hasKbps, hasCodec) switch
+        {
+            (true, true) => $"{item.BitrateDisplay} / {item.Codec!.Trim().ToUpperInvariant()}",
+            (true, false) => item.BitrateDisplay,
+            (false, true) => item.Codec!.Trim().ToUpperInvariant(),
+            _ => "Audio Stream"
+        };
 
-        if (hasKbps && hasCodec)
+        RadioSearchNameInput.Text = isDirectUrl ? item.Name : CleanStationName(item.Name);
+        if (focusNameInput)
         {
-            formatText = $"{item.BitrateDisplay} / {item.Codec!.Trim().ToUpperInvariant()}";
-        }
-        else if (hasKbps)
-        {
-            formatText = item.BitrateDisplay;
-        }
-        else if (hasCodec)
-        {
-            formatText = item.Codec!.Trim().ToUpperInvariant();
-        }
-        else
-        {
-            formatText = "Audio Stream";
+            RadioSearchNameInput.Focus();
+            RadioSearchNameInput.SelectAll();
         }
 
-        RadioSelectedStationFormatText.Text = formatText;
-
-        RadioSearchNameInput.Text = CleanStationName(item.Name);
-        RadioSearchNameInput.Focus();
-        RadioSearchNameInput.SelectAll();
+        UpdateResultsHeading();
         ClearPreviewStatus();
-        UpdateSearchButtonState();
+        UpdateAddButtonState();
     }
 
     private void OnChangeSelectedStationClick(object sender, RoutedEventArgs e)
-    {
-        ReturnToSearchResults();
-    }
+        => ClearPreviewCard(restoreSearchFocus: true);
 
-    private void ReturnToSearchResults()
+    private void ClearPreviewCard(bool restoreSearchFocus)
     {
-        if (_selectedRadioSearchResult != null)
-        {
-            _selectedRadioSearchResult.PropertyChanged -= OnSelectedSearchResultPropertyChanged;
-            _selectedRadioSearchResult = null;
-        }
+        DetachSelectedItem();
+        _isDirectUrlSelection = false;
         ClearPreviewStatus();
-        UpdateView2PreviewState();
+        UpdatePreviewCardPlaybackState();
 
         RadioSearchSelectionPanel.Visibility = Visibility.Collapsed;
-        RadioSearchBrowseView.Visibility = Visibility.Visible;
         RadioSearchResultsList.SelectedItem = null;
         PrimaryActionButton.IsEnabled = false;
-        RadioSearchInput.Focus();
-        RadioSearchInput.SelectAll();
+        UpdateResultsHeading();
+
+        if (restoreSearchFocus)
+        {
+            RadioSearchInput.Focus();
+            RadioSearchInput.SelectAll();
+        }
     }
 
     private void OnRadioSearchNameInputTextChanged(object sender, TextChangedEventArgs e)
     {
         HideStatusLabel(RadioSearchEditorStatusMessage);
-        UpdateSearchButtonState();
+        UpdateAddButtonState();
     }
 
     private void OnRadioSearchNameInputKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && PrimaryActionButton.IsEnabled)
         {
-            if (PrimaryActionButton.IsEnabled)
-            {
-                ApplyRadioStationAsync().FireAndForget("RadioStationDialog.ApplyStationOnNameEnter");
-                e.Handled = true;
-            }
+            ApplyRadioStationAsync().FireAndForget("RadioStationDialog.ApplyStationOnNameEnter");
+            e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
-            ReturnToSearchResults();
+            ClearPreviewCard(restoreSearchFocus: true);
             e.Handled = true;
         }
     }
 
-    private void UpdateSearchButtonState()
+    private void UpdateAddButtonState()
     {
         bool hasSelection = _selectedRadioSearchResult != null;
         bool hasName = !string.IsNullOrWhiteSpace(RadioSearchNameInput.Text);
-        PrimaryActionButton.IsEnabled = hasSelection && hasName;
+        bool validDirect = !_isDirectUrlSelection || (_lastProbeResult?.IsValid == true);
+        PrimaryActionButton.IsEnabled = hasSelection && hasName && validDirect;
     }
 
-
-    private void OnRadioDirectInputKeyDown(object sender, KeyEventArgs e)
+    private string GetSelectedCategoryId()
     {
-        if (e.Key == Key.Enter)
-        {
-            if (PrimaryActionButton.IsEnabled)
-            {
-                ApplyRadioStationAsync().FireAndForget("RadioStationDialog.ApplyStationOnDirectEnter");
-                e.Handled = true;
-            }
-        }
+        if (RadioCategoryComboBox.SelectedItem is RadioCategory cat && !string.IsNullOrWhiteSpace(cat.Id))
+            return cat.Id;
+        if (RadioCategoryComboBox.SelectedValue is string val && !string.IsNullOrWhiteSpace(val))
+            return val;
+        return _initialRadioCategoryId ?? "ambient";
     }
 
-    private void OnRadioDirectNameTextChanged(object sender, TextChangedEventArgs e)
+    private async Task ApplyRadioStationAsync()
     {
-        HideStatusLabel(RadioDirectStatusMessage);
-        if (RadioDirectNameInput.IsKeyboardFocused)
+        if (_selectedRadioSearchResult is not { } selected)
         {
-            _userManuallyEditedRadioName = true;
-        }
-        UpdateDirectButtonState();
-    }
-
-    private void OnRadioDirectUrlTextChanged(object sender, TextChangedEventArgs e)
-    {
-        HideStatusLabel(RadioDirectStatusMessage);
-        string raw = RadioDirectUrlInput.Text.Trim();
-
-        CancelPendingProbe();
-        _radioProbeCts = new CancellationTokenSource();
-        var token = _radioProbeCts.Token;
-
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            RadioProbeSpinner.Visibility = Visibility.Collapsed;
-            RadioProbeIcon.Visibility = Visibility.Collapsed;
-            RadioProbeStatusText.Text = "Paste a direct audio stream or playlist link";
-            RadioProbeStatusText.Foreground = ProbeStatusHintBrush;
-            _lastProbeResult = null;
-            UpdateDirectButtonState();
+            ShowStatusLabel(RadioSearchEditorStatusMessage, "Please select a station first.");
             return;
         }
 
-        RadioProbeSpinner.Visibility = Visibility.Visible;
-        RadioProbeIcon.Visibility = Visibility.Collapsed;
-        RadioProbeStatusText.Text = "Validating stream...";
-        RadioProbeStatusText.Foreground = ProbeStatusActiveBrush;
-
-        Task.Run(async () =>
+        string chosenName = RadioSearchNameInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(chosenName))
         {
-            try
-            {
-                await Task.Delay(350, token);
-                if (token.IsCancellationRequested) return;
+            ShowStatusLabel(RadioSearchEditorStatusMessage, "Please enter a station name.");
+            RadioSearchNameInput.Focus();
+            return;
+        }
 
-                var result = await StreamUrlProbeService.Instance.ProbeUrlAsync(raw, token);
-                if (token.IsCancellationRequested) return;
+        if (_isDirectUrlSelection && (_lastProbeResult == null || !_lastProbeResult.IsValid))
+        {
+            ShowStatusLabel(RadioSearchEditorStatusMessage, _lastProbeResult?.ErrorMessage ?? "Stream validation has not completed.");
+            return;
+        }
 
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    RadioProbeSpinner.Visibility = Visibility.Collapsed;
-                    _lastProbeResult = result;
+        string categoryId = GetSelectedCategoryId();
+        var stationToAdd = new RadioStation
+        {
+            Id = $"custom_{Guid.NewGuid():N}",
+            Name = chosenName,
+            StreamUrl = selected.ResolvedStreamUrl.Trim(),
+            BitrateKbps = selected.BitrateKbps > 0 ? selected.BitrateKbps : 128,
+            Category = categoryId,
+            Icon = "HeadphonesSoundWave24",
+            IsCustom = true,
+            ApiStationUuid = _isDirectUrlSelection ? null : selected.StationUuid,
+            Codec = selected.Codec
+        };
 
-                    if (result.IsValid)
-                    {
-                        RadioProbeIcon.Symbol = SymbolRegular.Checkmark24;
-                        RadioProbeIcon.Foreground = ThemeTokens.StatusSuccessBrush;
-                        RadioProbeIcon.Visibility = Visibility.Visible;
-
-                        RadioProbeStatusText.Text = "Stream ready";
-                        RadioProbeStatusText.Foreground = ThemeTokens.StatusSuccessBrush;
-
-                        if (!_userManuallyEditedRadioName && string.IsNullOrWhiteSpace(RadioDirectNameInput.Text))
-                        {
-                            if (!string.IsNullOrWhiteSpace(result.InferredName))
-                            {
-                                RadioDirectNameInput.Text = result.InferredName;
-                            }
-                            else
-                            {
-                                try
-                                {
-                                    var uri = new Uri(raw);
-                                    string host = uri.Host.Replace("www.", "");
-                                    int dot = host.IndexOf('.');
-                                    string inferred = dot > 0 ? char.ToUpperInvariant(host[0]) + host[1..dot] : host;
-                                    RadioDirectNameInput.Text = inferred;
-                                }
-                                catch (Exception ex)
-                                {
-                                    Safe.Log(ex, "RadioStationDialog.InferHostName");
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        RadioProbeIcon.Symbol = SymbolRegular.Warning24;
-                        RadioProbeIcon.Foreground = ThemeTokens.StatusErrorBrush;
-                        RadioProbeIcon.Visibility = Visibility.Visible;
-
-                        RadioProbeStatusText.Text = result.ErrorMessage ?? "Invalid stream";
-                        RadioProbeStatusText.Foreground = ThemeTokens.StatusErrorBrush;
-                    }
-
-                    UpdateDirectButtonState();
-                });
-            }
-            catch (OperationCanceledException ex)
-            {
-                Safe.Ignore(ex, "RadioStationDialog.ProbeUrlCancelled");
-            }
-            catch (Exception ex)
-            {
-                Safe.Log("RadioStationDialog.ProbeUrl", ex);
-                if (!token.IsCancellationRequested)
-                {
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        RadioProbeSpinner.Visibility = Visibility.Collapsed;
-                        RadioProbeIcon.Symbol = SymbolRegular.Warning24;
-                        RadioProbeIcon.Foreground = ThemeTokens.StatusErrorBrush;
-                        RadioProbeIcon.Visibility = Visibility.Visible;
-                        RadioProbeStatusText.Text = "Couldn't check this link. Verify it and try again.";
-                        RadioProbeStatusText.Foreground = ThemeTokens.StatusErrorBrush;
-                        UpdateDirectButtonState();
-                    });
-                }
-            }
-        }, token).FireAndForget("RadioStationDialog.ProbeUrl");
+        PrimaryActionButton.IsEnabled = false;
+        try
+        {
+            await RadioCatalogService.Instance.AddCustomStationAsync(stationToAdd, categoryId);
+            _radioStationResult = stationToAdd;
+            _previewController.Stop();
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "RadioStationDialog.AddCustomStation");
+            UpdateAddButtonState();
+            ShowStatusLabel(RadioSearchEditorStatusMessage, "Couldn't save station. Try again.");
+        }
     }
 
-    private void UpdateDirectButtonState()
+    private async void OnPrimaryActionButtonClick(object sender, RoutedEventArgs e)
     {
-        bool hasUrl = !string.IsNullOrWhiteSpace(RadioDirectUrlInput.Text);
-        bool hasName = !string.IsNullOrWhiteSpace(RadioDirectNameInput.Text);
-        bool isValid = _lastProbeResult != null && _lastProbeResult.IsValid;
-
-        PrimaryActionButton.IsEnabled = hasUrl && hasName && isValid;
+        try
+        {
+            await ApplyRadioStationAsync();
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "RadioStationDialog.OnPrimaryActionButtonClick");
+        }
     }
 
-    private void OnDialogLoaded(object sender, RoutedEventArgs e)
+    #endregion
+
+    #region Status & Error Banners
+
+    private void OnPreviewError(object? sender, string msg)
     {
-        LoadLinkFaviconAsync("https://fmstream.org/index.php", FMStreamFaviconImage, FMStreamFallbackIcon)
-            .FireAndForget("RadioStationDialog.LoadFMStreamFavicon");
-        LoadLinkFaviconAsync("https://streamurl.link/genre/", StreamUrlFaviconImage, StreamUrlFallbackIcon)
-            .FireAndForget("RadioStationDialog.LoadStreamUrlFavicon");
+        Dispatcher.InvokeAsync(() =>
+        {
+            ShowPreviewError(msg);
+            UpdatePreviewCardPlaybackState();
+        }).FireAndForget("RadioStationDialog.PreviewError");
     }
 
-    private async Task LoadLinkFaviconAsync(
-        string url,
-        System.Windows.Controls.Image targetImage,
-        UIElement fallbackIcon)
+    private void ShowPreviewError(string message)
+    {
+        _previewBannerGeneration++;
+        _previewErrorFadeTimer?.Stop();
+
+        ShowStatusLabel(RadioSearchStatusMessage, message);
+        if (RadioSearchSelectionPanel.Visibility == Visibility.Visible)
+        {
+            ShowStatusLabel(RadioSearchEditorStatusMessage, message);
+        }
+
+        if (_previewErrorFadeTimer == null)
+        {
+            _previewErrorFadeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3500) };
+            _previewErrorFadeTimer.Tick += OnPreviewErrorFadeTimerTick;
+        }
+        _previewErrorFadeTimer.Start();
+    }
+
+    private void OnPreviewErrorFadeTimerTick(object? sender, EventArgs e)
+    {
+        _previewErrorFadeTimer?.Stop();
+        long generation = _previewBannerGeneration;
+        FadeOutAndCollapse(RadioSearchStatusMessage, generation);
+        FadeOutAndCollapse(RadioSearchEditorStatusMessage, generation);
+    }
+
+    private void FadeOutAndCollapse(TextBlock label, long generation)
+    {
+        if (label.Visibility != Visibility.Visible) return;
+        var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(250))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        anim.Completed += (_, _) =>
+        {
+            if (_previewBannerGeneration == generation)
+            {
+                HideStatusLabel(label);
+            }
+        };
+        label.BeginAnimation(OpacityProperty, anim);
+    }
+
+    private static void ShowStatusLabel(TextBlock label, string message)
+    {
+        label.BeginAnimation(OpacityProperty, null);
+        label.Opacity = 1.0;
+        label.Text = message;
+        label.Foreground = ThemeTokens.StatusErrorBrush;
+        label.Visibility = Visibility.Visible;
+    }
+
+    private static void HideStatusLabel(TextBlock? label)
+    {
+        if (label == null) return;
+        label.BeginAnimation(OpacityProperty, null);
+        label.Opacity = 1.0;
+        label.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearPreviewStatus()
+    {
+        _previewBannerGeneration++;
+        _previewErrorFadeTimer?.Stop();
+        HideStatusLabel(RadioSearchStatusMessage);
+        HideStatusLabel(RadioSearchEditorStatusMessage);
+    }
+
+    #endregion
+
+    #region Helpers & Favicons
+
+    private async Task LoadLinkFaviconAsync(string url, System.Windows.Controls.Image targetImage, UIElement fallbackIcon)
     {
         try
         {
@@ -859,114 +895,6 @@ public sealed partial class RadioStationDialog : MetroDialog
         catch (Exception ex)
         {
             Safe.Ignore(ex, "RadioStationDialog.LoadLinkFavicon");
-        }
-    }
-
-    private string GetSelectedCategoryId()
-    {
-        if (RadioCategoryComboBox.SelectedItem is RadioCategory cat && !string.IsNullOrWhiteSpace(cat.Id))
-        {
-            return cat.Id;
-        }
-
-        if (RadioCategoryComboBox.SelectedValue is string val && !string.IsNullOrWhiteSpace(val))
-        {
-            return val;
-        }
-
-        return _initialRadioCategoryId ?? "ambient";
-    }
-
-    private async Task ApplyRadioStationAsync()
-    {
-        RadioStation? stationToAdd = null;
-        string categoryId = GetSelectedCategoryId();
-
-        if (RadioModeTabSelector.SelectedIndex == 0)
-        {
-            if (_selectedRadioSearchResult is not { } selected)
-            {
-                ShowStatusLabel(RadioSearchEditorStatusMessage, "Please select a station from the search results.");
-                return;
-            }
-
-            string chosenName = RadioSearchNameInput.Text.Trim();
-            if (string.IsNullOrWhiteSpace(chosenName))
-            {
-                ShowStatusLabel(RadioSearchEditorStatusMessage, "Please enter a station name.");
-                RadioSearchNameInput.Focus();
-                return;
-            }
-
-            stationToAdd = new RadioStation
-            {
-                Id = $"custom_{Guid.NewGuid():N}",
-                Name = chosenName,
-                StreamUrl = selected.ResolvedStreamUrl.Trim(),
-                BitrateKbps = selected.BitrateKbps > 0 ? selected.BitrateKbps : 128,
-                Category = categoryId,
-                Icon = "HeadphonesSoundWave24",
-                IsCustom = true,
-                ApiStationUuid = selected.StationUuid,
-                Codec = selected.Codec
-            };
-        }
-        else
-        {
-            string rawUrl = RadioDirectUrlInput.Text.Trim();
-            if (string.IsNullOrWhiteSpace(rawUrl))
-            {
-                ShowStatusLabel(RadioDirectStatusMessage, "Please enter an audio stream URL.");
-                RadioDirectUrlInput.Focus();
-                return;
-            }
-
-            string name = RadioDirectNameInput.Text.Trim();
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                ShowStatusLabel(RadioDirectStatusMessage, "Please enter a station name.");
-                RadioDirectNameInput.Focus();
-                return;
-            }
-
-            if (_lastProbeResult == null || !_lastProbeResult.IsValid)
-            {
-                ShowStatusLabel(RadioDirectStatusMessage, _lastProbeResult?.ErrorMessage ?? "Please wait for stream validation to complete.");
-                return;
-            }
-
-            stationToAdd = new RadioStation
-            {
-                Id = $"custom_{Guid.NewGuid():N}",
-                Name = name,
-                StreamUrl = _lastProbeResult.ResolvedStreamUrl ?? rawUrl,
-                BitrateKbps = _lastProbeResult.BitrateKbps > 0 ? _lastProbeResult.BitrateKbps : 128,
-                Category = categoryId,
-                Icon = "HeadphonesSoundWave24",
-                IsCustom = true,
-                ApiStationUuid = null,
-                Codec = InferCodecFromContentType(_lastProbeResult.ContentType)
-            };
-        }
-
-        if (stationToAdd != null)
-        {
-            PrimaryActionButton.IsEnabled = false;
-            try
-            {
-                await RadioCatalogService.Instance.AddCustomStationAsync(stationToAdd, categoryId);
-                _radioStationResult = stationToAdd;
-                _previewController.Stop();
-                DialogResult = true;
-                Close();
-            }
-            catch (Exception ex)
-            {
-                Safe.Log(ex, "RadioStationDialog.AddCustomStation");
-                PrimaryActionButton.IsEnabled = true;
-                var targetStatus = RadioModeTabSelector.SelectedIndex == 0 ? RadioSearchEditorStatusMessage : RadioDirectStatusMessage;
-                ShowStatusLabel(targetStatus, "Couldn't save station. Try again.");
-            }
         }
     }
 
@@ -1001,14 +929,12 @@ public sealed partial class RadioStationDialog : MetroDialog
     internal static string CleanStationName(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-
         string s = raw.Trim();
         s = LeadingSymbolRegex().Replace(s, string.Empty);
         s = BitrateBracketRegex().Replace(s, string.Empty);
         s = PipeBitrateRegex().Replace(s, string.Empty);
         s = StreamSuffixRegex().Replace(s, string.Empty);
         s = s.Trim();
-
         return s.Length > 0 ? s : raw.Trim();
     }
 
@@ -1026,23 +952,7 @@ public sealed partial class RadioStationDialog : MetroDialog
         _radioProbeCts = null;
     }
 
-    private async void OnPrimaryActionButtonClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await ApplyRadioStationAsync();
-        }
-        catch (Exception ex)
-        {
-            Safe.Log(ex, "RadioStationDialog.OnPrimaryActionButtonClick");
-        }
-    }
-
-    private void OnCloseButtonClick(object sender, RoutedEventArgs e)
-    {
-        DialogResult = false;
-        Close();
-    }
+    #endregion
 
     #region Categories Management & Drag-Drop Reordering
 
@@ -1107,7 +1017,7 @@ public sealed partial class RadioStationDialog : MetroDialog
             {
                 tb.Focus();
                 tb.SelectAll();
-            }, System.Windows.Threading.DispatcherPriority.Input).FireAndForget("RadioStationDialog.FocusRename");
+            }, DispatcherPriority.Input).FireAndForget("RadioStationDialog.FocusRename");
         }
     }
 
@@ -1142,37 +1052,18 @@ public sealed partial class RadioStationDialog : MetroDialog
         if (renamingItem == null) return;
 
         var current = e.OriginalSource as DependencyObject;
-        bool isInsideRenameTextBox = false;
-        bool isCancelButton = false;
-
         while (current != null && current is not Window)
         {
-            if (current is TextBox tb && ReferenceEquals(tb.DataContext, renamingItem))
+            if (current is TextBox tb && ReferenceEquals(tb.DataContext, renamingItem)) return;
+            if (current is FrameworkElement { Name: "InlineRenameCancelButton" })
             {
-                isInsideRenameTextBox = true;
-                break;
-            }
-
-            if (current is FrameworkElement fe && fe.Name == "InlineRenameCancelButton")
-            {
-                isCancelButton = true;
-                break;
+                CategoryViewModel.CancelRenameCommand.Execute(renamingItem);
+                return;
             }
 
             current = current is Visual or System.Windows.Media.Media3D.Visual3D
                 ? VisualTreeHelper.GetParent(current)
                 : (current is FrameworkContentElement fce ? fce.Parent : LogicalTreeHelper.GetParent(current));
-        }
-
-        if (isInsideRenameTextBox)
-        {
-            return;
-        }
-
-        if (isCancelButton)
-        {
-            CategoryViewModel.CancelRenameCommand.Execute(renamingItem);
-            return;
         }
 
         CategoryViewModel.CommitRenameCommand.Execute(renamingItem);
@@ -1184,56 +1075,43 @@ public sealed partial class RadioStationDialog : MetroDialog
 
     private void OnRowPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (IsInteractiveElement(e.OriginalSource as DependencyObject))
+        if (IsInteractiveElement(e.OriginalSource as DependencyObject)
+            || sender is not FrameworkElement { DataContext: RadioCategoryItemViewModel item } row
+            || item.IsPendingDelete || item.IsRenaming)
         {
             _draggedElement = null;
             _draggedItem = null;
             return;
         }
 
-        if (sender is FrameworkElement row && row.DataContext is RadioCategoryItemViewModel item)
-        {
-            if (item.IsPendingDelete || item.IsRenaming)
-            {
-                _draggedElement = null;
-                _draggedItem = null;
-                return;
-            }
-
-            _dragStartPoint = e.GetPosition(null);
-            _draggedElement = row;
-            _draggedItem = item;
-        }
+        _dragStartPoint = e.GetPosition(null);
+        _draggedElement = row;
+        _draggedItem = item;
     }
 
     private void OnRowPreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed || _draggedElement == null || _draggedItem == null)
-        {
             return;
-        }
 
-        Point currentPos = e.GetPosition(null);
-        Vector diff = currentPos - _dragStartPoint;
+        Vector diff = e.GetPosition(null) - _dragStartPoint;
+        if (Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance &&
+            Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance)
+            return;
 
-        if (Math.Abs(diff.Y) >= SystemParameters.MinimumVerticalDragDistance ||
-            Math.Abs(diff.X) >= SystemParameters.MinimumHorizontalDragDistance)
+        var element = _draggedElement;
+        var item = _draggedItem;
+        element.Opacity = 0.35;
+        try
         {
-            var element = _draggedElement;
-            var item = _draggedItem;
-            element.Opacity = 0.35;
-
-            try
-            {
-                DragDrop.DoDragDrop(element, item, DragDropEffects.Move);
-            }
-            finally
-            {
-                element.Opacity = 1.0;
-                _draggedElement = null;
-                _draggedItem = null;
-                ClearDropIndicators(element);
-            }
+            DragDrop.DoDragDrop(element, item, DragDropEffects.Move);
+        }
+        finally
+        {
+            element.Opacity = 1.0;
+            _draggedElement = null;
+            _draggedItem = null;
+            ClearDropIndicators(element);
         }
     }
 
@@ -1245,36 +1123,25 @@ public sealed partial class RadioStationDialog : MetroDialog
 
     private void OnRowDragOver(object sender, DragEventArgs e)
     {
-        if (sender is FrameworkElement targetRow &&
-            targetRow.DataContext is RadioCategoryItemViewModel targetItem &&
-            e.Data.GetData(typeof(RadioCategoryItemViewModel)) is RadioCategoryItemViewModel droppedItem &&
-            droppedItem != targetItem)
+        if (sender is FrameworkElement targetRow
+            && targetRow.DataContext is RadioCategoryItemViewModel targetItem
+            && e.Data.GetData(typeof(RadioCategoryItemViewModel)) is RadioCategoryItemViewModel droppedItem
+            && droppedItem != targetItem)
         {
-            Point pt = e.GetPosition(targetRow);
-            bool dropAbove = pt.Y < (targetRow.ActualHeight / 2.0);
-
-            SetRowIndicators(targetRow, dropAbove);
-
+            SetRowIndicators(targetRow, e.GetPosition(targetRow).Y < targetRow.ActualHeight / 2.0);
             e.Effects = DragDropEffects.Move;
             e.Handled = true;
             return;
         }
 
-        if (sender is FrameworkElement row)
-        {
-            ClearDropIndicators(row);
-        }
-
+        if (sender is FrameworkElement row) ClearDropIndicators(row);
         e.Effects = DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnRowDragLeave(object sender, DragEventArgs e)
     {
-        if (sender is FrameworkElement row)
-        {
-            ClearDropIndicators(row);
-        }
+        if (sender is FrameworkElement row) ClearDropIndicators(row);
     }
 
     private void OnRowDrop(object sender, DragEventArgs e)
@@ -1283,17 +1150,15 @@ public sealed partial class RadioStationDialog : MetroDialog
         {
             ClearDropIndicators(targetRow);
 
-            if (targetRow.DataContext is RadioCategoryItemViewModel targetItem &&
-                e.Data.GetData(typeof(RadioCategoryItemViewModel)) is RadioCategoryItemViewModel droppedItem &&
-                droppedItem != targetItem)
+            if (targetRow.DataContext is RadioCategoryItemViewModel targetItem
+                && e.Data.GetData(typeof(RadioCategoryItemViewModel)) is RadioCategoryItemViewModel droppedItem
+                && droppedItem != targetItem)
             {
                 int oldIndex = CategoryViewModel.Categories.IndexOf(droppedItem);
                 int targetIndex = CategoryViewModel.Categories.IndexOf(targetItem);
-
                 if (oldIndex >= 0 && targetIndex >= 0)
                 {
-                    Point pt = e.GetPosition(targetRow);
-                    bool dropAbove = pt.Y < (targetRow.ActualHeight / 2.0);
+                    bool dropAbove = e.GetPosition(targetRow).Y < targetRow.ActualHeight / 2.0;
                     int newIndex = dropAbove
                         ? (oldIndex < targetIndex ? targetIndex - 1 : targetIndex)
                         : (oldIndex < targetIndex ? targetIndex : targetIndex + 1);
@@ -1312,17 +1177,12 @@ public sealed partial class RadioStationDialog : MetroDialog
     {
         while (element != null && element is not Window)
         {
-            if (element is System.Windows.Controls.Primitives.ButtonBase ||
-                element is System.Windows.Controls.Primitives.TextBoxBase ||
-                element is System.Windows.Controls.Primitives.Popup)
-            {
+            if (element is System.Windows.Controls.Primitives.ButtonBase
+                or System.Windows.Controls.Primitives.TextBoxBase
+                or System.Windows.Controls.Primitives.Popup)
                 return true;
-            }
 
-            if (element is FrameworkElement fe && fe.Name == "RowRootBorder")
-            {
-                break;
-            }
+            if (element is FrameworkElement { Name: "RowRootBorder" }) break;
 
             element = element is Visual or System.Windows.Media.Media3D.Visual3D
                 ? VisualTreeHelper.GetParent(element)
@@ -1334,25 +1194,15 @@ public sealed partial class RadioStationDialog : MetroDialog
     private static void SetRowIndicators(FrameworkElement row, bool topActive)
     {
         if (row.FindName("PART_TopIndicator") is FrameworkElement top)
-        {
             top.Visibility = topActive ? Visibility.Visible : Visibility.Collapsed;
-        }
         if (row.FindName("PART_BottomIndicator") is FrameworkElement bottom)
-        {
             bottom.Visibility = topActive ? Visibility.Collapsed : Visibility.Visible;
-        }
     }
 
     private static void ClearDropIndicators(FrameworkElement row)
     {
-        if (row.FindName("PART_TopIndicator") is FrameworkElement top)
-        {
-            top.Visibility = Visibility.Collapsed;
-        }
-        if (row.FindName("PART_BottomIndicator") is FrameworkElement bottom)
-        {
-            bottom.Visibility = Visibility.Collapsed;
-        }
+        if (row.FindName("PART_TopIndicator") is FrameworkElement top) top.Visibility = Visibility.Collapsed;
+        if (row.FindName("PART_BottomIndicator") is FrameworkElement bottom) bottom.Visibility = Visibility.Collapsed;
     }
 
     #endregion

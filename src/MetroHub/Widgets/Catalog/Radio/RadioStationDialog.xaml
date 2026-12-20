@@ -7,8 +7,8 @@
                      xmlns:conv="clr-namespace:MetroHub.Presentation.Converters"
                      xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                      Title="Add Radio Station"
-                     Width="680"
-                     Height="480">
+                     Width="860"
+                     Height="560">
 
     <dialogs:MetroDialog.Template>
         <ControlTemplate TargetType="{x:Type dialogs:MetroDialog}">
@@ -19,20 +19,18 @@
                     SnapsToDevicePixels="True">
                 <Grid RenderOptions.ClearTypeHint="Enabled">
                     <Grid.ColumnDefinitions>
-                        <!-- COLUMN 0: FROSTED ACRYLIC SIDEBAR -->
+                        <!-- Column 0: Frosted Acrylic Icon Sidebar (MetroDialog philosophy) -->
                         <ColumnDefinition Width="155" />
-                        <!-- COLUMN 1: OBSIDIAN DARK CONTENT PANEL -->
+                        <!-- Column 1: Obsidian Dark Content Panel -->
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- COLUMN 0: ACRYLIC SIDEBAR -->
                     <Grid Grid.Column="0" Background="Transparent">
                         <ContentPresenter Content="{TemplateBinding SidebarContent}"
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center" />
                     </Grid>
 
-                    <!-- COLUMN 1: OBSIDIAN DARK CONTENT PANEL -->
                     <Border Grid.Column="1"
                             Background="{DynamicResource DialogPanelBackground}"
                             CornerRadius="{DynamicResource DialogCornerRadius}"
@@ -40,10 +38,12 @@
                         <ContentPresenter />
                     </Border>
 
-                    <!-- Universal Modal Close [X] Button (Top-Right Chrome Overlay) -->
+                    <!-- Flush 48x48 Close Button aligned to the 48px command bar (matches MetroTube) -->
                     <Button x:Name="PART_CloseButton"
                             Grid.Column="1"
                             Style="{DynamicResource WindowCloseButtonStyle}"
+                            Width="48"
+                            Height="48"
                             Panel.ZIndex="100"
                             ToolTip="Close (Esc)" />
                 </Grid>
@@ -52,48 +52,7 @@
     </dialogs:MetroDialog.Template>
 
     <Window.Resources>
-        <Style x:Key="MetroTabStripItemStyle" TargetType="ListBoxItem">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="14,6,14,10" />
-            <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ListBoxItem}">
-                        <Border Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}"
-                                SnapsToDevicePixels="True"
-                                UseLayoutRounding="True">
-                            <ContentPresenter x:Name="ContentPresenter"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              RecognizesAccessKey="True" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                </Trigger>
-                <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Opacity" Value="0.4" />
-                    <Setter Property="Cursor" Value="Arrow" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
+        <conv:EqualityConverter x:Key="EqualityConverter" />
 
         <Style x:Key="SuggestionListBoxItemStyle" TargetType="ListBoxItem">
             <Setter Property="OverridesDefaultStyle" Value="True" />
@@ -122,6 +81,7 @@
             </Setter>
         </Style>
 
+        <!-- Single-column 4-part search result row (play cell | 1px divider | identity | bitrate) -->
         <DataTemplate x:Key="RadioSearchResultItemTemplate">
             <Border BorderThickness="0,0,0,1"
                     BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
@@ -134,7 +94,6 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Inline Play / Buffering / Pause Button (Spans full height/width of left cell up to divider) -->
                     <Button Grid.Column="0"
                             Style="{DynamicResource SubtleButtonStyle}"
                             Focusable="False"
@@ -153,8 +112,7 @@
                                            FontSize="14"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Visibility="Visible" />
+                                           VerticalAlignment="Center" />
                             <ui:ProgressRing x:Name="BufferingRing"
                                              Width="14"
                                              Height="14"
@@ -165,23 +123,21 @@
                             <ui:SymbolIcon x:Name="PauseIcon"
                                            Symbol="Pause24"
                                            FontSize="14"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            Visibility="Collapsed" />
                         </Grid>
                     </Button>
 
-                    <!-- Vertical Divider (1px subtle line separating play button from station info) -->
                     <Rectangle Grid.Column="1"
                                Width="1"
                                Fill="{DynamicResource SurfaceBorderSubtleBrush}"
                                SnapsToDevicePixels="True" />
 
-                    <!-- Station Identity -->
                     <StackPanel Grid.Column="2"
                                 VerticalAlignment="Center"
-                                Margin="12,6,10,6">
+                                Margin="12,7,10,7">
                         <TextBlock Text="{Binding Name}"
                                    FontSize="{DynamicResource TypeBodyFontSize}"
                                    FontWeight="SemiBold"
@@ -189,20 +145,17 @@
                                    TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Subtitle}"
                                    FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   FontWeight="Normal"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="0,2,0,0"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
-                    <!-- Right-Aligned Bitrate Display -->
                     <TextBlock Grid.Column="3"
                                Text="{Binding BitrateDisplay}"
                                FontSize="{DynamicResource TypeCaptionFontSize}"
-                               FontWeight="Normal"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                VerticalAlignment="Center"
-                               Margin="0,6,12,6" />
+                               Margin="0,7,12,7" />
                 </Grid>
             </Border>
 
@@ -219,1306 +172,992 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <conv:EqualityConverter x:Key="EqualityConverter" />
-
-        <!-- Lightweight Inline Rename TextBox Style (exact alignment with static category label) -->
-        <Style x:Key="InlineRenameTextBoxStyle" TargetType="TextBox">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
+        <!-- Zero-template compact destructive button reusing AccentButtonStyle with StatusDanger tokens -->
+        <Style x:Key="CompactDestructiveButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+            <Style.Resources>
+                <SolidColorBrush x:Key="SystemAccentColorPrimaryBrush" Color="{StaticResource StatusDangerColor}" po:Freeze="True" />
+                <SolidColorBrush x:Key="SystemAccentColorSecondaryBrush" Color="{StaticResource StatusDangerHoverColor}" po:Freeze="True" />
+                <SolidColorBrush x:Key="SystemAccentColorTertiaryBrush" Color="{StaticResource StatusDangerPressedColor}" po:Freeze="True" />
+                <SolidColorBrush x:Key="SystemAccentColorForegroundBrush" Color="#FFFFFF" po:Freeze="True" />
+            </Style.Resources>
             <Setter Property="Height" Value="26" />
-            <Setter Property="Padding" Value="6,0" />
-            <Setter Property="Margin" Value="-6,0,8,0" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="SelectionBrush" Value="#40FFFFFF" />
-            <Setter Property="SelectionOpacity" Value="0.6" />
-            <Setter Property="Background" Value="{DynamicResource SurfaceInputWellBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="BoxBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}">
-                            <ScrollViewer x:Name="PART_ContentHost"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                          Focusable="False"
-                                          Margin="{TemplateBinding Padding}"
-                                          HorizontalScrollBarVisibility="Hidden"
-                                          VerticalScrollBarVisibility="Hidden" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="BoxBorder" Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Compact Destructive Action Button Style for Delete Confirmation (Solid Red Accent Fill, No Outline) -->
-        <Style x:Key="CompactDestructiveButtonStyle" TargetType="Button">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="Background" Value="{DynamicResource StatusDangerBrush}" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Border"
-                                Background="{TemplateBinding Background}"
-                                BorderThickness="0"
-                                CornerRadius="{DynamicResource ControlCornerRadius}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              Margin="{TemplateBinding Padding}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource StatusDangerHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource StatusDangerPressedBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Border" Property="Opacity" Value="0.35" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
-        <!-- Compact Cancel Button Style for Delete Confirmation -->
-        <Style x:Key="CompactCancelButtonStyle" TargetType="Button">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="10,0" />
+        <!-- Shared directory link button style for FMStream / GitHub / StreamURL -->
+        <Style x:Key="DirectoryHyperlinkStyle" TargetType="{x:Type ui:HyperlinkButton}">
+            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
             <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Padding" Value="6,3" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Border"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              Margin="{TemplateBinding Padding}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource FluentHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Border" Property="Opacity" Value="0.4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="CommandBarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="48" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Style.Resources>
+                <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+            </Style.Resources>
         </Style>
     </Window.Resources>
 
-    <!-- Frosted Acrylic Left Sidebar Content Slot -->
+    <!-- Frosted Acrylic Left Sidebar Content -->
     <dialogs:MetroDialog.SidebarContent>
-        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-            <Image Source="{StaticResource RadioVectorImage}"
-                   Width="72"
-                   Height="72"
-                   Stretch="Uniform"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-        </Grid>
+        <Image Source="{StaticResource RadioVectorImage}"
+               Width="72"
+               Height="72"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality" />
     </dialogs:MetroDialog.SidebarContent>
 
-    <!-- Dark Obsidian Form Content Slot -->
-    <Grid Margin="24,14,24,20">
+    <!-- Dark Obsidian Content Panel -->
+    <Grid>
         <Grid.RowDefinitions>
-            <!-- Row 0: Top Title Bar Row with Centered Tabs -->
+            <!-- Row 0: Seamless 48px Command Bar Header -->
             <RowDefinition Height="Auto" />
-            <!-- Row 1: Dialog Content Body -->
+            <!-- Row 1: Inline Status / Error Line (below command bar, zero shifting) -->
+            <RowDefinition Height="Auto" />
+            <!-- Row 2: Unified Pinned Preview Card (Search Result or Validated Direct URL) -->
+            <RowDefinition Height="Auto" />
+            <!-- Row 3: Body (Results / Empty State / Categories) -->
             <RowDefinition Height="*" />
-            <!-- Row 2: Dialog Footer -->
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Top Title Bar Row: Centered MetroTabStrip (36px right margin for [X] close button clearance) -->
-        <Grid Grid.Row="0" Margin="0,0,36,16">
-            <controls:MetroTabStrip x:Name="RadioModeTabSelector"
-                                    SelectedIndex="0"
-                                    SelectionChanged="OnRadioTabSelectionChanged"
-                                    HorizontalAlignment="Center">
-                <ListBoxItem Content="Search" Style="{StaticResource MetroTabStripItemStyle}" />
-                <ListBoxItem Content="Custom URL" Style="{StaticResource MetroTabStripItemStyle}" />
-                <ListBoxItem Content="Categories" Style="{StaticResource MetroTabStripItemStyle}" />
-            </controls:MetroTabStrip>
+        <!-- ROW 0: Seamless 48px Command Bar -->
+        <Grid Grid.Row="0" Height="48" Panel.ZIndex="10">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Style.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+
+            <!-- Discover Header: Search / Paste URL | Categories | [×] -->
+            <Grid x:Name="DiscoverHeaderRow" Margin="0,0,48,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ui:SymbolIcon x:Name="CommandBarIcon"
+                               Grid.Column="0"
+                               Symbol="Search24"
+                               FontSize="17"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="20,0,10,0"
+                               VerticalAlignment="Center" />
+
+                <TextBox x:Name="RadioSearchInput"
+                         Grid.Column="1"
+                         Height="48"
+                         FontSize="15"
+                         controls:InputHelper.IsBorderless="True"
+                         controls:InputHelper.Placeholder="Search stations, genres, or paste a stream URL..."
+                         TextChanged="OnRadioSearchInputTextChanged"
+                         PreviewKeyDown="OnRadioSearchInputKeyDown"
+                         VerticalAlignment="Stretch" />
+
+                <Rectangle Grid.Column="2"
+                           Width="1"
+                           Height="20"
+                           Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                           VerticalAlignment="Center"
+                           SnapsToDevicePixels="True" />
+
+                <Button x:Name="RadioCategoriesButton"
+                        Grid.Column="3"
+                        Style="{StaticResource CommandBarIconButtonStyle}"
+                        ToolTip="Manage categories"
+                        Click="OnOpenCategoriesClick">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="Folder24"
+                                       FontSize="15"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,0,7,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Text="Categories"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Categories Header: [← Back] Manage Categories | [×] -->
+            <Grid x:Name="CategoriesHeaderRow" Margin="0,0,48,0" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button Grid.Column="0"
+                        Style="{StaticResource CommandBarIconButtonStyle}"
+                        Padding="16,0,12,0"
+                        ToolTip="Back to search (Esc)"
+                        Click="OnCloseCategoriesClick">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="ArrowLeft24"
+                                       FontSize="15"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,0,6,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Text="Back"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Rectangle Grid.Column="1"
+                           Width="1"
+                           Height="20"
+                           Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                           VerticalAlignment="Center"
+                           SnapsToDevicePixels="True" />
+
+                <TextBlock Grid.Column="2"
+                           Text="Manage Categories"
+                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Margin="14,0,0,0"
+                           VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Bottom Hairline Divider + Zero-Shift Indeterminate Progress Overlay -->
+            <Border VerticalAlignment="Bottom"
+                    Style="{StaticResource WidgetHairlineDividerStyle}" />
+            <ProgressBar x:Name="CommandProgressBar"
+                         Style="{StaticResource MetroProgressBarStyle}"
+                         IsIndeterminate="True"
+                         Height="2"
+                         VerticalAlignment="Bottom"
+                         Visibility="Collapsed" />
         </Grid>
 
-        <!-- TAB 1: Search Stations Panel -->
-        <Grid Grid.Row="1" x:Name="RadioSearchPanel" Visibility="Visible">
-                            <!-- VIEW 1: Search Input & Results List -->
-                            <Grid x:Name="RadioSearchBrowseView" Visibility="Visible">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
+        <!-- ROW 1: Inline Status / Error Message directly under Command Bar -->
+        <TextBlock Grid.Row="1"
+                   x:Name="RadioSearchStatusMessage"
+                   FontSize="{DynamicResource TypeBodyFontSize}"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Margin="20,10,20,0"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed" />
 
-                                <!-- Search Input Box with Built-In Placeholder & Spinner -->
-                                <Grid Grid.Row="0">
-                                    <TextBox x:Name="RadioSearchInput"
-                                             controls:InputHelper.Icon="Search24"
-                                             controls:InputHelper.Placeholder="Search station name, genre (e.g. lofi, jazz, ambient)..."
-                                             Padding="0,0,28,0"
-                                             TextChanged="OnRadioSearchInputTextChanged"
-                                             PreviewKeyDown="OnRadioSearchInputKeyDown" />
-                                    <ui:ProgressRing x:Name="RadioSearchSpinner"
-                                                     Width="14" Height="14"
-                                                     IsIndeterminate="True"
-                                                     HorizontalAlignment="Right"
-                                                     VerticalAlignment="Center"
-                                                     Margin="0,0,10,0"
-                                                     Visibility="Collapsed" />
-                                </Grid>
+        <!-- ROW 2: Unified Pinned Preview Card (shared by Search Selection & Validated Direct URL) -->
+        <Border Grid.Row="2"
+                x:Name="RadioSearchSelectionPanel"
+                Background="{DynamicResource SurfaceGlassBrush}"
+                BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource ControlCornerRadius}"
+                Margin="20,14,20,0"
+                Padding="14,12"
+                Visibility="Collapsed">
+            <StackPanel>
+                <!-- Top Row: Preview Play Button + Editable Display Name + Original Metadata -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                                <!-- Search Results List -->
-                                <Border Grid.Row="1"
-                                        Background="{DynamicResource WidgetDividerBrush}"
-                                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        ClipToBounds="True"
-                                        Margin="0,12,0,0">
-                                    <Grid>
-                                        <ListBox x:Name="RadioSearchResultsList"
-                                                 Background="Transparent"
-                                                 BorderThickness="0"
-                                                 Padding="0"
-                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                                 controls:AutoHideScrollBehavior.IsEnabled="True"
-                                                 controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
-                                                 ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
-                                                 ItemTemplate="{StaticResource RadioSearchResultItemTemplate}"
-                                                 SelectionChanged="OnRadioSearchResultsSelectionChanged" />
-
-                                        <!-- Search Initial Hint / Empty Result Text -->
-                                        <TextBlock x:Name="RadioSearchPlaceholderText"
-                                                   Text="Search by station or genre"
-                                                   FontSize="{DynamicResource TypeBodyFontSize}"
-                                                   FontWeight="Normal"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   TextWrapping="Wrap"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   MaxWidth="420"
-                                                   Margin="20"
-                                                   TextAlignment="Center"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center"
-                                                   IsHitTestVisible="False"
-                                                   Visibility="Visible" />
-                                    </Grid>
-                                </Border>
-
-                                <!-- Search Status Message -->
-                                <TextBlock Grid.Row="2"
-                                           x:Name="RadioSearchStatusMessage"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource StatusErrorBrush}"
-                                           Margin="0,6,0,0"
-                                           TextWrapping="Wrap"
+                    <Button x:Name="RadioSelectedStationPreviewButton"
+                            Grid.Column="0"
+                            Width="40"
+                            Height="40"
+                            Padding="0"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Background="{DynamicResource SurfaceGlassSubtleBrush}"
+                            BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                            BorderThickness="1"
+                            Focusable="False"
+                            Click="OnSelectedStationCardPlayPauseClick"
+                            ToolTip="Preview station"
+                            VerticalAlignment="Center">
+                        <Button.Resources>
+                            <CornerRadius x:Key="ControlCornerRadius">20</CornerRadius>
+                        </Button.Resources>
+                        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ui:SymbolIcon x:Name="RadioSelectedStationPlayIcon"
+                                           Symbol="Play24"
+                                           FontSize="17"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            <ui:ProgressRing x:Name="RadioSelectedStationBufferingRing"
+                                             Width="17"
+                                             Height="17"
+                                             IsIndeterminate="True"
+                                             HorizontalAlignment="Center"
+                                             VerticalAlignment="Center"
+                                             Visibility="Collapsed" />
+                            <ui:SymbolIcon x:Name="RadioSelectedStationPauseIcon"
+                                           Symbol="Pause24"
+                                           FontSize="17"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
                                            Visibility="Collapsed" />
-                            </Grid>
-
-                            <!-- VIEW 2: Selected Station Confirmation & Display Name Editor -->
-                            <StackPanel x:Name="RadioSearchSelectionPanel"
-                                        VerticalAlignment="Top"
-                                        Visibility="Collapsed">
-
-                                <!-- Top Navigation Row -->
-                                <Button Style="{DynamicResource SubtleButtonStyle}"
-                                        Height="28"
-                                        Padding="8,0,10,0"
-                                        Click="OnChangeSelectedStationClick"
-                                        ToolTip="Return to search results (Esc)"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        Margin="0,0,0,10">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ui:SymbolIcon Symbol="ArrowLeft24"
-                                                       FontSize="14"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Margin="0,0,6,0"
-                                                       VerticalAlignment="Center" />
-                                        <TextBlock Text="Back to search results"
-                                                   FontSize="{DynamicResource TypeBodyFontSize}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-
-                                <!-- Selected Station Card -->
-                                <Border Background="{DynamicResource SurfaceGlassBrush}"
-                                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        Margin="0,0,0,14">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <!-- Left & Middle: Station Identity -->
-                                        <Border Grid.Column="0" Padding="14,12">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <!-- Circular Preview Button -->
-                                                <Button x:Name="RadioSelectedStationPreviewButton"
-                                                        Grid.Column="0"
-                                                        Width="40"
-                                                        Height="40"
-                                                        Padding="0"
-                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                        Background="{DynamicResource SurfaceGlassSubtleBrush}"
-                                                        BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                        BorderThickness="1"
-                                                        Focusable="False"
-                                                        Click="OnSelectedStationCardPlayPauseClick"
-                                                        ToolTip="Preview station"
-                                                        VerticalAlignment="Center">
-                                                    <Button.Resources>
-                                                        <CornerRadius x:Key="ControlCornerRadius">20</CornerRadius>
-                                                    </Button.Resources>
-                                                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                        <ui:SymbolIcon x:Name="RadioSelectedStationPlayIcon"
-                                                                       Symbol="Play24"
-                                                                       FontSize="18"
-                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                       HorizontalAlignment="Center"
-                                                                       VerticalAlignment="Center"
-                                                                       Visibility="Visible" />
-                                                        <ui:ProgressRing x:Name="RadioSelectedStationBufferingRing"
-                                                                         Width="18"
-                                                                         Height="18"
-                                                                         IsIndeterminate="True"
-                                                                         HorizontalAlignment="Center"
-                                                                         VerticalAlignment="Center"
-                                                                         Visibility="Collapsed" />
-                                                        <ui:SymbolIcon x:Name="RadioSelectedStationPauseIcon"
-                                                                       Symbol="Pause24"
-                                                                       FontSize="18"
-                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                       HorizontalAlignment="Center"
-                                                                       VerticalAlignment="Center"
-                                                                       Visibility="Collapsed" />
-                                                    </Grid>
-                                                </Button>
-
-                                                <!-- Station Name & URL -->
-                                                <StackPanel Grid.Column="1"
-                                                            Margin="12,0,0,0"
-                                                            VerticalAlignment="Center">
-                                                    <TextBlock x:Name="RadioSelectedStationOriginalName"
-                                                               Text="Radio Name"
-                                                               FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock x:Name="RadioSelectedStationStreamUrl"
-                                                               Text="Radio Link"
-                                                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                               FontWeight="Normal"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               Margin="0,3,0,0" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-
-                                        <!-- Right: Metadata Split Pane (Country / Format) -->
-                                        <Border Grid.Column="1"
-                                                BorderThickness="1,0,0,0"
-                                                BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                                MinWidth="110">
-                                            <Grid>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="*" />
-                                                    <RowDefinition Height="*" />
-                                                </Grid.RowDefinitions>
-
-                                                <!-- Country (Top Half) -->
-                                                <Border Grid.Row="0" Padding="12,6">
-                                                    <TextBlock x:Name="RadioSelectedStationCountryText"
-                                                               Text="Country"
-                                                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </Border>
-
-                                                <!-- Divider -->
-                                                <Border Grid.Row="0"
-                                                        Height="1"
-                                                        Background="{DynamicResource SurfaceBorderBrush}"
-                                                        VerticalAlignment="Bottom" />
-
-                                                <!-- Format (Bottom Half) -->
-                                                <Border Grid.Row="1" Padding="12,6">
-                                                    <TextBlock x:Name="RadioSelectedStationFormatText"
-                                                               Text="Format"
-                                                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                               FontWeight="Normal"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Station Display Name Editor Section -->
-                                <TextBlock Text="Edit Station Name"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Margin="0,0,0,6" />
-
-                                <TextBox x:Name="RadioSearchNameInput"
-                                         Height="36"
-                                         Style="{DynamicResource MetroInputStyle}"
-                                         TextChanged="OnRadioSearchNameInputTextChanged"
-                                         PreviewKeyDown="OnRadioSearchNameInputKeyDown" />
-
-                                <!-- Validation Error Message -->
-                                <TextBlock x:Name="RadioSearchEditorStatusMessage"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource StatusErrorBrush}"
-                                           Margin="0,4,0,0"
-                                           TextWrapping="Wrap"
-                                           Visibility="Collapsed" />
-                            </StackPanel>
                         </Grid>
+                    </Button>
 
-                        <!-- TAB 2: Direct Stream URL Panel -->
-                        <Grid Grid.Row="1" x:Name="RadioDirectPanel" Visibility="Collapsed">
-                            <!-- Top Inputs Section -->
-                            <StackPanel VerticalAlignment="Top">
-                                <Grid>
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Margin" Value="0,0,0,6" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Text, ElementName=RadioDirectUrlInput}" Value="">
-                                                    <Setter Property="Margin" Value="0,0,0,16" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    <TextBox x:Name="RadioDirectUrlInput"
-                                             controls:InputHelper.Icon="Link24"
-                                             controls:InputHelper.Placeholder="Paste stream link"
-                                             TextChanged="OnRadioDirectUrlTextChanged"
-                                             KeyDown="OnRadioDirectInputKeyDown" />
-                                </Grid>
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBox x:Name="RadioSearchNameInput"
+                                 Height="34"
+                                 Style="{DynamicResource MetroInputStyle}"
+                                 controls:InputHelper.Placeholder="Station display name..."
+                                 TextChanged="OnRadioSearchNameInputTextChanged"
+                                 PreviewKeyDown="OnRadioSearchNameInputKeyDown" />
 
-                                <!-- Probe Status & Validation Message (Accordion Dynamic Push-Down) -->
-                                <Grid x:Name="RadioProbeStatusContainer" Margin="0,0,0,12">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Text, ElementName=RadioDirectUrlInput}" Value="">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Top" Margin="2,1,6,0">
-                                        <ui:ProgressRing x:Name="RadioProbeSpinner"
-                                                         Width="12" Height="12"
-                                                         IsIndeterminate="True"
-                                                         Visibility="Collapsed" />
-                                        <ui:SymbolIcon x:Name="RadioProbeIcon"
-                                                       Symbol="Checkmark24"
-                                                       FontSize="13"
-                                                       Visibility="Collapsed" />
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="1"
-                                               x:Name="RadioProbeStatusText"
-                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                               FontWeight="Normal"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                                </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="2,5,0,0">
+                            <TextBlock x:Name="RadioSelectedStationOriginalName"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="260" />
+                            <TextBlock Text=" · "
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="RadioSelectedStationStreamUrl"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="320" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
 
-                                <TextBox x:Name="RadioDirectNameInput"
-                                         controls:InputHelper.Icon="Rename20"
-                                         controls:InputHelper.Placeholder="Station name"
-                                         TextChanged="OnRadioDirectNameTextChanged"
-                                         KeyDown="OnRadioDirectInputKeyDown" />
+                <!-- Inline Validation Error directly beneath name editor -->
+                <TextBlock x:Name="RadioSearchEditorStatusMessage"
+                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                           Foreground="{DynamicResource StatusErrorBrush}"
+                           Margin="52,6,0,0"
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed" />
 
-                                <TextBlock x:Name="RadioDirectStatusMessage"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource StatusErrorBrush}"
-                                           Margin="0,6,0,0"
-                                           TextWrapping="Wrap"
-                                           Visibility="Collapsed" />
+                <!-- Bottom Row: Country / Format on Left, Category + Cancel + Add on Right -->
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="RadioSelectedStationCountryText"
+                                   Text="Global"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <Rectangle Width="1"
+                                   Height="11"
+                                   Fill="{DynamicResource SurfaceBorderBrush}"
+                                   Margin="9,0"
+                                   VerticalAlignment="Center"
+                                   SnapsToDevicePixels="True" />
+                        <TextBlock x:Name="RadioSelectedStationFormatText"
+                                   Text="Audio Stream"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <ComboBox x:Name="RadioCategoryComboBox"
+                                  Height="32"
+                                  MinWidth="112"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Id"
+                                  FocusVisualStyle="{x:Null}"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,8,0" />
+                        <Button x:Name="PreviewCancelButton"
+                                Style="{DynamicResource DefaultButtonStyle}"
+                                Content="Cancel"
+                                MinWidth="76"
+                                Margin="0,0,8,0"
+                                Click="OnChangeSelectedStationClick" />
+                        <Button x:Name="PrimaryActionButton"
+                                Style="{DynamicResource AccentButtonStyle}"
+                                Content="Add Station"
+                                IsDefault="True"
+                                Click="OnPrimaryActionButtonClick" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- ROW 3A: Discover Body (Results List + Clean Empty State) -->
+        <Grid Grid.Row="3" x:Name="RadioSearchPanel" Visibility="Visible">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Results Heading + Right-Aligned Clear (MetroTube pattern) -->
+            <Grid Grid.Row="0"
+                  x:Name="ResultsHeadingRow"
+                  Margin="20,14,20,8"
+                  Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="ResultsHeadingText"
+                           Grid.Column="0"
+                           Text="Results"
+                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+
+                <Button Grid.Column="1"
+                        Content="Clear"
+                        Style="{DynamicResource SubtleButtonStyle}"
+                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                        Foreground="{DynamicResource TextSecondaryBrush}"
+                        Padding="8,2"
+                        MinHeight="0"
+                        Click="OnClearSearchClick"
+                        VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Search Results Container -->
+            <Border Grid.Row="1"
+                    x:Name="RadioSearchResultsBorder"
+                    Background="{DynamicResource WidgetDividerBrush}"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                    ClipToBounds="True"
+                    Margin="20,0,20,18"
+                    Visibility="Collapsed">
+                <ListBox x:Name="RadioSearchResultsList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         controls:AutoHideScrollBehavior.IsEnabled="True"
+                         controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
+                         ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
+                         ItemTemplate="{StaticResource RadioSearchResultItemTemplate}"
+                         SelectionChanged="OnRadioSearchResultsSelectionChanged" />
+            </Border>
+
+            <!-- Clean Empty / No-Results State (No duplicate Radio icon, no genre chips) -->
+            <StackPanel Grid.Row="0"
+                        Grid.RowSpan="2"
+                        x:Name="RadioEmptyStatePanel"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Margin="24,-12,24,0"
+                        Visibility="Visible">
+                <TextBlock x:Name="RadioSearchPlaceholderText"
+                           Text="Search stations or paste a stream URL"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           MaxWidth="440"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center" />
+
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            Margin="0,18,0,0">
+                    <ui:HyperlinkButton NavigateUri="https://fmstream.org/index.php"
+                                        Style="{StaticResource DirectoryHyperlinkStyle}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="FMStreamFaviconImage"
+                                   Width="14"
+                                   Height="14"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Visibility="Collapsed" />
+                            <ui:SymbolIcon x:Name="FMStreamFallbackIcon"
+                                           Symbol="Globe20"
+                                           FontSize="14"
+                                           Margin="0,0,6,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Text="FMStream" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:HyperlinkButton>
+
+                    <Rectangle Width="1"
+                               Height="12"
+                               Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                               Margin="6,0"
+                               VerticalAlignment="Center"
+                               SnapsToDevicePixels="True" />
+
+                    <ui:HyperlinkButton x:Name="GitHubStreamsLinkButton"
+                                        NavigateUri="https://github.com/deroverda/recommended-radio-streams"
+                                        ToolTip="Browse recommended radio streams on GitHub"
+                                        Style="{StaticResource DirectoryHyperlinkStyle}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Width="13"
+                                  Height="13"
+                                  Stretch="Uniform"
+                                  Margin="0,0,6,0"
+                                  VerticalAlignment="Center"
+                                  Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                  Data="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8" />
+                            <TextBlock Text="GitHub" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:HyperlinkButton>
+
+                    <Rectangle Width="1"
+                               Height="12"
+                               Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                               Margin="6,0"
+                               VerticalAlignment="Center"
+                               SnapsToDevicePixels="True" />
+
+                    <ui:HyperlinkButton x:Name="StreamUrlLinkButton"
+                                        NavigateUri="https://streamurl.link/genre/"
+                                        ToolTip="Browse radio streams by genre on StreamURL"
+                                        Style="{StaticResource DirectoryHyperlinkStyle}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="StreamUrlFaviconImage"
+                                   Width="14"
+                                   Height="14"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Visibility="Collapsed" />
+                            <ui:SymbolIcon x:Name="StreamUrlFallbackIcon"
+                                           Symbol="Globe20"
+                                           FontSize="14"
+                                           Margin="0,0,6,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Text="StreamURL" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:HyperlinkButton>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- ROW 3B: Categories Management Panel -->
+        <Grid Grid.Row="3" x:Name="RadioCategoriesPanel" Margin="20,16,20,18" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Unified Add Strip (Icon Picker | Name | Add) using theme tokens -->
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        Height="36"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        SnapsToDevicePixels="True"
+                        UseLayoutRounding="True">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource SurfaceGlassSubtleBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource FluentPressedBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+
+                    <Grid controls:ClipHelper.IsCornerClipped="True"
+                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
+                          controls:ClipHelper.BorderThickness="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="NewCategoryIconPickerButton"
+                                Grid.Column="0"
+                                Padding="10,0,9,0"
+                                VerticalAlignment="Stretch"
+                                Style="{DynamicResource SubtleButtonStyle}"
+                                ToolTip="Choose category icon"
+                                Command="{Binding OpenNewCategoryIconPickerCommand}">
+                            <Button.Resources>
+                                <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+                            </Button.Resources>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="{Binding SelectedNewIconSymbol}"
+                                               FontSize="16"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Path Width="9"
+                                      Height="5"
+                                      Data="M 0.65,0.65 L 4.5,4.35 L 8.35,0.65"
+                                      Stroke="{DynamicResource TextSecondaryBrush}"
+                                      StrokeThickness="1.3"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      VerticalAlignment="Center"
+                                      Margin="6,0,0,0" />
                             </StackPanel>
+                        </Button>
 
-                            <!-- Quick Guide Card (Bottom Docked) -->
-                            <Border VerticalAlignment="Bottom"
-                                    Background="{DynamicResource DialogPanelBackground}"
-                                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="{DynamicResource ControlCornerRadius}">
-                                <StackPanel>
-                                    <!-- Top Content Area -->
-                                    <Border Padding="20,18">
-                                        <StackPanel>
-                                            <!-- Title Row -->
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,16" VerticalAlignment="Center">
-                                                <ui:SymbolIcon Symbol="Info20"
-                                                               FontSize="16"
+                        <Rectangle Grid.Column="1" Width="1" Fill="{DynamicResource SurfaceBorderSubtleBrush}" SnapsToDevicePixels="True" />
+
+                        <TextBox x:Name="NewCategoryNameTextBox"
+                                 Grid.Column="2"
+                                 Text="{Binding NewCategoryName, UpdateSourceTrigger=PropertyChanged}"
+                                 MaxLength="24"
+                                 Height="34"
+                                 Padding="10,0"
+                                 controls:InputHelper.IsBorderless="True"
+                                 controls:InputHelper.Placeholder="Category name..."
+                                 TextChanged="OnNewCategoryTextBoxTextChanged"
+                                 KeyDown="OnNewCategoryTextBoxKeyDown" />
+
+                        <Rectangle Grid.Column="3" Width="1" Fill="{DynamicResource SurfaceBorderSubtleBrush}" SnapsToDevicePixels="True" />
+
+                        <Button x:Name="AddCategoryButton"
+                                Grid.Column="4"
+                                Content="Add"
+                                Width="72"
+                                VerticalAlignment="Stretch"
+                                Command="{Binding AddCategoryCommand}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                    <Style.Resources>
+                                        <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+                                    </Style.Resources>
+                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Tag" Value="Active">
+                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
+                                        </Trigger>
+                                        <MultiTrigger>
+                                            <MultiTrigger.Conditions>
+                                                <Condition Property="Tag" Value="Active" />
+                                                <Condition Property="IsMouseOver" Value="True" />
+                                            </MultiTrigger.Conditions>
+                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorSecondaryBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
+                                        </MultiTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- New Category Icon Picker Popup -->
+                <Popup x:Name="NewCategoryIconPickerPopup"
+                       IsOpen="{Binding IsIconPickerOpen, Mode=TwoWay}"
+                       StaysOpen="False"
+                       Placement="Bottom"
+                       VerticalOffset="4"
+                       PlacementTarget="{Binding ElementName=NewCategoryIconPickerButton}"
+                       AllowsTransparency="True">
+                    <Border Background="{DynamicResource FlyoutBackgroundBrush}"
+                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                            Padding="6">
+                        <ItemsControl ItemsSource="{Binding CuratedIcons}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="4" Rows="4" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Width="32" Height="32"
+                                            Margin="2"
+                                            ToolTip="{Binding Label}"
+                                            Command="{Binding DataContext.PickIconCommand, RelativeSource={RelativeSource AncestorType=Popup}}"
+                                            CommandParameter="{Binding}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                                <Setter Property="BorderThickness" Value="1" />
+                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Value="True">
+                                                        <DataTrigger.Binding>
+                                                            <MultiBinding Converter="{StaticResource EqualityConverter}">
+                                                                <Binding Path="Key" />
+                                                                <Binding Path="DataContext.SelectedNewIconKey" RelativeSource="{RelativeSource AncestorType=Popup}" />
+                                                            </MultiBinding>
+                                                        </DataTrigger.Binding>
+                                                        <Setter Property="Background" Value="{DynamicResource FluentPressedBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <ui:SymbolIcon Symbol="{Binding Symbol}"
+                                                       FontSize="16"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </Popup>
+
+                <!-- Inline Validation / Status Message -->
+                <TextBlock Grid.Row="1"
+                           Text="{Binding StatusOrValidationMessage}"
+                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                           Foreground="{DynamicResource StatusErrorBrush}"
+                           Margin="0,6,0,0"
+                           TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+
+            <!-- Categories List (drag handle + hover/focus-only row actions) -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource WidgetDividerBrush}"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                    ClipToBounds="True">
+                <ScrollViewer Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              controls:AutoHideScrollBehavior.IsEnabled="True"
+                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
+                              Focusable="False">
+                    <ItemsControl x:Name="CategoriesItemsControl"
+                                  ItemsSource="{Binding Categories}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="RowRootBorder"
+                                        Background="Transparent"
+                                        BorderThickness="0,0,0,1"
+                                        BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                                        AllowDrop="True"
+                                        PreviewMouseLeftButtonDown="OnRowPreviewMouseLeftButtonDown"
+                                        PreviewMouseMove="OnRowPreviewMouseMove"
+                                        PreviewMouseLeftButtonUp="OnRowPreviewMouseLeftButtonUp"
+                                        DragOver="OnRowDragOver"
+                                        DragLeave="OnRowDragLeave"
+                                        Drop="OnRowDrop">
+                                    <Grid>
+                                        <Border x:Name="PART_TopIndicator"
+                                                Height="2"
+                                                Background="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                VerticalAlignment="Top"
+                                                Visibility="Collapsed"
+                                                Panel.ZIndex="10" />
+                                        <Border x:Name="PART_BottomIndicator"
+                                                Height="2"
+                                                Background="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                VerticalAlignment="Bottom"
+                                                Visibility="Collapsed"
+                                                Panel.ZIndex="10" />
+
+                                        <Grid x:Name="NormalRowGrid" Height="40">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Drag Handle -->
+                                            <Border Grid.Column="0"
+                                                    Width="26"
+                                                    Cursor="SizeNS"
+                                                    Background="Transparent"
+                                                    ToolTip="Drag to reorder">
+                                                <ui:SymbolIcon Symbol="ReOrderDotsVertical24"
+                                                               FontSize="14"
                                                                Foreground="{DynamicResource TextSecondaryBrush}"
-                                                               Margin="-2,0,8,0"
+                                                               Opacity="0.65"
+                                                               HorizontalAlignment="Center"
                                                                VerticalAlignment="Center" />
-                                                <TextBlock Text="Quick Guide"
-                                                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                                            </Border>
+
+                                            <!-- Icon Button -->
+                                            <Button Grid.Column="1"
+                                                    Width="28"
+                                                    Height="28"
+                                                    Padding="0"
+                                                    Margin="2,0,8,0"
+                                                    Style="{DynamicResource SubtleButtonStyle}"
+                                                    ToolTip="Change category icon"
+                                                    Click="OnRowCategoryIconButtonClick">
+                                                <ui:SymbolIcon Symbol="{Binding IconSymbol}"
+                                                               FontSize="15"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </Button>
+
+                                            <!-- Name / Inline Rename (reuses MetroInputStyle) -->
+                                            <Grid Grid.Column="2" VerticalAlignment="Center">
+                                                <TextBlock x:Name="CategoryNameTextBlock"
+                                                           Text="{Binding Name}"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource TextPrimaryBrush}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="Double-click to rename"
+                                                           MouseLeftButtonDown="OnCategoryNameTextBlockMouseDown" />
 
-                                            <!-- Step 1 -->
-                                            <Grid Margin="0,0,0,14">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="22" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="1."
-                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                           FontWeight="Normal"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Text="Copy a direct audio stream link from a station's website."
-                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                           FontWeight="Normal"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                           TextWrapping="Wrap" />
+                                                <TextBox x:Name="InlineRenameTextBox"
+                                                         Text="{Binding DraftName, UpdateSourceTrigger=PropertyChanged}"
+                                                         MaxLength="24"
+                                                         Height="28"
+                                                         Padding="6,0"
+                                                         Margin="-6,0,8,0"
+                                                         FontSize="{DynamicResource TypeBodyFontSize}"
+                                                         FontWeight="SemiBold"
+                                                         Style="{DynamicResource MetroInputStyle}"
+                                                         Visibility="Collapsed"
+                                                         Loaded="OnInlineRenameTextBoxLoaded"
+                                                         IsVisibleChanged="OnInlineRenameTextBoxIsVisibleChanged"
+                                                         KeyDown="OnInlineRenameTextBoxKeyDown"
+                                                         LostFocus="OnInlineRenameTextBoxLostFocus"
+                                                         VerticalAlignment="Center" />
                                             </Grid>
 
-                                            <!-- Step 2 -->
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="22" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="2."
-                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                           FontWeight="Normal"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Text="Paste it above to add the station."
-                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                           FontWeight="Normal"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                           TextWrapping="Wrap" />
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <!-- Dark Bottom Section -->
-                                    <Border Background="{DynamicResource SurfaceInputWellBrush}"
-                                            BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                                            BorderThickness="0,1,0,0"
-                                            CornerRadius="{DynamicResource ControlCornerRadiusBottom}"
-                                            Padding="20,12">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <ui:HyperlinkButton NavigateUri="https://fmstream.org/index.php"
-                                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                                FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                FontWeight="SemiBold"
-                                                                Padding="8,4"
-                                                                Margin="-8,-4,0,-4"
-                                                                Cursor="Hand">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Image x:Name="FMStreamFaviconImage"
-                                                           Width="16"
-                                                           Height="16"
-                                                           Margin="0,0,6,0"
-                                                           VerticalAlignment="Center"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"
-                                                           Visibility="Collapsed" />
-                                                    <ui:SymbolIcon x:Name="FMStreamFallbackIcon"
-                                                                   Symbol="Globe20"
-                                                                   FontSize="15"
-                                                                   Margin="0,0,6,0"
-                                                                   VerticalAlignment="Center"
-                                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                                   Visibility="Visible" />
-                                                    <TextBlock Text="FMStream"
-                                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </ui:HyperlinkButton>
-
-                                            <Rectangle Width="1"
-                                                       Height="14"
-                                                       Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                       Margin="4,0,4,0"
+                                            <!-- Station Count -->
+                                            <TextBlock x:Name="StationCountTextBlock"
+                                                       Grid.Column="3"
+                                                       Text="{Binding StationCountDisplay}"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
                                                        VerticalAlignment="Center"
-                                                       SnapsToDevicePixels="True" />
+                                                       Margin="12,0,12,0" />
 
-                                            <ui:HyperlinkButton x:Name="GitHubStreamsLinkButton"
-                                                                NavigateUri="https://github.com/deroverda/recommended-radio-streams"
-                                                                ToolTip="Browse recommended radio streams on GitHub"
-                                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                                FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                FontWeight="SemiBold"
-                                                                Padding="8,4"
-                                                                Margin="0,-4,0,-4"
-                                                                Cursor="Hand">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Path Width="15"
-                                                          Height="15"
-                                                          Stretch="Uniform"
-                                                          Margin="0,0,6,0"
-                                                          VerticalAlignment="Center"
-                                                          Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                          Data="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8" />
-                                                    <TextBlock Text="GitHub"
-                                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </ui:HyperlinkButton>
-
-                                            <Rectangle Width="1"
-                                                       Height="14"
-                                                       Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                       Margin="4,0,4,0"
-                                                       VerticalAlignment="Center"
-                                                       SnapsToDevicePixels="True" />
-
-                                            <ui:HyperlinkButton x:Name="StreamUrlLinkButton"
-                                                                NavigateUri="https://streamurl.link/genre/"
-                                                                ToolTip="Browse radio streams by genre on StreamURL"
-                                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                                FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                FontWeight="SemiBold"
-                                                                Padding="8,4"
-                                                                Margin="0,-4,0,-4"
-                                                                Cursor="Hand">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Image x:Name="StreamUrlFaviconImage"
-                                                           Width="16"
-                                                           Height="16"
-                                                           Margin="0,0,6,0"
-                                                           VerticalAlignment="Center"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"
-                                                           Visibility="Collapsed" />
-                                                    <ui:SymbolIcon x:Name="StreamUrlFallbackIcon"
-                                                                   Symbol="Globe20"
-                                                                   FontSize="15"
-                                                                   Margin="0,0,6,0"
-                                                                   VerticalAlignment="Center"
-                                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                                   Visibility="Visible" />
-                                                    <TextBlock Text="StreamURL"
-                                                               FontSize="{DynamicResource TypeBodyFontSize}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </ui:HyperlinkButton>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-
-                        <!-- TAB 3: Category Management Panel -->
-                        <Grid Grid.Row="1" x:Name="RadioCategoriesPanel" Visibility="Collapsed">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-
-                            <!-- Top Add Strip (Unified Compound Bar: Icon Picker | Input | Add) -->
-                            <Grid Grid.Row="0" Margin="0,0,0,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-
-                                <Border Grid.Row="0"
-                                        x:Name="AddCategoryBarBorder"
-                                        Height="36"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        SnapsToDevicePixels="True"
-                                        UseLayoutRounding="True">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
-                                            <Setter Property="BorderBrush" Value="#28FFFFFF" />
-                                            <Style.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#1CFFFFFF" />
-                                                    <Setter Property="BorderBrush" Value="#45FFFFFF" />
-                                                </Trigger>
-                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter Property="Background" Value="#22FFFFFF" />
-                                                    <Setter Property="BorderBrush" Value="#65FFFFFF" />
-                                                </Trigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-
-                                    <Grid controls:ClipHelper.IsCornerClipped="True"
-                                          controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                          controls:ClipHelper.BorderThickness="0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <!-- Left Slot: Icon Picker Trigger (Centered Icon + Vector Chevron) -->
-                                        <Button x:Name="NewCategoryIconPickerButton"
-                                                Grid.Column="0"
-                                                Padding="10,0,9,0"
-                                                VerticalAlignment="Stretch"
-                                                VerticalContentAlignment="Center"
-                                                HorizontalContentAlignment="Center"
-                                                Style="{DynamicResource SubtleButtonStyle}"
-                                                ToolTip="Choose category icon"
-                                                Command="{Binding OpenNewCategoryIconPickerCommand}">
-                                            <Button.Resources>
-                                                <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
-                                            </Button.Resources>
-                                            <StackPanel Orientation="Horizontal"
+                                            <!-- Hover/Focus-Only Row Actions -->
+                                            <StackPanel x:Name="RowActionButtonsPanel"
+                                                        Grid.Column="4"
+                                                        Orientation="Horizontal"
                                                         VerticalAlignment="Center"
-                                                        HorizontalAlignment="Center">
-                                                <ui:SymbolIcon Symbol="{Binding SelectedNewIconSymbol}"
-                                                               Width="16"
-                                                               Height="16"
-                                                               FontSize="16"
-                                                               VerticalAlignment="Center"
-                                                               HorizontalAlignment="Center"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <Path Width="9"
-                                                      Height="5"
-                                                      Data="M 0.65,0.65 L 4.5,4.35 L 8.35,0.65"
-                                                      Stroke="{DynamicResource TextSecondaryBrush}"
-                                                      StrokeThickness="1.3"
-                                                      StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round"
-                                                      StrokeLineJoin="Round"
-                                                      VerticalAlignment="Center"
-                                                      HorizontalAlignment="Center"
-                                                      Margin="6,0,0,0" />
+                                                        Margin="0,0,8,0"
+                                                        Opacity="0"
+                                                        IsHitTestVisible="False">
+                                                <Button Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Move up"
+                                                        Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        IsEnabled="{Binding CanMoveUp}">
+                                                    <ui:SymbolIcon Symbol="ArrowUp24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Button>
+                                                <Button Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Move down"
+                                                        Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        IsEnabled="{Binding CanMoveDown}">
+                                                    <ui:SymbolIcon Symbol="ArrowDown24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Button>
+                                                <Button Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Rename category"
+                                                        Command="{Binding DataContext.BeginRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <ui:SymbolIcon Symbol="Edit24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Button>
+                                                <Button Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Delete category"
+                                                        Command="{Binding DataContext.RequestDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        IsEnabled="{Binding CanDelete}">
+                                                    <ui:SymbolIcon Symbol="Delete24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Button>
                                             </StackPanel>
-                                        </Button>
 
-                                        <!-- Vertical Hairline -->
-                                        <Rectangle Grid.Column="1"
-                                                   Width="1"
-                                                   Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                   SnapsToDevicePixels="True" />
+                                            <!-- Inline Rename Actions -->
+                                            <StackPanel x:Name="InlineRenameActionsPanel"
+                                                        Grid.Column="4"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="0,0,8,0"
+                                                        Visibility="Collapsed">
+                                                <Button x:Name="InlineRenameConfirmButton"
+                                                        Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Confirm rename"
+                                                        Command="{Binding DataContext.CommitRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <ui:SymbolIcon Symbol="Checkmark24" FontSize="13" Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                </Button>
+                                                <Button x:Name="InlineRenameCancelButton"
+                                                        Width="26" Height="26" Padding="0" Margin="1,0"
+                                                        Style="{DynamicResource SubtleButtonStyle}"
+                                                        ToolTip="Cancel rename"
+                                                        Command="{Binding DataContext.CancelRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <ui:SymbolIcon Symbol="Dismiss24" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
 
-                                        <!-- Center Slot: Borderless MetroInputStyle Category Input -->
-                                        <TextBox x:Name="NewCategoryNameTextBox"
-                                                 Grid.Column="2"
-                                                 Text="{Binding NewCategoryName, UpdateSourceTrigger=PropertyChanged}"
-                                                 MaxLength="24"
-                                                 Height="34"
-                                                 Padding="10,0"
-                                                 controls:InputHelper.IsBorderless="True"
-                                                 controls:InputHelper.Placeholder="Category name..."
-                                                 TextChanged="OnNewCategoryTextBoxTextChanged"
-                                                 KeyDown="OnNewCategoryTextBoxKeyDown" />
+                                        <!-- Inline Delete Confirmation -->
+                                        <Grid x:Name="DeleteConfirmationGrid"
+                                              Height="40"
+                                              Background="{DynamicResource StatusDangerSubtleBrush}"
+                                              Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
 
-                                        <!-- Vertical Hairline -->
-                                        <Rectangle Grid.Column="3"
-                                                   Width="1"
-                                                   Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                   SnapsToDevicePixels="True" />
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,8,0">
+                                                <ui:SymbolIcon Symbol="Warning24"
+                                                               FontSize="14"
+                                                               Foreground="{DynamicResource StatusErrorBrush}"
+                                                               Margin="0,0,8,0"
+                                                               VerticalAlignment="Center" />
+                                                <TextBlock VerticalAlignment="Center"
+                                                           FontSize="{DynamicResource TypeBodyFontSize}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Text="{Binding DeleteConfirmationPrompt}" />
+                                            </StackPanel>
 
-                                        <!-- Right Slot: Docked "Add" Button (Zero '+' icon, crisp accent switch) -->
-                                        <Button x:Name="AddCategoryButton"
-                                                Grid.Column="4"
-                                                Content="Add"
-                                                Width="72"
-                                                VerticalAlignment="Stretch"
-                                                Command="{Binding AddCategoryCommand}">
-                                            <Button.Style>
-                                                <Style TargetType="Button">
-                                                    <Setter Property="OverridesDefaultStyle" Value="True" />
-                                                    <Setter Property="Background" Value="Transparent" />
-                                                    <Setter Property="BorderThickness" Value="0" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                                                    <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-                                                    <Setter Property="FontSize" Value="{DynamicResource TypeBodyStrongFontSize}" />
-                                                    <Setter Property="FontWeight" Value="SemiBold" />
-                                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                                                    <Setter Property="Cursor" Value="Hand" />
-                                                    <Setter Property="SnapsToDevicePixels" Value="True" />
-                                                    <Setter Property="UseLayoutRounding" Value="True" />
-                                                    <Setter Property="Template">
-                                                        <Setter.Value>
-                                                            <ControlTemplate TargetType="Button">
-                                                                <Border Background="{TemplateBinding Background}">
-                                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                </Border>
-                                                            </ControlTemplate>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Style.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                        </Trigger>
-                                                        <Trigger Property="IsPressed" Value="True">
-                                                            <Setter Property="Background" Value="{DynamicResource FluentPressedBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                        </Trigger>
-                                                        <Trigger Property="Tag" Value="Active">
-                                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                                        </Trigger>
-                                                        <MultiTrigger>
-                                                            <MultiTrigger.Conditions>
-                                                                <Condition Property="Tag" Value="Active" />
-                                                                <Condition Property="IsMouseOver" Value="True" />
-                                                            </MultiTrigger.Conditions>
-                                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorSecondaryBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                                        </MultiTrigger>
-                                                        <MultiTrigger>
-                                                            <MultiTrigger.Conditions>
-                                                                <Condition Property="Tag" Value="Active" />
-                                                                <Condition Property="IsPressed" Value="True" />
-                                                            </MultiTrigger.Conditions>
-                                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorTertiaryBrush}" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                                        </MultiTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Button Content="Move &amp; Delete"
+                                                        Margin="0,0,6,0"
+                                                        Style="{StaticResource CompactDestructiveButtonStyle}"
+                                                        Command="{Binding DataContext.ConfirmDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Content="Cancel"
+                                                        Height="26"
+                                                        MinWidth="0"
+                                                        Padding="10,0"
+                                                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                        Style="{DynamicResource DefaultButtonStyle}"
+                                                        Command="{Binding DataContext.CancelDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}" />
+                                            </StackPanel>
+                                        </Grid>
                                     </Grid>
                                 </Border>
 
-                                <!-- Icon Picker Popup (StaysOpen="False", 4x4 Grid) -->
-                                <Popup x:Name="NewCategoryIconPickerPopup"
-                                       IsOpen="{Binding IsIconPickerOpen, Mode=TwoWay}"
-                                       StaysOpen="False"
-                                       Placement="Bottom"
-                                       VerticalOffset="4"
-                                       PlacementTarget="{Binding ElementName=NewCategoryIconPickerButton}"
-                                       AllowsTransparency="True">
-                                    <Border Background="{DynamicResource FlyoutBackgroundBrush}"
-                                            BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            Padding="6">
-                                        <ItemsControl ItemsSource="{Binding CuratedIcons}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <UniformGrid Columns="4" Rows="4" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Button Width="32" Height="32"
-                                                            Margin="2"
-                                                            ToolTip="{Binding Label}"
-                                                            Command="{Binding DataContext.PickIconCommand, RelativeSource={RelativeSource AncestorType=Popup}}"
-                                                            CommandParameter="{Binding}">
-                                                        <Button.Style>
-                                                            <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                                <Setter Property="BorderThickness" Value="1" />
-                                                                <Setter Property="BorderBrush" Value="Transparent" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Value="True">
-                                                                        <DataTrigger.Binding>
-                                                                            <MultiBinding Converter="{StaticResource EqualityConverter}">
-                                                                                <Binding Path="Key" />
-                                                                                <Binding Path="DataContext.SelectedNewIconKey" RelativeSource="{RelativeSource AncestorType=Popup}" />
-                                                                            </MultiBinding>
-                                                                        </DataTrigger.Binding>
-                                                                        <Setter Property="Background" Value="#22FFFFFF" />
-                                                                        <Setter Property="BorderBrush" Value="#66FFFFFF" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Button.Style>
-                                                        <ui:SymbolIcon Symbol="{Binding Symbol}"
-                                                                       FontSize="16"
-                                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                    </Button>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Border>
-                                </Popup>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="RowRootBorder" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="RowRootBorder" Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                        <Setter TargetName="RowActionButtonsPanel" Property="Opacity" Value="1" />
+                                        <Setter TargetName="RowActionButtonsPanel" Property="IsHitTestVisible" Value="True" />
+                                    </Trigger>
+                                    <Trigger SourceName="RowRootBorder" Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter TargetName="RowActionButtonsPanel" Property="Opacity" Value="1" />
+                                        <Setter TargetName="RowActionButtonsPanel" Property="IsHitTestVisible" Value="True" />
+                                    </Trigger>
+                                    <DataTrigger Binding="{Binding IsPendingDelete}" Value="True">
+                                        <Setter TargetName="NormalRowGrid" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="DeleteConfirmationGrid" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                        <Setter TargetName="CategoryNameTextBlock" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="InlineRenameTextBox" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="StationCountTextBlock" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="RowActionButtonsPanel" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="InlineRenameActionsPanel" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
 
-                                <!-- Caption below: inline validation or helper message -->
-                                <TextBlock Grid.Row="1"
-                                           Text="{Binding StatusOrValidationMessage}"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           FontWeight="Normal"
-                                           Foreground="{DynamicResource StatusErrorBrush}"
-                                           Margin="0,6,0,0"
-                                           TextWrapping="Wrap">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Visibility" Value="Visible" />
+            <!-- Row Icon Picker Popup -->
+            <Popup x:Name="RowIconPickerPopup"
+                   StaysOpen="False"
+                   Placement="Bottom"
+                   VerticalOffset="4"
+                   AllowsTransparency="True">
+                <Border Background="{DynamicResource FlyoutBackgroundBrush}"
+                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Padding="6">
+                    <ItemsControl ItemsSource="{Binding CuratedIcons}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="4" Rows="4" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Width="32" Height="32"
+                                        Margin="2"
+                                        ToolTip="{Binding Label}"
+                                        Click="OnRowIconPickerItemClick">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
                                             <Style.Triggers>
-                                                <Trigger Property="Text" Value="">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </Trigger>
+                                                <DataTrigger Value="True">
+                                                    <DataTrigger.Binding>
+                                                        <MultiBinding Converter="{StaticResource EqualityConverter}">
+                                                            <Binding Path="Key" />
+                                                            <Binding Path="Tag.IconKey" RelativeSource="{RelativeSource AncestorType=Popup}" />
+                                                        </MultiBinding>
+                                                    </DataTrigger.Binding>
+                                                    <Setter Property="Background" Value="{DynamicResource FluentPressedBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Grid>
-
-                            <!-- Categories List Container (Flat 1px-bordered container with 36px-40px rows) -->
-                            <Border Grid.Row="1"
-                                    Background="{DynamicResource WidgetDividerBrush}"
-                                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="{DynamicResource ControlCornerRadius}"
-                                    ClipToBounds="True">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled"
-                                              controls:AutoHideScrollBehavior.IsEnabled="True"
-                                              controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
-                                              Focusable="False">
-                                    <ItemsControl x:Name="CategoriesItemsControl"
-                                                  ItemsSource="{Binding Categories}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border x:Name="RowRootBorder"
-                                                        Background="Transparent"
-                                                        BorderThickness="0,0,0,1"
-                                                        BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                                                        AllowDrop="True"
-                                                        PreviewMouseLeftButtonDown="OnRowPreviewMouseLeftButtonDown"
-                                                        PreviewMouseMove="OnRowPreviewMouseMove"
-                                                        PreviewMouseLeftButtonUp="OnRowPreviewMouseLeftButtonUp"
-                                                        DragOver="OnRowDragOver"
-                                                        DragLeave="OnRowDragLeave"
-                                                        Drop="OnRowDrop">
-                                                    <Grid>
-                                                        <!-- Top/Bottom Drag Indicators -->
-                                                        <Border x:Name="PART_TopIndicator"
-                                                                Height="2"
-                                                                Background="{DynamicResource TextPrimaryBrush}"
-                                                                VerticalAlignment="Top"
-                                                                Visibility="Collapsed"
-                                                                Panel.ZIndex="10" />
-                                                        <Border x:Name="PART_BottomIndicator"
-                                                                Height="2"
-                                                                Background="{DynamicResource TextPrimaryBrush}"
-                                                                VerticalAlignment="Bottom"
-                                                                Visibility="Collapsed"
-                                                                Panel.ZIndex="10" />
-
-                                                        <!-- Normal Row -->
-                                                        <Grid x:Name="NormalRowGrid" Height="38">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-
-                                                            <!-- Drag Handle -->
-                                                            <Border Grid.Column="0"
-                                                                    Width="24"
-                                                                    Cursor="SizeNS"
-                                                                    Background="Transparent"
-                                                                    VerticalAlignment="Stretch"
-                                                                    ToolTip="Drag to reorder">
-                                                                <ui:SymbolIcon Symbol="ReOrderDotsVertical24"
-                                                                               FontSize="14"
-                                                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                               HorizontalAlignment="Center"
-                                                                               VerticalAlignment="Center" />
-                                                            </Border>
-
-                                                            <!-- Clickable Category Icon Button -->
-                                                            <Button Grid.Column="1"
-                                                                    Width="28"
-                                                                    Height="28"
-                                                                    Padding="0"
-                                                                    Margin="2,0,6,0"
-                                                                    Style="{DynamicResource SubtleButtonStyle}"
-                                                                    ToolTip="Change category icon"
-                                                                    Click="OnRowCategoryIconButtonClick">
-                                                                <ui:SymbolIcon Symbol="{Binding IconSymbol}"
-                                                                               FontSize="15"
-                                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                            </Button>
-
-                                                            <!-- Category Name / Inline Rename -->
-                                                            <Grid Grid.Column="2" VerticalAlignment="Center">
-                                                                <!-- Display TextBlock -->
-                                                                <TextBlock x:Name="CategoryNameTextBlock"
-                                                                           Text="{Binding Name}"
-                                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                           FontWeight="SemiBold"
-                                                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                           VerticalAlignment="Center"
-                                                                           TextTrimming="CharacterEllipsis"
-                                                                           ToolTip="Double-click to rename"
-                                                                           MouseLeftButtonDown="OnCategoryNameTextBlockMouseDown" />
-
-                                                                <!-- Inline Rename TextBox -->
-                                                                <TextBox x:Name="InlineRenameTextBox"
-                                                                         Text="{Binding DraftName, UpdateSourceTrigger=PropertyChanged}"
-                                                                         MaxLength="24"
-                                                                         Height="26"
-                                                                         Padding="6,0"
-                                                                         Margin="-6,0,8,0"
-                                                                         VerticalContentAlignment="Center"
-                                                                         FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                         FontWeight="SemiBold"
-                                                                         Style="{DynamicResource InlineRenameTextBoxStyle}"
-                                                                         Visibility="Collapsed"
-                                                                         Loaded="OnInlineRenameTextBoxLoaded"
-                                                                         IsVisibleChanged="OnInlineRenameTextBoxIsVisibleChanged"
-                                                                         KeyDown="OnInlineRenameTextBoxKeyDown"
-                                                                         LostFocus="OnInlineRenameTextBoxLostFocus"
-                                                                         VerticalAlignment="Center" />
-                                                            </Grid>
-
-                                                            <!-- Station Count Text (no pill background) -->
-                                                            <TextBlock x:Name="StationCountTextBlock"
-                                                                       Grid.Column="3"
-                                                                       Text="{Binding StationCountDisplay}"
-                                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                                       FontWeight="Normal"
-                                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                       VerticalAlignment="Center"
-                                                                       Margin="12,0,12,0" />
-
-                                                            <!-- Micro Action Buttons -->
-                                                            <StackPanel x:Name="RowActionButtonsPanel"
-                                                                        Grid.Column="4"
-                                                                        Orientation="Horizontal"
-                                                                        VerticalAlignment="Center"
-                                                                        Margin="0,0,6,0">
-                                                                <!-- Move Up -->
-                                                                <Button Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Move up"
-                                                                        Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}"
-                                                                        IsEnabled="{Binding CanMoveUp}">
-                                                                    <ui:SymbolIcon Symbol="ArrowUp24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-
-                                                                <!-- Move Down -->
-                                                                <Button Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Move down"
-                                                                        Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}"
-                                                                        IsEnabled="{Binding CanMoveDown}">
-                                                                    <ui:SymbolIcon Symbol="ArrowDown24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-
-                                                                <!-- Edit / Rename -->
-                                                                <Button Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Rename category"
-                                                                        Command="{Binding DataContext.BeginRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}">
-                                                                    <ui:SymbolIcon Symbol="Edit24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-
-                                                                <!-- Delete -->
-                                                                <Button Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Delete category"
-                                                                        Command="{Binding DataContext.RequestDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}"
-                                                                        IsEnabled="{Binding CanDelete}">
-                                                                    <ui:SymbolIcon Symbol="Delete24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-                                                            </StackPanel>
-
-                                                            <!-- Inline Rename Action Buttons (Confirm & Cancel) -->
-                                                            <StackPanel x:Name="InlineRenameActionsPanel"
-                                                                        Grid.Column="4"
-                                                                        Orientation="Horizontal"
-                                                                        VerticalAlignment="Center"
-                                                                        Margin="0,0,6,0"
-                                                                        Visibility="Collapsed">
-                                                                <!-- Confirm -->
-                                                                <Button x:Name="InlineRenameConfirmButton"
-                                                                        Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Confirm rename"
-                                                                        Command="{Binding DataContext.CommitRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}">
-                                                                    <ui:SymbolIcon Symbol="Checkmark24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-
-                                                                <!-- Cancel -->
-                                                                <Button x:Name="InlineRenameCancelButton"
-                                                                        Width="26"
-                                                                        Height="26"
-                                                                        Padding="0"
-                                                                        Margin="1,0"
-                                                                        Style="{DynamicResource SubtleButtonStyle}"
-                                                                        ToolTip="Cancel rename"
-                                                                        Command="{Binding DataContext.CancelRenameCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}">
-                                                                    <ui:SymbolIcon Symbol="Dismiss24"
-                                                                                   FontSize="13"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                </Button>
-                                                            </StackPanel>
-                                                        </Grid>
-
-                                                        <!-- Delete Confirmation Row -->
-                                                        <Grid x:Name="DeleteConfirmationGrid"
-                                                              Height="38"
-                                                              Background="{DynamicResource StatusDangerSubtleBrush}"
-                                                              Visibility="Collapsed">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-
-                                                            <StackPanel Grid.Column="0"
-                                                                        Orientation="Horizontal"
-                                                                        VerticalAlignment="Center"
-                                                                        Margin="10,0,6,0">
-                                                                <ui:SymbolIcon Symbol="Warning24"
-                                                                               FontSize="14"
-                                                                               Foreground="{DynamicResource StatusErrorBrush}"
-                                                                               Margin="0,0,8,0"
-                                                                               VerticalAlignment="Center" />
-                                                                <TextBlock VerticalAlignment="Center"
-                                                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                           TextTrimming="CharacterEllipsis"
-                                                                           Text="{Binding DeleteConfirmationPrompt}" />
-                                                            </StackPanel>
-
-                                                            <StackPanel Grid.Column="1"
-                                                                        Orientation="Horizontal"
-                                                                        VerticalAlignment="Center"
-                                                                        Margin="0,0,8,0">
-                                                                <Button Content="Move &amp; Delete"
-                                                                        Height="26"
-                                                                        Margin="0,0,6,0"
-                                                                        Style="{DynamicResource CompactDestructiveButtonStyle}"
-                                                                        Command="{Binding DataContext.ConfirmDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}" />
-                                                                <Button Content="Cancel"
-                                                                        Height="26"
-                                                                        Style="{DynamicResource CompactCancelButtonStyle}"
-                                                                        Command="{Binding DataContext.CancelDeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                        CommandParameter="{Binding}" />
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </Grid>
-                                                </Border>
-
-                                                <DataTemplate.Triggers>
-                                                    <DataTrigger Binding="{Binding IsPendingDelete}" Value="True">
-                                                        <Setter TargetName="NormalRowGrid" Property="Visibility" Value="Collapsed" />
-                                                        <Setter TargetName="DeleteConfirmationGrid" Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding IsRenaming}" Value="True">
-                                                        <Setter TargetName="CategoryNameTextBlock" Property="Visibility" Value="Collapsed" />
-                                                        <Setter TargetName="InlineRenameTextBox" Property="Visibility" Value="Visible" />
-                                                        <Setter TargetName="StationCountTextBlock" Property="Visibility" Value="Collapsed" />
-                                                        <Setter TargetName="RowActionButtonsPanel" Property="Visibility" Value="Collapsed" />
-                                                        <Setter TargetName="InlineRenameActionsPanel" Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </DataTemplate.Triggers>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </Border>
-
-                            <!-- Row Icon Picker Popup (StaysOpen="False", 4x4 Grid) -->
-                            <Popup x:Name="RowIconPickerPopup"
-                                   StaysOpen="False"
-                                   Placement="Bottom"
-                                   VerticalOffset="4"
-                                   AllowsTransparency="True">
-                                <Border Background="{DynamicResource FlyoutBackgroundBrush}"
-                                        BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        Padding="6">
-                                    <ItemsControl ItemsSource="{Binding CuratedIcons}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <UniformGrid Columns="4" Rows="4" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Button Width="32" Height="32"
-                                                        Margin="2"
-                                                        ToolTip="{Binding Label}"
-                                                        Click="OnRowIconPickerItemClick">
-                                                    <Button.Style>
-                                                        <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                            <Setter Property="BorderThickness" Value="1" />
-                                                            <Setter Property="BorderBrush" Value="Transparent" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Value="True">
-                                                                    <DataTrigger.Binding>
-                                                                        <MultiBinding Converter="{StaticResource EqualityConverter}">
-                                                                            <Binding Path="Key" />
-                                                                            <Binding Path="Tag.IconKey" RelativeSource="{RelativeSource AncestorType=Popup}" />
-                                                                        </MultiBinding>
-                                                                    </DataTrigger.Binding>
-                                                                    <Setter Property="Background" Value="#22FFFFFF" />
-                                                                    <Setter Property="BorderBrush" Value="#66FFFFFF" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Button.Style>
-                                                    <ui:SymbolIcon Symbol="{Binding Symbol}"
-                                                                   FontSize="16"
-                                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Border>
-                            </Popup>
-                        </Grid>
-
-                    <!-- Footer: Target Category Selector & Action Button -->
-                    <Grid Grid.Row="2" x:Name="DialogFooterPanel" Margin="0,14,0,0">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <TextBlock Text="Category:"
-                                       FontSize="{DynamicResource TypeBodyFontSize}"
-                                       FontWeight="Normal"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center"
-                                       Margin="0,0,8,0" />
-                            <ComboBox x:Name="RadioCategoryComboBox"
-                                      Height="32"
-                                      DisplayMemberPath="DisplayName"
-                                      SelectedValuePath="Id"
-                                      FocusVisualStyle="{x:Null}"
-                                      VerticalAlignment="Center"
-                                      Margin="0,0,12,0" />
-                            <Button x:Name="PrimaryActionButton"
-                                    Style="{DynamicResource AccentButtonStyle}"
-                                    Content="Add Station"
-                                    IsDefault="True"
-                                    Click="OnPrimaryActionButtonClick" />
-                        </StackPanel>
-                    </Grid>
+                                    </Button.Style>
+                                    <ui:SymbolIcon Symbol="{Binding Symbol}"
+                                                   FontSize="16"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </Popup>
+        </Grid>
     </Grid>
 </dialogs:MetroDialog>
