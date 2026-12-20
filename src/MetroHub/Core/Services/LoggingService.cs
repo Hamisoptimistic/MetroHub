@@ -86,6 +86,7 @@ public static class LoggingService
 
             try
             {
+                VideoWallpaperLog.Shutdown();
                 Log.Information("MetroHub logging shutting down. Flushing sinks.");
                 Log.CloseAndFlush();
             }

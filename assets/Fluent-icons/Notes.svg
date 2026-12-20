@@ -1,0 +1,47 @@
+<svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    
+    <linearGradient id="opt2_paper" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="52%" stop-color="#ECF3FA" />
+      <stop offset="100%" stop-color="#C6D7E8" />
+    </linearGradient>
+
+    <linearGradient id="opt2_sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#0A4EA8" stop-opacity="0.12" />
+    </linearGradient>
+
+    
+    <linearGradient id="opt2_azure" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4CC2FF" />
+      <stop offset="48%" stop-color="#168BFF" />
+      <stop offset="100%" stop-color="#0A4EA8" />
+    </linearGradient>
+
+    
+    <linearGradient id="opt2_lines" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7A90A8" />
+      <stop offset="50%" stop-color="#5B7087" />
+      <stop offset="100%" stop-color="#405369" />
+    </linearGradient>
+  </defs>
+
+  <g transform="scale(7.111111111111111)">
+    
+    <path d="M 6.5,4 H 22.5 L 30,11.5 V 31.5 A 0.5,0.5 0 0 1 29.5,32 H 6.5 A 0.5,0.5 0 0 1 6,31.5 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z" fill="url(#opt2_paper)" />
+    <path d="M 6.5,4 H 22.5 L 30,11.5 V 31.5 A 0.5,0.5 0 0 1 29.5,32 H 6.5 A 0.5,0.5 0 0 1 6,31.5 V 4.5 A 0.5,0.5 0 0 1 6.5,4 Z" fill="url(#opt2_sheen)" />
+
+    
+    <rect x="10" y="11.2" width="9" height="2.6" rx="0.5" fill="url(#opt2_azure)" />
+
+    
+    <rect x="10" y="17.2" width="16" height="2.6" rx="0.5" fill="url(#opt2_lines)" />
+    <rect x="10" y="23.2" width="12" height="2.6" rx="0.5" fill="url(#opt2_lines)" />
+
+    
+    <path d="M 22.5,4 V 11 A 0.5,0.5 0 0 0 23,11.5 H 30 Z" fill="url(#opt2_azure)" />
+  </g>
+</svg>
+

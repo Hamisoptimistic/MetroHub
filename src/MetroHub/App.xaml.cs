@@ -330,6 +330,7 @@ public sealed partial class App : Application
         Safe.Try(() => _mainWindow?.SaveGroupsAndLayout(immediate: true), "App.OnExit.SaveGroupsAndLayout");
         Safe.Try(() => WorkspaceManager.Instance.FlushSync(), "App.OnExit.WorkspaceFlush");
         Safe.Try(StorageService.Flush, "App.OnExit.StorageFlush");
+        Safe.TryIgnore(LocalMediaHeaderProxy.DisposeIfCreated, "App.DisposeMediaHeaderProxy");
 
         if (_notifyIcon != null)
         {

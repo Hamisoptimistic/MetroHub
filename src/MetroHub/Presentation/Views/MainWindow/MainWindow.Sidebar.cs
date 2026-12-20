@@ -296,10 +296,15 @@ public sealed partial class MainWindow
         OpenSettingsWindow();
     }
 
-    public void OpenSettingsWindow()
+    public void OpenSettingsWindow(string? initialCategoryId = null)
     {
         if (_settingsWindow != null && _settingsWindow.IsLoaded)
         {
+            if (!string.IsNullOrWhiteSpace(initialCategoryId) &&
+                _settingsWindow.DataContext is MetroHub.Presentation.Views.Settings.SettingsShellViewModel existingShell)
+            {
+                existingShell.NavigateToCategoryById(initialCategoryId);
+            }
             _settingsWindow.Activate();
             return;
         }
@@ -310,6 +315,11 @@ public sealed partial class MainWindow
             {
                 Owner = this
             };
+            if (!string.IsNullOrWhiteSpace(initialCategoryId) &&
+                _settingsWindow.DataContext is MetroHub.Presentation.Views.Settings.SettingsShellViewModel shell)
+            {
+                shell.NavigateToCategoryById(initialCategoryId);
+            }
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
             _settingsWindow.ShowDialog();
         }

@@ -1,10 +1,15 @@
+using System;
+using System.Collections.Generic;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
+using MetroHub.Presentation.Controllers;
+using MetroHub.Presentation.Views.Settings.Pages;
 using MetroHub.Presentation.Views.Settings.ViewModels;
 using Xunit;
 
 namespace MetroHub.Tests;
 
+[Collection("StorageTests")]
 public class PersonalizeSettingsViewModelTests
 {
     [Fact]
@@ -440,6 +445,144 @@ public class PersonalizeSettingsViewModelTests
         {
             SettingsService.Instance.SettingChanged -= OnSettingChanged;
             current.DefaultTileSize = originalSize;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_OnlineVideoQuality_NormalizesInitializesAndPersists()
+    {
+        var current = SettingsService.Instance.Current;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.OnlineVideoMaxHeight = 480; // unsupported -> normalizes to 1080
+            var fallbackVm = new PersonalizeSettingsViewModel();
+            Assert.Equal(4, fallbackVm.OnlineVideoQualities.Count);
+            Assert.Equal(1080, fallbackVm.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("1080p", fallbackVm.SelectedOnlineVideoQuality.Label);
+
+            current.OnlineVideoMaxHeight = 720;
+            var vm720 = new PersonalizeSettingsViewModel();
+            Assert.Equal(720, vm720.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("720p", vm720.SelectedOnlineVideoQuality.Label);
+
+            current.OnlineVideoMaxHeight = 1440;
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.Equal(1440, vm.SelectedOnlineVideoQuality.MaxHeight);
+            Assert.Equal("2K", vm.SelectedOnlineVideoQuality.Label);
+
+            vm.SelectedOnlineVideoQuality = new OnlineVideoQualityOption(2160, "4K");
+            Assert.Equal(2160, current.OnlineVideoMaxHeight);
+            Assert.Equal(nameof(AppSettings.OnlineVideoMaxHeight), lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.OnlineVideoMaxHeight = originalHeight;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_ActiveOnlineVideoTitle_InitializesAndRefreshesFromSettings()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "OnlineVideo";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://youtu.be/first", "First Video"),
+                new OnlineVideoHistoryItem("https://youtu.be/second", "Second Video")
+            ];
+
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.True(vm.IsOnlineVideoMode);
+            Assert.Equal("No video selected", vm.ActiveOnlineVideoTitle);
+
+            current.OnlineVideoUrl = "HTTPS://YOUTU.BE/SECOND";
+            vm.RefreshOnlineVideoSummary();
+            Assert.Equal("Second Video", vm.ActiveOnlineVideoTitle);
+
+            current.OnlineVideoUrl = "https://cdn.example.com/direct.mp4";
+            vm.RefreshOnlineVideoSummary();
+            Assert.Equal("https://cdn.example.com/direct.mp4", vm.ActiveOnlineVideoTitle);
+
+            current.OnlineVideoUrl = null;
+            vm.RefreshOnlineVideoSummary();
+            Assert.Equal("No video selected", vm.ActiveOnlineVideoTitle);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+        }
+    }
+
+    [Fact]
+    public void PersonalizeSettingsViewModel_ShowMediaControlOverlay_DefaultsInitializesAndNotifies()
+    {
+        var defaults = new AppSettings();
+        Assert.True(defaults.ShowMediaControlOverlay);
+
+        var current = SettingsService.Instance.Current;
+        bool original = current.ShowMediaControlOverlay;
+        string? lastChanged = null;
+        void OnSettingChanged(string prop) => lastChanged = prop;
+
+        SettingsService.Instance.SettingChanged += OnSettingChanged;
+        try
+        {
+            current.ShowMediaControlOverlay = false;
+            var vm = new PersonalizeSettingsViewModel();
+            Assert.False(vm.ShowMediaControlOverlay);
+
+            vm.ShowMediaControlOverlay = true;
+            Assert.True(current.ShowMediaControlOverlay);
+            Assert.Equal("ShowMediaControlOverlay", lastChanged);
+
+            vm.ShowMediaControlOverlay = false;
+            Assert.False(current.ShowMediaControlOverlay);
+            Assert.Equal("ShowMediaControlOverlay", lastChanged);
+        }
+        finally
+        {
+            SettingsService.Instance.SettingChanged -= OnSettingChanged;
+            current.ShowMediaControlOverlay = original;
+        }
+    }
+
+    [Fact]
+    public void PersonalizePage_InitializesOnlineVideoControlsWithoutMissingResources()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+
+        try
+        {
+            current.BackdropType = "OnlineVideo";
+            WpfTestHost.RunSta(() =>
+            {
+                var vm = new PersonalizeSettingsViewModel();
+                var page = new PersonalizePage { DataContext = vm };
+                page.Measure(new System.Windows.Size(700, 600));
+                page.Arrange(new System.Windows.Rect(0, 0, 700, 600));
+                page.UpdateLayout();
+                Assert.NotNull(page.Content);
+            });
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
         }
     }
 }

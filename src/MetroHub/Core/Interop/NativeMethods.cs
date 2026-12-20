@@ -47,7 +47,12 @@ internal static class NativeMethods
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int attrValue, int attrSize);
 
+    [DllImport("dwmapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static extern int DwmFlush();
+
     public const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+    public const int DWMWA_CLOAK = 13;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWCP_DEFAULT = 0;
@@ -106,6 +111,88 @@ internal static class NativeMethods
         catch (Exception ex)
         {
             Safe.Log(ex, "NativeMethods.ApplyMica");
+        }
+    }
+
+    private const int WCA_ACCENT_POLICY = 19;
+    private const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ACCENT_POLICY
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWCOMPOSITIONATTRIBDATA
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
+
+    /// <summary>
+    /// Applies live Windows 11 Acrylic blur behind a non-activating tool window so blur remains active
+    /// even while another window holds foreground focus.
+    /// </summary>
+    public static void ApplyAcrylicBlurBehind(IntPtr hwnd, uint gradientColorAbgr, int cornerPreference = DWMWCP_DONOTROUND)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        try
+        {
+            int darkVal = 1;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int));
+
+            if (cornerPreference != DWMWCP_DEFAULT)
+            {
+                int cornerVal = cornerPreference;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerVal, sizeof(int));
+            }
+
+            int borderVal = DWMWA_COLOR_NONE;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderVal, sizeof(int));
+
+            MARGINS margins = new MARGINS(-1, -1, -1, -1);
+            _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+            var accent = new ACCENT_POLICY
+            {
+                AccentState = ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                AccentFlags = 2,
+                GradientColor = gradientColorAbgr,
+                AnimationId = 0
+            };
+
+            int size = Marshal.SizeOf<ACCENT_POLICY>();
+            IntPtr accentPtr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(accent, accentPtr, false);
+                var data = new WINDOWCOMPOSITIONATTRIBDATA
+                {
+                    Attribute = WCA_ACCENT_POLICY,
+                    Data = accentPtr,
+                    SizeOfData = size
+                };
+                _ = SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(accentPtr);
+            }
+        }
+        catch (Exception ex)
+        {
+            Safe.Log(ex, "NativeMethods.ApplyAcrylicBlurBehind");
         }
     }
 

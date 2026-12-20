@@ -13,6 +13,7 @@ Windows desktop live-tile launcher (WPF, `net10.0-windows10.0.19041.0`, SVMs via
 
 ## Build & Publish Workflow
 
+- **Roslynk MCP (C# navigation & checks):** Prefer `roslynk` MCP tools over `git grep` for C# symbol/namespace/reference lookups and check Roslynk diagnostics after C# edits before running `dotnet build`. Always still run `dotnet build` for XAML changes and before publishing.
 - **Build Verification:** Always verify changes with:
   ```powershell
   dotnet build src\MetroHub\MetroHub.csproj -c Release --nologo -v q

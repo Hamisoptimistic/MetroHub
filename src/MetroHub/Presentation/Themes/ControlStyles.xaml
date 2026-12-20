@@ -242,6 +242,53 @@
         </Setter>
     </Style>
 
+    <!-- Native-style Flush Window Close Button (46x32, 0px corners, Win11 red hover) -->
+    <Style x:Key="WindowCloseButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Width" Value="46" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Border" Background="{TemplateBinding Background}">
+                        <Path x:Name="Icon"
+                              Width="10" Height="10"
+                              Data="M 0.5,0.5 L 9.5,9.5 M 0.5,9.5 L 9.5,0.5"
+                              Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="1.2"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              SnapsToDevicePixels="False"
+                              UseLayoutRounding="False"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Border" Property="Background" Value="#C42B1C" />
+                            <Setter TargetName="Icon" Property="Stroke" Value="#FFFFFF" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Border" Property="Background" Value="#C42B1C" />
+                            <Setter TargetName="Icon" Property="Stroke" Value="#FFFFFF" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Border" Property="Background" Value="#A82317" />
+                            <Setter TargetName="Icon" Property="Stroke" Value="#FFFFFF" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ========================================================================= -->
     <!-- 2. UNIVERSAL FLUENT TOGGLESWITCH                                          -->
     <!-- Brush overrides and styles for WPF-UI's ToggleSwitch control.             -->
@@ -1162,5 +1209,52 @@
     <Style TargetType="{x:Type ui:CardControl}" BasedOn="{StaticResource MetroSettingsCardStyle}" />
     <Style TargetType="{x:Type ui:CardExpander}" BasedOn="{StaticResource MetroSettingsExpanderStyle}" />
     <Style TargetType="{x:Type ui:CardAction}" BasedOn="{StaticResource MetroSettingsActionCardStyle}" />
+
+    <!-- Slim Indeterminate Accent Progress Bar (no track gutter; starts/stops on IsVisible) -->
+    <Style x:Key="MetroProgressBarStyle" TargetType="ProgressBar">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Height" Value="2" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Rectangle x:Name="PART_Sweep"
+                               Fill="{DynamicResource SystemAccentColorPrimaryBrush}">
+                        <Rectangle.OpacityMask>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Offset="0.0" Color="#00000000" />
+                                <GradientStop Offset="0.35" Color="#FFFFFFFF" />
+                                <GradientStop Offset="0.65" Color="#FFFFFFFF" />
+                                <GradientStop Offset="1.0" Color="#00000000" />
+                                <LinearGradientBrush.RelativeTransform>
+                                    <TranslateTransform X="-1" />
+                                </LinearGradientBrush.RelativeTransform>
+                            </LinearGradientBrush>
+                        </Rectangle.OpacityMask>
+                    </Rectangle>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
+                            <DataTrigger.EnterActions>
+                                <BeginStoryboard x:Name="ProgressSweepStoryboard">
+                                    <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
+                                        <DoubleAnimation Storyboard.TargetName="PART_Sweep"
+                                                         Storyboard.TargetProperty="(UIElement.OpacityMask).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
+                                                         From="-1"
+                                                         To="1"
+                                                         Duration="0:0:1.2" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </DataTrigger.EnterActions>
+                            <DataTrigger.ExitActions>
+                                <StopStoryboard BeginStoryboardName="ProgressSweepStoryboard" />
+                            </DataTrigger.ExitActions>
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
 </ResourceDictionary>

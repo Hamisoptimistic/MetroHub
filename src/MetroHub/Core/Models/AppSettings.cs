@@ -1,5 +1,7 @@
 namespace MetroHub.Core.Models;
 
+public sealed record OnlineVideoHistoryItem(string Url, string Title, string? ThumbnailUrl = null, string? Duration = null, string? Channel = null, bool IsLive = false, bool IsAudioOnly = false);
+
 public sealed class AppSettings
 {
     public uint HotkeyModifiers { get; set; } = 0x0002; // MOD_CONTROL
@@ -14,6 +16,12 @@ public sealed class AppSettings
     public bool SlideshowShuffle { get; set; } = true;
     public string? SlideshowCurrentPath { get; set; }
     public DateTime? SlideshowLastChangedUtc { get; set; }
+    public string? OnlineVideoUrl { get; set; }
+    public int OnlineVideoMaxHeight { get; set; } = 1080;
+    public double OnlineVideoVolume { get; set; } = 1.0;
+    public bool ShowMediaControlOverlay { get; set; } = true;
+    public List<OnlineVideoHistoryItem> OnlineVideoHistory { get; set; } = new();
+    public DateTime? YtDlpLastUpdatedUtc { get; set; }
     public double WallpaperDimOpacity { get; set; } = 0.70; // Active dim opacity synced with WallpaperDimPreset
     public string WallpaperDimPreset { get; set; } = "Balanced"; // Light, Balanced, Heavy
     public double WallpaperDimLight { get; set; } = 0.50;

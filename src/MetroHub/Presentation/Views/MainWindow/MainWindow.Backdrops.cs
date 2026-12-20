@@ -62,6 +62,18 @@ public sealed partial class MainWindow
 
     private void OnBackdropNextSlideClick(object sender, RoutedEventArgs e) => BackdropManager.AdvanceSlideshow();
 
+    private void OnBackdropOnlineVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(Settings.OnlineVideoUrl))
+        {
+            SetBackdropType("OnlineVideo");
+            return;
+        }
+
+        UpdateBackdropMenuChecks();
+        OpenSettingsWindow("Personalize");
+    }
+
     private void SetBackdropType(string backdropType)
     {
         Settings.BackdropType = backdropType;
@@ -211,6 +223,7 @@ public sealed partial class MainWindow
     private void OnWallpaperVideoMediaOpened(object? sender, RoutedEventArgs e)
     {
         if (WallpaperVideo == null) return;
+        BackdropManager.NotifyWpfVideoOpened();
         var anim = new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(250));
         WallpaperVideo.BeginAnimation(UIElement.OpacityProperty, anim);
     }
@@ -222,6 +235,7 @@ public sealed partial class MainWindow
         {
             WallpaperVideo.Position = TimeSpan.Zero;
             WallpaperVideo.Play();
+            BackdropManager.NotifyWpfVideoLooped();
         }
         catch (Exception ex)
         {
@@ -229,17 +243,23 @@ public sealed partial class MainWindow
         }
     }
 
+    private void OnWallpaperVideoBufferingStarted(object? sender, RoutedEventArgs e) =>
+        BackdropManager.NotifyWpfVideoBuffering(true);
+
+    private void OnWallpaperVideoBufferingEnded(object? sender, RoutedEventArgs e) =>
+        BackdropManager.NotifyWpfVideoBuffering(false);
+
     private void OnWallpaperVideoMediaFailed(object? sender, ExceptionRoutedEventArgs e)
     {
         string failedPath = BackdropManager.CurrentLoadedWallpaperPath ?? string.Empty;
-        TeardownWallpaperVideo();
-        ShowToast(BackdropManager.GetMissingCodecMessage(failedPath), isError: true);
+        BackdropManager.HandleVideoPlaybackFailed(failedPath, e.ErrorException?.Message ?? "MediaElement failed");
     }
 
-    public void ShowToast(string message, bool isError = false)
-    {
-        // Notification toast UI has been removed from MainWindow. Preserving signature for callers.
-    }
+    public void ShowToast(string message, bool isError = false) =>
+        RootToastBanner?.Show(message, isError);
+
+    public void ShowToast(string message, bool isError, string? title) =>
+        RootToastBanner?.Show(message, isError, title);
 
     private void OnContentScrollViewerScrollChanged(object sender, ScrollChangedEventArgs e)
     {
@@ -281,6 +301,8 @@ public sealed partial class MainWindow
             BackdropNextSlideItem.Visibility = isSlideshow && !string.IsNullOrWhiteSpace(Settings.SlideshowFolderPath)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+        if (BackdropOnlineVideoItem != null)
+            BackdropOnlineVideoItem.IsChecked = BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType);
 
         // Live Wallpapers
         string currentLiveShader = Settings.WallpaperEffect ?? "Starfield";

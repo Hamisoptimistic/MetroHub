@@ -57,6 +57,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     public IReadOnlyList<WallpaperDimPresetOption> DimPresets => BackdropCatalog.DimPresets;
     public IReadOnlyList<WallpaperOverlayOption> OverlayEffects => BackdropCatalog.OverlayEffects;
     public IReadOnlyList<SlideshowIntervalOption> SlideshowIntervals => BackdropCatalog.SlideshowIntervals;
+    public IReadOnlyList<OnlineVideoQualityOption> OnlineVideoQualities => BackdropCatalog.OnlineVideoQualities;
 
     [ObservableProperty]
     private TileCornerOption _selectedTileCorner;
@@ -79,6 +80,7 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCustomWallpaperMode))]
     [NotifyPropertyChangedFor(nameof(IsSlideshowMode))]
+    [NotifyPropertyChangedFor(nameof(IsOnlineVideoMode))]
     [NotifyPropertyChangedFor(nameof(IsLiveShaderMode))]
     private BackdropModeOption _selectedBackdropMode;
 
@@ -126,14 +128,30 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SlideshowFolderDisplayName), nameof(HasSlideshowFolder))]
     private string? _slideshowFolderPath;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowWebmUnblockOption))]
+    private OnlineVideoQualityOption _selectedOnlineVideoQuality;
+
+    [ObservableProperty]
+    private string _activeOnlineVideoTitle = "No video selected";
+
+    [ObservableProperty]
+    private bool _showMediaControlOverlay = true;
+
     public bool IsCustomWallpaperMode =>
         string.Equals(SelectedBackdropMode.BackdropType, "Wallpaper", StringComparison.OrdinalIgnoreCase);
 
     public bool IsSlideshowMode =>
         string.Equals(SelectedBackdropMode.BackdropType, "Slideshow", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsOnlineVideoMode =>
+        string.Equals(SelectedBackdropMode.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
+
     public bool IsLiveShaderMode =>
         BackdropManager.IsLiveShader(SelectedBackdropMode.BackdropType);
+
+    public bool ShowWebmUnblockOption =>
+        SelectedOnlineVideoQuality.MaxHeight > 1080 && HardwareVideoCapabilities.NeedsWebmUnblockFor2K4K();
 
     public string SlideshowFolderDisplayName => FormatFolderName(SlideshowFolderPath);
     public bool HasSlideshowFolder => !string.IsNullOrWhiteSpace(SlideshowFolderPath);
@@ -203,6 +221,15 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
             _slideshowIncludeSubfolders = current.SlideshowIncludeSubfolders;
             _slideshowShuffle = current.SlideshowShuffle;
             _slideshowFolderPath = current.SlideshowFolderPath;
+
+            int normalizedQuality = BackdropCatalog.NormalizeOnlineVideoHeight(current.OnlineVideoMaxHeight);
+            _selectedOnlineVideoQuality = FindOption(
+                OnlineVideoQualities,
+                q => q.MaxHeight == normalizedQuality,
+                OnlineVideoQualities[0]);
+
+            _activeOnlineVideoTitle = FormatActiveOnlineVideoTitle(current);
+            _showMediaControlOverlay = current.ShowMediaControlOverlay;
         }
         finally
         {
@@ -260,6 +287,33 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
 
         _settingsService.Current.SlideshowLastChangedUtc = null;
         _settingsService.NotifyChanged(nameof(AppSettings.SlideshowCurrentPath));
+    }
+
+    public void RefreshOnlineVideoSummary()
+    {
+        ActiveOnlineVideoTitle = FormatActiveOnlineVideoTitle(_settingsService.Current);
+    }
+
+    private static string FormatActiveOnlineVideoTitle(AppSettings settings)
+    {
+        string? activeUrl = settings.OnlineVideoUrl?.Trim();
+        if (string.IsNullOrEmpty(activeUrl))
+        {
+            return "No video selected";
+        }
+
+        if (settings.OnlineVideoHistory is not null)
+        {
+            foreach (OnlineVideoHistoryItem item in settings.OnlineVideoHistory)
+            {
+                if (string.Equals(item.Url?.Trim(), activeUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    return string.IsNullOrWhiteSpace(item.Title) ? activeUrl : item.Title.Trim();
+                }
+            }
+        }
+
+        return activeUrl;
     }
 
     private static int ToPercent(double opacity, int minPercent, int maxPercent) =>
@@ -440,6 +494,34 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         if (_isInitializing) return;
         _settingsService.Current.SlideshowShuffle = value;
         _settingsService.NotifyChanged(nameof(AppSettings.SlideshowShuffle));
+    }
+
+    partial void OnSelectedOnlineVideoQualityChanged(OnlineVideoQualityOption value)
+    {
+        if (_isInitializing || value is null) return;
+        if (_settingsService.Current.OnlineVideoMaxHeight == value.MaxHeight) return;
+
+        _settingsService.Current.OnlineVideoMaxHeight = value.MaxHeight;
+        _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
+    }
+
+    partial void OnShowMediaControlOverlayChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.Current.ShowMediaControlOverlay = value;
+        _settingsService.NotifyChanged(nameof(AppSettings.ShowMediaControlOverlay));
+    }
+
+    public void EnableWebmPlayback()
+    {
+        if (!HardwareVideoCapabilities.TryUnblockWebmByteStreamHandler())
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(ShowWebmUnblockOption));
+        OnlineVideoResolver.Instance.Invalidate();
+        _settingsService.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
     }
 
     partial void OnSelectedDefaultTileSizeChanged(TileSizeOption value)

@@ -216,6 +216,29 @@ public class VideoWallpaperTests
             host.StopAndHide();
             Assert.False(host.IsActive);
             Assert.Null(host.CurrentVideoPath);
+            Assert.Equal(TimeSpan.Zero, host.LastPlaybackPosition);
+        });
+    }
+
+    [Fact]
+    public void CompositionVideoHost_TryShowVideo_StartPaused_RemainsPaused()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var window = new Window();
+            using var host = new CompositionVideoBackdropHost(window);
+
+            bool shown = host.TryShowVideo(
+                @"C:\nonexistent\test.mp4",
+                dimOpacity: 0.5,
+                parallaxEnabled: false,
+                parallaxRatio: 0.0,
+                muted: true,
+                startPaused: true);
+
+            Assert.True(shown);
+            Assert.True(host.IsActive);
+            Assert.False(host.IsPlaying);
         });
     }
 
@@ -245,6 +268,84 @@ public class VideoWallpaperTests
                 int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
                 Assert.Equal(0, style & 0x00C00000);
                 Assert.Equal(0, exStyle & 0x00000100);
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void CompositionVideoHost_StopAndHide_RestoresOriginalCaptionFlags()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var owner = new MetroHub.Presentation.Views.BorderlessFluentWindow
+            {
+                Left = -32000,
+                Top = -32000,
+                Width = 64,
+                Height = 64,
+                ShowActivated = false
+            };
+
+            try
+            {
+                owner.Show();
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+                int initialCaption = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000;
+                int initialEdge = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) & 0x00000100;
+
+                using var host = new CompositionVideoBackdropHost(owner);
+                Assert.True(host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: false, parallaxRatio: 0.0));
+                Assert.Equal(0, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000);
+
+                host.StopAndHide();
+
+                Assert.Equal(initialCaption, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE) & 0x00C00000);
+                Assert.Equal(initialEdge, NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) & 0x00000100);
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void CompositionVideoHost_Pause_HidesBackdropWindowOnlyWhenRequested()
+    {
+        const uint gwHwndNext = 2;
+
+        WpfTestHost.RunSta(() =>
+        {
+            var owner = new MetroHub.Presentation.Views.BorderlessFluentWindow
+            {
+                Left = -32000,
+                Top = -32000,
+                Width = 64,
+                Height = 64,
+                ShowActivated = false
+            };
+
+            try
+            {
+                owner.Show();
+                IntPtr ownerHwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+
+                using var host = new CompositionVideoBackdropHost(owner);
+                Assert.True(host.TryShowVideo(@"C:\nonexistent\test.mp4", dimOpacity: 0.5, parallaxEnabled: false, parallaxRatio: 0.0));
+
+                IntPtr backdropHwnd = NativeMethods.GetWindow(ownerHwnd, gwHwndNext);
+                Assert.NotEqual(IntPtr.Zero, backdropHwnd);
+                Assert.True(NativeMethods.IsWindowVisible(backdropHwnd));
+
+                host.Pause(hideWindow: false);
+                Assert.True(NativeMethods.IsWindowVisible(backdropHwnd));
+
+                host.Pause(hideWindow: true);
+                Assert.False(NativeMethods.IsWindowVisible(backdropHwnd));
             }
             finally
             {
@@ -303,5 +404,67 @@ public class VideoWallpaperTests
         {
             if (File.Exists(tempVideo)) File.Delete(tempVideo);
         }
+    }
+
+    [Theory]
+    [InlineData(null, "(empty)")]
+    [InlineData("   ", "(empty)")]
+    [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")]
+    [InlineData(@"C:\Videos\loop.mp4", @"C:\Videos\loop.mp4")]
+    public void VideoWallpaperLog_SummarizeUrl_FormatsStandardInputs(string? input, string expected)
+    {
+        Assert.Equal(expected, VideoWallpaperLog.SummarizeUrl(input));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_SummarizeUrl_TruncatesLongPathsAndQueries()
+    {
+        string longQueryUrl = "https://cdn.example.com/videoplayback?" + new string('a', 100);
+        Assert.Equal("https://cdn.example.com/videoplayback?[query]", VideoWallpaperLog.SummarizeUrl(longQueryUrl));
+
+        string longPathUrl = "https://aps31.playlist.ttvnw.net/v1/playlist/" + new string('x', 80) + "w5RA.m3u8";
+        Assert.Equal("https://aps31.playlist.ttvnw.net/v1/playlist/xxxxx...xxxxxxxw5RA.m3u8", VideoWallpaperLog.SummarizeUrl(longPathUrl));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_InfoAndShutdown_WritesAlignedEntryToLogFile()
+    {
+        string marker = "test_video_log_" + Guid.NewGuid().ToString("N");
+        VideoWallpaperLog.Section("Test Session");
+        VideoWallpaperLog.Info("Resolve", "OK", marker, "meta=vcodec=avc1");
+        VideoWallpaperLog.Shutdown();
+
+        Assert.True(File.Exists(VideoWallpaperLog.LogFilePath));
+        string content = File.ReadAllText(VideoWallpaperLog.LogFilePath);
+        Assert.Contains("Resolve    OK       " + marker, content);
+        Assert.Contains(new string(' ', 38) + "meta=vcodec=avc1", content);
+    }
+
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=cXikkEWoS5o", "YouTube (cXikkEWoS5o)")]
+    [InlineData("https://www.bilibili.com/en/video/BV1wAtN69EU8?spm_id_from=333", "Bilibili (BV1wAtN69EU8)")]
+    [InlineData("https://www.twitch.tv/vsnz", "Twitch (vsnz)")]
+    [InlineData(@"C:\Videos\loop.mp4", "Local (loop.mp4)")]
+    public void VideoWallpaperLog_FormatSourceLabel_FormatsKnownSources(string input, string expected)
+    {
+        Assert.Equal(expected, VideoWallpaperLog.FormatSourceLabel(input));
+    }
+
+    [Fact]
+    public void VideoWallpaperLog_Card_WritesAlignedFieldsAndSkipsEmptyValues()
+    {
+        string marker = "card_" + Guid.NewGuid().ToString("N");
+        VideoWallpaperLog.Card(
+            "Playing (2K · YouTube)",
+            ("Title", marker),
+            ("Playing", "2560x1440 @ 60fps, VP9 (vp9), webm, https"),
+            ("Skipped", null),
+            ("Audio", "Split M4A (mp4a.40.2), 128 kbps, Volume 64%"));
+        VideoWallpaperLog.Shutdown();
+
+        string content = File.ReadAllText(VideoWallpaperLog.LogFilePath);
+        Assert.Contains("  Title     : " + marker, content);
+        Assert.Contains("  Playing   : 2560x1440 @ 60fps, VP9 (vp9), webm, https", content);
+        Assert.DoesNotContain("Skipped", content);
     }
 }

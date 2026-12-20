@@ -112,6 +112,23 @@ public sealed partial class WidgetVolumeSlider : UserControl
         set => SetValue(IsDraggingProperty, value);
     }
 
+    public static readonly DependencyProperty IsMouseWheelEnabledProperty =
+        DependencyProperty.Register(
+            nameof(IsMouseWheelEnabled),
+            typeof(bool),
+            typeof(WidgetVolumeSlider),
+            new PropertyMetadata(true));
+
+    public bool IsMouseWheelEnabled
+    {
+        get => (bool)GetValue(IsMouseWheelEnabledProperty);
+        set => SetValue(IsMouseWheelEnabledProperty, value);
+    }
+
+    public event EventHandler? DragStarted;
+    public event EventHandler? DragCompleted;
+    public event EventHandler<double>? ValueChanged;
+
     private bool _isDragging;
     private System.Windows.Threading.DispatcherTimer? _dragReleaseTimer;
 
@@ -135,6 +152,7 @@ public sealed partial class WidgetVolumeSlider : UserControl
         if (d is WidgetVolumeSlider slider)
         {
             slider.UpdateVisuals();
+            slider.ValueChanged?.Invoke(slider, (double)e.NewValue);
         }
     }
 
@@ -271,6 +289,7 @@ public sealed partial class WidgetVolumeSlider : UserControl
         IsDragging = true;
         RootContainer.CaptureMouse();
         UpdateHoverState(true, isDragging: true);
+        DragStarted?.Invoke(this, EventArgs.Empty);
 
         Point pt = e.GetPosition(RootContainer);
         UpdateValueFromPosition(pt);
@@ -296,12 +315,14 @@ public sealed partial class WidgetVolumeSlider : UserControl
 
             bool isMouseStillOver = RootContainer.IsMouseOver;
             UpdateHoverState(isMouseStillOver, isDragging: false);
+            DragCompleted?.Invoke(this, EventArgs.Empty);
             ScheduleDragRelease(650);
         }
     }
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (!IsMouseWheelEnabled) return;
         e.Handled = true;
         double step = StepFrequency > 0 ? StepFrequency : (Maximum - Minimum) * 0.02;
         if (step <= 0) step = 1.0;

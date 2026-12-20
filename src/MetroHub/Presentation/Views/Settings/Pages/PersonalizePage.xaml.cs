@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using MetroHub.Presentation.Dialogs;
 using MetroHub.Presentation.Views.Settings.ViewModels;
 using Microsoft.Win32;
 
@@ -59,5 +60,19 @@ public sealed partial class PersonalizePage : UserControl
     {
         if (DataContext is not PersonalizeSettingsViewModel vm) return;
         vm.NextSlideshowWallpaper();
+    }
+
+    private void OnManageOnlineVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+
+        OnlineVideoDialog.Show(Window.GetWindow(this));
+        vm.RefreshOnlineVideoSummary();
+    }
+
+    private void OnEnableWebmClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PersonalizeSettingsViewModel vm) return;
+        vm.EnableWebmPlayback();
     }
 }

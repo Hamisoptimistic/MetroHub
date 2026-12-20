@@ -227,6 +227,79 @@
                               SelectedItem="{Binding SelectedShaderPreset, Mode=TwoWay}"
                               DisplayMemberPath="Label" />
                 </ui:CardControl>
+
+                <!-- Online Video -->
+                <StackPanel Visibility="{Binding IsOnlineVideoMode, Converter={StaticResource BoolToVis}}">
+                    <ui:CardControl>
+                        <ui:CardControl.Icon>
+                            <ui:SymbolIcon Symbol="Video24" FontSize="18" />
+                        </ui:CardControl.Icon>
+                        <ui:CardControl.Header>
+                            <StackPanel>
+                                <TextBlock Text="Online Video"
+                                           FontSize="{DynamicResource TypeBodyFontSize}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="{Binding ActiveOnlineVideoTitle}"
+                                           FontSize="{DynamicResource TypeCaptionFontSize}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </ui:CardControl.Header>
+                        <Button Content="Manage..."
+                                Style="{DynamicResource DefaultButtonStyle}"
+                                Click="OnManageOnlineVideoClick" />
+                    </ui:CardControl>
+
+                    <!-- Max Resolution -->
+                    <ui:CardControl>
+                        <ui:CardControl.Icon>
+                            <ui:SymbolIcon Symbol="Video24" FontSize="18" />
+                        </ui:CardControl.Icon>
+                        <ui:CardControl.Header>
+                            <TextBlock Text="Max Resolution"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </ui:CardControl.Header>
+                        <ComboBox MinWidth="180"
+                                  ItemsSource="{Binding OnlineVideoQualities}"
+                                  SelectedItem="{Binding SelectedOnlineVideoQuality, Mode=TwoWay}"
+                                  DisplayMemberPath="Label" />
+                    </ui:CardControl>
+
+                    <!-- Media Overlay -->
+                    <ui:CardControl Margin="0">
+                        <ui:CardControl.Icon>
+                            <ui:SymbolIcon Symbol="Video24" FontSize="18" />
+                        </ui:CardControl.Icon>
+                        <ui:CardControl.Header>
+                            <TextBlock Text="Media Overlay"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </ui:CardControl.Header>
+                        <ui:ToggleSwitch IsChecked="{Binding ShowMediaControlOverlay, Mode=TwoWay}" />
+                    </ui:CardControl>
+
+                    <!-- Unblock Windows WebM Handler (visible only when 2K/4K selected & DoNotUse blocks mfmkvsrcsnk) -->
+                    <ui:CardControl Margin="0,8,0,0"
+                                    Visibility="{Binding ShowWebmUnblockOption, Converter={StaticResource BoolToVis}}">
+                        <ui:CardControl.Icon>
+                            <ui:SymbolIcon Symbol="Video24" FontSize="18" />
+                        </ui:CardControl.Icon>
+                        <ui:CardControl.Header>
+                            <TextBlock Text="2K &amp; 4K WebM Blocked"
+                                       FontSize="{DynamicResource TypeBodyFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </ui:CardControl.Header>
+                        <Button Content="Enable WebM"
+                                Style="{DynamicResource DefaultButtonStyle}"
+                                Click="OnEnableWebmClick" />
+                    </ui:CardControl>
+                </StackPanel>
             </StackPanel>
         </ui:CardExpander>
 

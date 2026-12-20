@@ -90,8 +90,8 @@
                           Margin="0,0,0,-90"
                           LoadedBehavior="Manual"
                           UnloadedBehavior="Manual"
-                          Volume="0"
-                          IsMuted="True"
+                          Volume="1"
+                          IsMuted="False"
                           ScrubbingEnabled="False"
                           IsHitTestVisible="False"
                           Focusable="False"
@@ -100,7 +100,9 @@
                           Visibility="Collapsed"
                           MediaOpened="OnWallpaperVideoMediaOpened"
                           MediaEnded="OnWallpaperVideoMediaEnded"
-                          MediaFailed="OnWallpaperVideoMediaFailed">
+                          MediaFailed="OnWallpaperVideoMediaFailed"
+                          BufferingStarted="OnWallpaperVideoBufferingStarted"
+                          BufferingEnded="OnWallpaperVideoBufferingEnded">
                 <MediaElement.RenderTransform>
                     <TranslateTransform x:Name="WallpaperVideoTranslateTransform" />
                 </MediaElement.RenderTransform>
@@ -389,6 +391,7 @@
                             <MenuItem x:Name="BackdropCustomImageItem" Header="Custom Picture..." IsCheckable="True" Click="OnBackdropCustomImageClick" />
                             <MenuItem x:Name="BackdropSlideshowItem" Header="Slideshow" IsCheckable="True" Click="OnBackdropSlideshowClick" />
                             <MenuItem x:Name="BackdropNextSlideItem" Header="Next Wallpaper" Click="OnBackdropNextSlideClick" Visibility="Collapsed" />
+                            <MenuItem x:Name="BackdropOnlineVideoItem" Header="Online Video" IsCheckable="True" Click="OnBackdropOnlineVideoClick" />
                             <Separator />
                             <MenuItem x:Name="LiveWallpapersMenu" Header="Live Wallpapers">
                                 <MenuItem x:Name="LiveStarfieldItem" Header="Starfield" IsCheckable="True" Click="OnLiveStarfieldClick" />
@@ -550,6 +553,12 @@
                     IsHitTestVisible="True"
                     Panel.ZIndex="50" />
 
+            <!-- Bottom Online Video Control Overlay -->
+            <controls:MediaControlOverlayHost x:Name="MediaControlOverlay"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Bottom"
+                                              Panel.ZIndex="1800" />
+
         </Grid>
 
         <!-- All Apps Slide-out Drawer Host (Clipped to Column 1 so it cannot bleed over Sidebar Rail) -->
@@ -581,6 +590,12 @@
                 IsHitTestVisible="False"
                 MouseLeftButtonDown="OnAmbientFocusScrimMouseDown"
                 Panel.ZIndex="3000" />
+
+        <!-- Shell Notification Toast Banner (Floats above canvas/drawer, below modal dialogs) -->
+        <controls:ToastBanner x:Name="RootToastBanner"
+                              Grid.Column="0"
+                              Grid.ColumnSpan="2"
+                              Panel.ZIndex="9000" />
 
         <!-- Universal WPF-UI Modal ContentDialog Host Presenter (Spans entire window above all layers) -->
         <ContentPresenter x:Name="RootContentDialogPresenter"
