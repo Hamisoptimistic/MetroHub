@@ -69,6 +69,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private double _parallaxRatio;
     private bool _isActive;
     private bool _isAudioOnly;
+    private bool _usesManualLoop;
     private bool _isPausedByHost;
     private bool _isMuted;
     private double _volume = 1.0;
@@ -144,9 +145,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         {
             EnsureInitialized();
             EnsureOwnerHook();
+            bool useNativeLoop = ShouldUseNativeLooping(path, isLive, isAudioOnly);
+            _usesManualLoop = !isLive && !useNativeLoop;
             if (_mediaPlayer != null)
             {
-                _mediaPlayer.IsLoopingEnabled = !isLive;
+                _mediaPlayer.IsLoopingEnabled = useNativeLoop;
             }
 
             LastPlaybackPosition = TimeSpan.Zero;
@@ -377,6 +380,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _loadGeneration++;
         _isActive = false;
         _isAudioOnly = false;
+        _usesManualLoop = false;
         _isPausedByHost = false;
         _isPausedByAudioGate = false;
         _lastObservedPosition = TimeSpan.Zero;
@@ -386,6 +390,15 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         HideBackdropWindow();
         ReleaseMediaSource();
         RestoreOwnerGlassStyles();
+    }
+
+    internal static bool ShouldUseNativeLooping(string? path, bool isLive, bool isAudioOnly)
+    {
+        // Media Foundation's native looping skips leading segments on fMP4 HLS VOD streams (e.g. SoundCloud).
+        if (isLive || isAudioOnly || string.IsNullOrWhiteSpace(path)) return false;
+        return Uri.TryCreate(path, UriKind.Absolute, out Uri? uri)
+            ? !uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+            : !path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static Windows.UI.Color ComputeScrimColor(double opacity)
@@ -462,13 +475,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
         _mediaPlayer = new MediaPlayer
         {
-            IsLoopingEnabled = true,
+            IsLoopingEnabled = false,
             IsMuted = _isMuted,
             Volume = _isMuted ? 0.0 : _volume,
             AutoPlay = false
         };
         _mediaPlayer.CommandManager.IsEnabled = false;
         _mediaPlayer.MediaOpened += OnMediaPlayerOpened;
+        _mediaPlayer.MediaEnded += OnMediaPlayerEnded;
         _mediaPlayer.MediaFailed += OnMediaPlayerFailed;
         _mediaPlayer.PlaybackSession.BufferingStarted += OnBufferingStarted;
         _mediaPlayer.PlaybackSession.BufferingEnded += OnBufferingEnded;
@@ -916,6 +930,26 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }).FireAndForget("CompositionVideoBackdropHost.OnPositionChanged");
     }
 
+    private void OnMediaPlayerEnded(MediaPlayer sender, object args)
+    {
+        int gen = _loadGeneration;
+        _ownerWindow.Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isActive || gen != _loadGeneration || !_usesManualLoop ||
+                _isPausedByHost || _isPausedByAudioGate || _mediaPlayer == null)
+            {
+                return;
+            }
+
+            Safe.TryIgnore(() =>
+            {
+                _mediaPlayer.PlaybackSession.Position = TimeSpan.Zero;
+                _mediaPlayer.Play();
+            }, "CompositionVideoBackdropHost.ManualLoopReplay");
+            _videoLooped?.Invoke(TimeSpan.Zero);
+        }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerEnded");
+    }
+
     private void OnMediaPlayerFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
     {
         int gen = _loadGeneration;
@@ -1073,6 +1107,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         if (_mediaPlayer != null)
         {
             _mediaPlayer.MediaOpened -= OnMediaPlayerOpened;
+            _mediaPlayer.MediaEnded -= OnMediaPlayerEnded;
             _mediaPlayer.MediaFailed -= OnMediaPlayerFailed;
             _mediaPlayer.PlaybackSession.BufferingStarted -= OnBufferingStarted;
             _mediaPlayer.PlaybackSession.BufferingEnded -= OnBufferingEnded;

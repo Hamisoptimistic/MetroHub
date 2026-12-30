@@ -159,6 +159,22 @@ public class VideoWallpaperTests
     }
 
     [Theory]
+    [InlineData("https://cdn.example.com/video.mp4", false, false, true)]
+    [InlineData("https://cdn.example.com/video.mp4", true, false, false)]
+    [InlineData("https://cdn.example.com/audio.m4a", false, true, false)]
+    [InlineData("https://playback.media-streaming.soundcloud.cloud/x/playlist.m3u8?expires=123", false, false, false)]
+    [InlineData("https://playback.media-streaming.soundcloud.cloud/x/playlist.m3u8?expires=123", false, true, false)]
+    [InlineData(null, false, false, false)]
+    public void CompositionVideoHost_ShouldUseNativeLooping_DisablesNativeLoopForLiveAudioAndHls(
+        string? path,
+        bool isLive,
+        bool isAudioOnly,
+        bool expected)
+    {
+        Assert.Equal(expected, CompositionVideoBackdropHost.ShouldUseNativeLooping(path, isLive, isAudioOnly));
+    }
+
+    [Theory]
     [InlineData(0.0, 0)]
     [InlineData(0.01, 0)]
     [InlineData(0.5, 127)]

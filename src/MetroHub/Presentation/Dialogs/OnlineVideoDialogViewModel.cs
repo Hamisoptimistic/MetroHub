@@ -473,7 +473,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         int sid = VideoWallpaperLog.NextId();
         int callerThreadId = Environment.CurrentManagedThreadId;
         SynchronizationContext? callerSyncContext = SynchronizationContext.Current;
-        string defaultStatus = FormatFetchingStatus(OnlineVideoCardItem.TryGetSourceHost(url));
+        bool isAudioOnly = highlightSearchCard?.IsAudioOnly == true || OnlineVideoResolver.IsSoundCloudSource(null, url);
+        string defaultStatus = FormatFetchingStatus(OnlineVideoCardItem.TryGetSourceHost(url), isAudioOnly);
         ResolveStatus = defaultStatus;
         ResolvingSourceIcon = null;
         IsResolving = true;
@@ -1430,10 +1431,22 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         card.SourceIcon = null;
     }
 
-    private static string FormatFetchingStatus(string? host) =>
-        string.IsNullOrWhiteSpace(host)
-            ? DefaultResolveStatus
+    internal static string FormatFetchingStatus(string? host, bool isAudioOnly = false)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return isAudioOnly ? "Fetching audio info…" : DefaultResolveStatus;
+        }
+
+        if (OnlineVideoResolver.IsSoundCloudSource(null, host))
+        {
+            return "Fetching audio info from SoundCloud…";
+        }
+
+        return isAudioOnly
+            ? $"Fetching audio info from {host}…"
             : $"Fetching video info from {host}…";
+    }
 
     private void ReportResolveStatus(
         CancellationTokenSource cts,

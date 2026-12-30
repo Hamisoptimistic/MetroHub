@@ -1471,15 +1471,89 @@ public sealed class OnlineVideoResolver
             span = span[..hashIdx];
         }
 
-        if ((TryReadNumericToken(span, "?expire=", out long ts) ||
-             TryReadNumericToken(span, "&expire=", out ts) ||
-             TryReadNumericToken(span, "/expire/", out ts)) &&
-            ts is >= 946684800L and <= 4102444800L) // 2000-01-01..2100-01-01 UTC
+        long earliest = long.MaxValue;
+        if (TryReadNumericToken(span, "?expire=", out long ts) ||
+            TryReadNumericToken(span, "&expire=", out ts) ||
+            TryReadNumericToken(span, "/expire/", out ts))
         {
-            return DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime;
+            ConsiderEpoch(ts, ref earliest);
         }
 
-        return null;
+        if (TryReadNumericToken(span, "?expires=", out long expiresTs) ||
+            TryReadNumericToken(span, "&expires=", out expiresTs))
+        {
+            ConsiderEpoch(expiresTs, ref earliest);
+        }
+
+        if (TryReadCloudFrontPolicyExpiry(span, out long policyTs))
+        {
+            ConsiderEpoch(policyTs, ref earliest);
+        }
+
+        return earliest != long.MaxValue
+            ? DateTimeOffset.FromUnixTimeSeconds(earliest).UtcDateTime
+            : null;
+    }
+
+    private static void ConsiderEpoch(long ts, ref long earliest)
+    {
+        if (ts is >= 946684800L and <= 4102444800L && ts < earliest) // 2000-01-01..2100-01-01 UTC
+        {
+            earliest = ts;
+        }
+    }
+
+    private static bool TryReadCloudFrontPolicyExpiry(ReadOnlySpan<char> span, out long earliestEpoch)
+    {
+        earliestEpoch = long.MaxValue;
+        int rel = span.IndexOf("?Policy=", StringComparison.OrdinalIgnoreCase);
+        if (rel < 0)
+        {
+            rel = span.IndexOf("&Policy=", StringComparison.OrdinalIgnoreCase);
+        }
+        if (rel < 0) return false;
+
+        ReadOnlySpan<char> raw = span[(rel + 8)..];
+        int end = raw.IndexOf('&');
+        if (end >= 0) raw = raw[..end];
+        if (raw.Length == 0 || raw.Length > 4096) return false;
+
+        int pad = (4 - (raw.Length % 4)) % 4;
+        string b64 = string.Create(raw.Length + pad, raw.ToString(), static (dst, src) =>
+        {
+            for (int i = 0; i < src.Length; i++)
+            {
+                dst[i] = src[i] switch { '-' => '+', '_' => '=', '~' => '/', var c => c };
+            }
+            dst[src.Length..].Fill('=');
+        });
+
+        try
+        {
+            byte[] jsonBytes = Convert.FromBase64String(b64);
+            using JsonDocument doc = JsonDocument.Parse(jsonBytes);
+            if (!doc.RootElement.TryGetProperty("Statement", out JsonElement statements) ||
+                statements.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (JsonElement stmt in statements.EnumerateArray())
+            {
+                if (stmt.TryGetProperty("Condition", out JsonElement cond) &&
+                    cond.TryGetProperty("DateLessThan", out JsonElement dateLess) &&
+                    dateLess.TryGetProperty("AWS:EpochTime", out JsonElement epoch) &&
+                    epoch.TryGetInt64(out long ts))
+                {
+                    ConsiderEpoch(ts, ref earliestEpoch);
+                }
+            }
+            return earliestEpoch != long.MaxValue;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return false;
+        }
     }
 
     private static bool TryReadNumericToken(ReadOnlySpan<char> span, ReadOnlySpan<char> marker, out long value)

@@ -390,28 +390,33 @@
 
         <!-- Single shared skeleton card template for search loading grid -->
         <DataTemplate x:Key="OnlineVideoSkeletonItemTemplate">
-            <StackPanel>
-                <Border Height="135"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                        ClipToBounds="True">
-                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                </Border>
-                <Border Height="12"
-                        Margin="0,8,32,0"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                        CornerRadius="2"
-                        ClipToBounds="True">
-                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                </Border>
-                <Border Height="10"
-                        Margin="0,6,110,0"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                        CornerRadius="2"
-                        ClipToBounds="True">
-                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                </Border>
-            </StackPanel>
+            <Border BorderThickness="0,0,1,1"
+                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                    SnapsToDevicePixels="True">
+                <StackPanel>
+                    <Border Height="149"
+                            Background="{DynamicResource SurfaceInsetWellBrush}"
+                            ClipToBounds="True">
+                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                    </Border>
+                    <StackPanel Margin="12,9,12,12">
+                        <Border Height="12"
+                                Margin="0,2,32,0"
+                                Background="{DynamicResource SurfaceInsetWellBrush}"
+                                CornerRadius="2"
+                                ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                        <Border Height="10"
+                                Margin="0,6,110,0"
+                                Background="{DynamicResource SurfaceInsetWellBrush}"
+                                CornerRadius="2"
+                                ClipToBounds="True">
+                            <Control Style="{StaticResource SkeletonShimmerStyle}" />
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </DataTemplate>
     </Window.Resources>
 
@@ -941,33 +946,38 @@
         </Border>
 
         <!-- Grid Heading (Recent / Results) -->
-        <Grid Grid.Row="2"
-              Margin="24,18,24,12"
-              Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <Border Grid.Row="2"
+                BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                Padding="12,12,12,10"
+                SnapsToDevicePixels="True"
+                Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0"
-                       Text="{Binding GridHeading}"
-                       FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0"
+                           Text="{Binding GridHeading}"
+                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
 
-            <Button Grid.Column="1"
-                    Content="Clear"
-                    Style="{DynamicResource SubtleButtonStyle}"
-                    FontSize="{DynamicResource TypeCaptionFontSize}"
-                    Foreground="{DynamicResource TextSecondaryBrush}"
-                    Padding="8,2"
-                    MinHeight="0"
-                    Cursor="Hand"
-                    Click="OnClearSearchClick"
-                    VerticalAlignment="Center"
-                    Visibility="{Binding ShowClearResultsButton, Converter={StaticResource BoolToVis}}" />
-        </Grid>
+                <Button Grid.Column="1"
+                        Content="Clear"
+                        Style="{DynamicResource SubtleButtonStyle}"
+                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                        Foreground="{DynamicResource TextSecondaryBrush}"
+                        Padding="8,2"
+                        MinHeight="0"
+                        Cursor="Hand"
+                        Click="OnClearSearchClick"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding ShowClearResultsButton, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+        </Border>
 
         <!-- Empty State (no Recent items, not searching, no preview) -->
         <StackPanel Grid.Row="3"
@@ -1032,7 +1042,7 @@
             </StackPanel>
         </StackPanel>
 
-        <!-- Wide 4-Col Lightweight Grid (Recent or Search Results) -->
+        <!-- Wide 4-Col End-to-End Grid (Recent or Search Results) -->
         <ScrollViewer x:Name="GridScrollViewer"
                       Grid.Row="3"
                       Style="{DynamicResource WidgetFloatingScrollViewerStyle}"
@@ -1040,12 +1050,11 @@
                       controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
-                      ScrollChanged="OnGridScrollChanged"
-                      Margin="24,0,16,0"
-                      Padding="0,0,8,20">
+                      ScrollChanged="OnGridScrollChanged">
             <Grid>
                 <!-- Search Loading Skeletons (8 lightweight 4-col placeholders) -->
                 <ItemsControl ItemTemplate="{StaticResource OnlineVideoSkeletonItemTemplate}"
+                              Margin="0,0,-1,0"
                               VerticalAlignment="Top"
                               Focusable="False"
                               IsHitTestVisible="False"
@@ -1064,265 +1073,275 @@
                     </ItemsControl.ItemsSource>
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <controls:SpacedUniformGrid Columns="4" ColumnGap="16" RowGap="20" />
+                            <controls:SpacedUniformGrid Columns="4" ColumnGap="0" RowGap="0" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
 
                 <ItemsControl ItemsSource="{Binding ActiveItems}"
+                              Margin="0,0,-1,0"
                               Visibility="{Binding ShowGridItems, Converter={StaticResource BoolToVis}}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <controls:SpacedUniformGrid Columns="4" ColumnGap="16" RowGap="20" />
+                            <controls:SpacedUniformGrid Columns="4" ColumnGap="0" RowGap="0" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type dialogs:OnlineVideoCardItem}">
-                            <StackPanel x:Name="CardRoot"
-                                        Background="Transparent"
-                                        Cursor="Hand"
-                                        ToolTip="{Binding Title}"
-                                        MouseLeftButtonUp="OnHistoryCardClick">
-                                <!-- Lightweight 16:9 Thumbnail (flat tree, no ContentControl, overlay ring) -->
-                                <Border Height="135"
-                                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        SnapsToDevicePixels="True"
-                                        UseLayoutRounding="True">
-                                    <Grid>
-                                        <Grid controls:ClipHelper.IsCornerClipped="True"
-                                              controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
-                                              controls:ClipHelper.BorderThickness="0">
-                                        <!-- Fallback Icon / Brand Mark / Favicon (flat siblings, only shown when Thumbnail is null) -->
-                                        <ui:SymbolIcon Symbol="Video24"
-                                                       FontSize="24"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Opacity="0.45"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"
-                                                       IsHitTestVisible="False">
-                                            <ui:SymbolIcon.Style>
-                                                <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding HasSourceIcon}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsTwitchCard}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsKickCard}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsM3u8Card}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsMp4Card}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ui:SymbolIcon.Style>
-                                        </ui:SymbolIcon>
+                            <Border x:Name="CardRoot"
+                                    BorderThickness="0,0,1,1"
+                                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                                    Cursor="Hand"
+                                    ToolTip="{Binding Title}"
+                                    SnapsToDevicePixels="True"
+                                    UseLayoutRounding="True"
+                                    MouseLeftButtonUp="OnHistoryCardClick">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <StackPanel>
+                                        <!-- Flush 16:9 Thumbnail (flat single Grid, no ClipHelper overhead) -->
+                                        <Grid Height="149"
+                                              Background="{DynamicResource SurfaceInsetWellBrush}"
+                                              ClipToBounds="True">
+                                            <!-- Fallback Icon / Brand Mark / Favicon (flat siblings, only shown when Thumbnail is null) -->
+                                            <ui:SymbolIcon Symbol="Video24"
+                                                           FontSize="24"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Opacity="0.45"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           IsHitTestVisible="False">
+                                                <ui:SymbolIcon.Style>
+                                                    <Style TargetType="{x:Type ui:SymbolIcon}" BasedOn="{StaticResource {x:Type ui:SymbolIcon}}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding HasSourceIcon}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsTwitchCard}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsKickCard}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsM3u8Card}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsMp4Card}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ui:SymbolIcon.Style>
+                                            </ui:SymbolIcon>
 
-                                        <Image Stretch="Uniform"
-                                               Opacity="0.92"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               RenderOptions.BitmapScalingMode="HighQuality"
-                                               IsHitTestVisible="False">
-                                            <Image.Style>
-                                                <Style TargetType="Image">
-                                                    <Setter Property="Width" Value="34" />
-                                                    <Setter Property="Height" Value="34" />
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
-                                                                <Condition Binding="{Binding HasSourceIcon}" Value="False" />
-                                                                <Condition Binding="{Binding IsTwitchCard}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Source" Value="{StaticResource TwitchVectorImage}" />
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
-                                                                <Condition Binding="{Binding HasSourceIcon}" Value="False" />
-                                                                <Condition Binding="{Binding IsKickCard}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
-                                                                <Condition Binding="{Binding IsM3u8Card}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Source" Value="{StaticResource M3u8VectorImage}" />
-                                                            <Setter Property="Width" Value="48" />
-                                                            <Setter Property="Height" Value="48" />
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
-                                                                <Condition Binding="{Binding IsMp4Card}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Source" Value="{StaticResource Mp4VectorImage}" />
-                                                            <Setter Property="Width" Value="48" />
-                                                            <Setter Property="Height" Value="48" />
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Image.Style>
-                                        </Image>
+                                            <Image Stretch="Uniform"
+                                                   Opacity="0.92"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                                   IsHitTestVisible="False">
+                                                <Image.Style>
+                                                    <Style TargetType="Image">
+                                                        <Setter Property="Width" Value="34" />
+                                                        <Setter Property="Height" Value="34" />
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                    <Condition Binding="{Binding HasSourceIcon}" Value="False" />
+                                                                    <Condition Binding="{Binding IsTwitchCard}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Source" Value="{StaticResource TwitchVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                    <Condition Binding="{Binding HasSourceIcon}" Value="False" />
+                                                                    <Condition Binding="{Binding IsKickCard}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                    <Condition Binding="{Binding IsM3u8Card}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Source" Value="{StaticResource M3u8VectorImage}" />
+                                                                <Setter Property="Width" Value="48" />
+                                                                <Setter Property="Height" Value="48" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                    <Condition Binding="{Binding IsMp4Card}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Source" Value="{StaticResource Mp4VectorImage}" />
+                                                                <Setter Property="Width" Value="48" />
+                                                                <Setter Property="Height" Value="48" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Image.Style>
+                                            </Image>
 
-                                        <Image Source="{Binding SourceIcon}"
-                                               Width="32"
-                                               Height="32"
-                                               Stretch="Uniform"
-                                               Opacity="0.8"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               IsHitTestVisible="False">
-                                            <Image.Style>
-                                                <Style TargetType="Image">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding HasThumbnail}" Value="False" />
-                                                                <Condition Binding="{Binding HasSourceIcon}" Value="True" />
-                                                                <Condition Binding="{Binding IsM3u8Card}" Value="False" />
-                                                                <Condition Binding="{Binding IsMp4Card}" Value="False" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Image.Style>
-                                        </Image>
+                                            <Image Source="{Binding SourceIcon}"
+                                                   Width="32"
+                                                   Height="32"
+                                                   Stretch="Uniform"
+                                                   Opacity="0.8"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   IsHitTestVisible="False">
+                                                <Image.Style>
+                                                    <Style TargetType="Image">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasThumbnail}" Value="False" />
+                                                                    <Condition Binding="{Binding HasSourceIcon}" Value="True" />
+                                                                    <Condition Binding="{Binding IsM3u8Card}" Value="False" />
+                                                                    <Condition Binding="{Binding IsMp4Card}" Value="False" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Image.Style>
+                                            </Image>
 
-                                        <Image Source="{Binding Thumbnail}"
-                                               Stretch="UniformToFill"
-                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <Image Source="{Binding Thumbnail}"
+                                                   Stretch="UniformToFill"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
 
-                                        <!-- Bottom-Right LIVE Pill -->
-                                        <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
-                                                Padding="6,2"
-                                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Ellipse Width="5"
-                                                         Height="5"
-                                                         Fill="{DynamicResource StatusDangerBrush}"
-                                                         Margin="0,0,4,0"
-                                                         VerticalAlignment="Center" />
-                                                <TextBlock Text="LIVE"
-                                                           Style="{StaticResource OnlineVideoBadgeTextStyle}"
-                                                           FontWeight="Bold" />
-                                            </StackPanel>
-                                        </Border>
+                                            <!-- Bottom-Right LIVE Pill -->
+                                            <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
+                                                    Padding="6,2"
+                                                    Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="5"
+                                                             Height="5"
+                                                             Fill="{DynamicResource StatusDangerBrush}"
+                                                             Margin="0,0,4,0"
+                                                             VerticalAlignment="Center" />
+                                                    <TextBlock Text="LIVE"
+                                                               Style="{StaticResource OnlineVideoBadgeTextStyle}"
+                                                               FontWeight="Bold" />
+                                                </StackPanel>
+                                            </Border>
 
-                                        <!-- Bottom-Right Duration Pill -->
-                                        <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
-                                                Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock Text="{Binding Duration}"
-                                                       Style="{StaticResource OnlineVideoBadgeTextStyle}" />
-                                        </Border>
+                                            <!-- Bottom-Right Duration Pill -->
+                                            <Border Style="{StaticResource OnlineVideoBadgeBorderStyle}"
+                                                    Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{Binding Duration}"
+                                                           Style="{StaticResource OnlineVideoBadgeTextStyle}" />
+                                            </Border>
 
-                                        <!-- Top-Right Hover-Only Remove Button (Recent only) -->
-                                        <Button Width="24"
-                                                Height="24"
-                                                Margin="0,6,6,0"
-                                                Padding="0"
-                                                HorizontalAlignment="Right"
-                                                VerticalAlignment="Top"
-                                                ToolTip="Remove"
-                                                Cursor="Hand"
-                                                Click="OnRemoveCardClick">
-                                            <Button.Resources>
-                                                <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
-                                                <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
-                                            </Button.Resources>
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                    <Setter Property="Background" Value="#CC0D0D11" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                    <Setter Property="Opacity" Value="0" />
-                                                    <Setter Property="IsHitTestVisible" Value="False" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsSearchResult}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
-                                                            <Setter Property="Opacity" Value="1" />
-                                                            <Setter Property="IsHitTestVisible" Value="True" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                            <TextBlock Text="×"
-                                                       FontSize="15"
-                                                       LineHeight="15"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Button>
+                                            <!-- Top-Right Hover-Only Remove Button (Recent only) -->
+                                            <Button Width="24"
+                                                    Height="24"
+                                                    Margin="0,6,6,0"
+                                                    Padding="0"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    ToolTip="Remove"
+                                                    Cursor="Hand"
+                                                    Click="OnRemoveCardClick">
+                                                <Button.Resources>
+                                                    <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
+                                                    <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
+                                                </Button.Resources>
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                                        <Setter Property="Background" Value="#CC0D0D11" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                        <Setter Property="Opacity" Value="0" />
+                                                        <Setter Property="IsHitTestVisible" Value="False" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSearchResult}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                                <Setter Property="Opacity" Value="1" />
+                                                                <Setter Property="IsHitTestVisible" Value="True" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                                <TextBlock Text="×"
+                                                           FontSize="15"
+                                                           LineHeight="15"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Button>
                                         </Grid>
 
-                                        <!-- Overlay Border Ring (prevents clipping/shrink on hover & active) -->
-                                        <Border CornerRadius="{DynamicResource ControlCornerRadius}"
-                                                IsHitTestVisible="False"
-                                                SnapsToDevicePixels="True">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="BorderThickness" Value="1" />
-                                                    <Setter Property="BorderBrush" Value="#1FFFFFFF" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
-                                                            <Setter Property="BorderThickness" Value="1" />
-                                                            <Setter Property="BorderBrush" Value="#4DFFFFFF" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                            <Setter Property="BorderThickness" Value="2" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                        </Border>
-                                    </Grid>
-                                </Border>
+                                        <!-- Clean Unobstructed Metadata Below Thumbnail (channel hugs title line) -->
+                                        <StackPanel Margin="12,9,12,12">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       LineHeight="18"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxHeight="36" />
+                                            <TextBlock Text="{Binding Channel}"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,2,0,0"
+                                                       Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding MetaLine}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Opacity="0.82"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,1,0,0"
+                                                       Visibility="{Binding HasMetaLine, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+                                    </StackPanel>
 
-                                <!-- Clean Unobstructed Metadata Below Thumbnail -->
-                                <TextBlock Text="{Binding Title}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           LineHeight="18"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           TextWrapping="Wrap"
-                                           TextTrimming="CharacterEllipsis"
-                                           MaxHeight="36"
-                                           Margin="1,7,1,0" />
-                                <TextBlock Text="{Binding Channel}"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           Margin="1,2,1,0"
-                                           Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="{Binding MetaLine}"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Opacity="0.82"
-                                           TextTrimming="CharacterEllipsis"
-                                           Margin="1,1,1,0"
-                                           Visibility="{Binding HasMetaLine, Converter={StaticResource BoolToVis}}" />
-                            </StackPanel>
+                                    <!-- Whole-Cell Hover / Active Overlay Ring (0px layout shift) -->
+                                    <Border Margin="0,0,-1,-1"
+                                            IsHitTestVisible="False"
+                                            SnapsToDevicePixels="True">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                        <Setter Property="BorderThickness" Value="1" />
+                                                        <Setter Property="BorderBrush" Value="#4DFFFFFF" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                        <Setter Property="BorderThickness" Value="2" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                </Grid>
+                            </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

@@ -1388,6 +1388,18 @@ public class OnlineVideoDialogViewModelTests
         Assert.False(page.IsMp4Card);
     }
 
+    [Theory]
+    [InlineData("api.soundcloud.com", true, "Fetching audio info from SoundCloud…")]
+    [InlineData("soundcloud.com", false, "Fetching audio info from SoundCloud…")]
+    [InlineData("cdn.example.com", true, "Fetching audio info from cdn.example.com…")]
+    [InlineData("youtu.be", false, "Fetching video info from youtu.be…")]
+    [InlineData(null, true, "Fetching audio info…")]
+    [InlineData(null, false, "Fetching video info…")]
+    public void FormatFetchingStatus_UsesAudioLabelAndCleanSoundCloudName(string? host, bool isAudioOnly, string expected)
+    {
+        Assert.Equal(expected, OnlineVideoDialogViewModel.FormatFetchingStatus(host, isAudioOnly));
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };
