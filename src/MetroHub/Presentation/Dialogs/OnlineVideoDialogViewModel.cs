@@ -1347,7 +1347,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             return null;
         }
 
-        string rootUrl = uri.GetLeftPart(UriPartial.Authority) + "/";
+        string rootUrl = OnlineVideoResolver.IsSoundCloudSource(null, uri.Host)
+            ? "https://soundcloud.com/"
+            : uri.GetLeftPart(UriPartial.Authority) + "/";
         WebFaviconResult result = await WebFaviconService.GetFaviconPathAsync(rootUrl, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.IconPath) || !File.Exists(result.IconPath))
         {
