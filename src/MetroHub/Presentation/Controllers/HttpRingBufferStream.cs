@@ -28,6 +28,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     internal const int DefaultPinBytes = 512 * 1024;
 
     private static readonly TimeSpan ChunkTimeout = TimeSpan.FromSeconds(15);
+    private static readonly int[] RetryBackoffMs = [250, 1000];
     private static readonly HashSet<string> SkippedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Host", "Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate",
@@ -58,20 +59,20 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     private readonly byte[] _headPin;
     private readonly long _tailStart;
     private byte[]? _tailPin;
+    private Task<byte[]?>? _tailLoadTask;
 
     private readonly Lock _lock = new();
     private readonly List<Chunk> _chunks = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
     private TaskCompletionSource _stateChanged = NewSignal();
     private CancellationTokenSource? _prefetchCts;
-    private Task? _prefetchTask;
     private long _prefetchGen;
     private long _prefetchCursor;
     private long _position;
     private long _totalNetworkBytes;
     private int _requestCount;
     private bool _lastFetchFailed;
-    private bool _prefetchEnded;
+    private bool _prefetchEnded = true;
     private bool _disposed;
 
     private readonly record struct Chunk(long Start, byte[] Buffer, int Length)
@@ -95,6 +96,13 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
 
     internal static bool ShouldSkipHeader(string name) =>
         string.IsNullOrWhiteSpace(name) || SkippedHeaders.Contains(name);
+
+    private static bool IsTransientStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.TooManyRequests or
+                  HttpStatusCode.InternalServerError or
+                  HttpStatusCode.BadGateway or
+                  HttpStatusCode.ServiceUnavailable or
+                  HttpStatusCode.GatewayTimeout;
 
     private HttpRingBufferStream(
         HttpClient http,
@@ -126,10 +134,6 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         if (_headPin.Length < _size)
         {
             StartPrefetchLocked(_headPin.Length);
-        }
-        else
-        {
-            _prefetchEnded = true;
         }
     }
 
@@ -177,7 +181,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         {
             RangeProbeResult? probe = await FetchRangeBytesAsync(http, url, headers, 0, Math.Max(0, pinBytes - 1), ct)
                 .ConfigureAwait(false);
-            if (probe is null || probe.StatusCode != HttpStatusCode.PartialContent || probe.TotalLength <= 0 || probe.Data.Length == 0)
+            if (probe is null || probe.TotalLength <= 0 || probe.Data.Length == 0)
             {
                 return null;
             }
@@ -238,6 +242,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
 
     public void Seek(ulong position)
     {
+        CancellationTokenSource? toCancel = null;
         long next = (long)Math.Min(position, (ulong)_size);
         lock (_lock)
         {
@@ -245,13 +250,16 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
             _position = next;
             _lastFetchFailed = false;
 
-            // Tail reads use lazy _tailPin; head reads reuse _headPin without killing forward prefetch.
+            // Tail reads use lazy _tailPin; probePos uses GetContiguousEndLocked so Seek(0)
+            // keeps a healthy initial prefetch at _headPin.Length alive while cancelling stale mid-stream reads.
             bool inTailPin = next >= _tailStart && _size > _pinSize;
             if (!inTailPin)
             {
-                EnsurePrefetchRunningLocked(allowRestartIfMissing: next >= _headPin.Length);
+                toCancel = EnsurePrefetchRunningLocked(allowRestartIfMissing: true, probePos: GetContiguousEndLocked(next));
             }
         }
+
+        CancelSafe(toCancel);
     }
 
     public IInputStream GetInputStreamAt(ulong position) => throw new NotSupportedException();
@@ -270,7 +278,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
                 return buffer;
             }
 
-            int read = await ReadIntoBufferAsync(buffer, requested, ct).ConfigureAwait(false);
+            int read = await ReadIntoBufferAsync(buffer, requested, options, ct).ConfigureAwait(false);
             buffer.Length = (uint)read;
             progress.Report((uint)read);
             return buffer;
@@ -283,80 +291,107 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     public IAsyncOperation<bool> FlushAsync() =>
         throw new NotSupportedException();
 
-    private async Task<int> ReadIntoBufferAsync(IBuffer target, int count, CancellationToken ct)
+    private async Task<int> ReadIntoBufferAsync(IBuffer target, int count, InputStreamOptions options, CancellationToken ct)
     {
-        while (true)
+        bool allowPartial = (options & InputStreamOptions.Partial) != InputStreamOptions.None;
+        int totalRead = 0;
+
+        while (totalRead < count)
         {
             ct.ThrowIfCancellationRequested();
 
-            bool needTailFetch = false;
+            Task<byte[]?>? tailTask = null;
             Task? waitTask = null;
+            CancellationTokenSource? toCancel = null;
 
             lock (_lock)
             {
-                if (_disposed) return 0;
+                if (_disposed) return totalRead;
                 long pos = _position;
-                if (pos >= _size) return 0;
+                if (pos >= _size) return totalRead;
 
-                int toRead = (int)Math.Min(count, _size - pos);
+                int remaining = (int)Math.Min(count - totalRead, _size - pos);
 
-                // 1. Head pin (container header) — direct single copy into target IBuffer
+                // 1. Head pin (container header)
                 if (pos < _headPin.Length)
                 {
-                    int n = (int)Math.Min(toRead, _headPin.Length - pos);
-                    _headPin.AsBuffer((int)pos, n).CopyTo(target);
+                    int n = (int)Math.Min(remaining, _headPin.Length - pos);
+                    _headPin.AsBuffer((int)pos, n).CopyTo(0, target, (uint)totalRead, (uint)n);
                     _position = pos + n;
-                    EnsurePrefetchRunningLocked(allowRestartIfMissing: false);
-                    return n;
+                    totalRead += n;
+                    toCancel = EnsurePrefetchRunningLocked(allowRestartIfMissing: false, probePos: _position);
                 }
-
                 // 2. Tail pin (lazy-loaded on first seek near EOF for MP4 moov / WebM Cues)
-                if (pos >= _tailStart && _size > _pinSize)
+                else if (pos >= _tailStart && _size > _pinSize)
                 {
                     if (_tailPin is not null)
                     {
                         int rel = (int)(pos - _tailStart);
-                        if (rel < _tailPin.Length)
-                        {
-                            int n = Math.Min(toRead, _tailPin.Length - rel);
-                            _tailPin.AsBuffer(rel, n).CopyTo(target);
-                            _position = pos + n;
-                            return n;
-                        }
+                        if (rel >= _tailPin.Length) return totalRead;
+                        int n = Math.Min(remaining, _tailPin.Length - rel);
+                        _tailPin.AsBuffer(rel, n).CopyTo(0, target, (uint)totalRead, (uint)n);
+                        _position = pos + n;
+                        totalRead += n;
                     }
                     else
                     {
-                        needTailFetch = true;
+                        tailTask = GetOrStartTailLoadLocked();
                     }
                 }
-
-                // 3. Sliding RAM ring cache — direct single copy into target IBuffer
-                if (!needTailFetch)
+                // 3. Sliding RAM ring cache
+                else if (TryCopyFromChunksLocked(pos, target, (uint)totalRead, remaining, out int copied))
                 {
-                    if (TryCopyFromChunksLocked(pos, target, toRead, out int copied))
+                    _position = pos + copied;
+                    totalRead += copied;
+                    PruneLocked(_position);
+                    toCancel = EnsurePrefetchRunningLocked(allowRestartIfMissing: false, probePos: _position);
+                }
+                else
+                {
+                    if (totalRead > 0 && allowPartial)
                     {
-                        _position = pos + copied;
-                        PruneLocked(_position);
-                        EnsurePrefetchRunningLocked(allowRestartIfMissing: false);
-                        return copied;
+                        toCancel = EnsurePrefetchRunningLocked(allowRestartIfMissing: true, probePos: pos);
                     }
-
-                    if (_prefetchEnded && _lastFetchFailed)
+                    else if (_prefetchEnded && _lastFetchFailed)
                     {
-                        return 0;
+                        if (totalRead > 0) return totalRead;
+                        throw new IOException("HTTP ring-buffer stream fetch failed.");
                     }
-
-                    EnsurePrefetchRunningLocked(allowRestartIfMissing: true);
-                    waitTask = _stateChanged.Task;
+                    else
+                    {
+                        toCancel = EnsurePrefetchRunningLocked(allowRestartIfMissing: true, probePos: pos);
+                        waitTask = _stateChanged.Task;
+                    }
                 }
             }
 
-            if (needTailFetch)
+            CancelSafe(toCancel);
+
+            if (totalRead >= count || (totalRead > 0 && allowPartial))
             {
-                byte[]? tail = await LoadTailPinAsync(ct).ConfigureAwait(false);
+                return totalRead;
+            }
+
+            if (tailTask is not null)
+            {
+                byte[]? tail;
+                try
+                {
+                    tail = await tailTask.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+
                 if (tail is null)
                 {
-                    return 0;
+                    lock (_lock)
+                    {
+                        if (_disposed) return totalRead;
+                    }
+                    if (totalRead > 0) return totalRead;
+                    throw new IOException("HTTP ring-buffer tail fetch failed.");
                 }
                 continue;
             }
@@ -370,56 +405,108 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && _lifetimeCts.IsCancellationRequested)
                 {
-                    return 0;
+                    return totalRead;
                 }
             }
         }
+
+        return totalRead;
     }
 
-    private async Task<byte[]?> LoadTailPinAsync(CancellationToken ct)
+    private Task<byte[]?> GetOrStartTailLoadLocked()
     {
-        for (int attempt = 0; attempt < 2; attempt++)
+        if (_tailLoadTask is null)
         {
-            try
+            _tailLoadTask = LoadTailPinAsync();
+        }
+        return _tailLoadTask;
+    }
+
+    private async Task<byte[]?> LoadTailPinAsync()
+    {
+        CancellationToken ct = _lifetimeCts.Token;
+        try
+        {
+            int expectedLen = (int)(_size - _tailStart);
+            byte[]? assembled = null;
+            int filled = 0;
+
+            while (filled < expectedLen)
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetimeCts.Token);
-                Interlocked.Increment(ref _requestCount);
-                RangeProbeResult? res = await FetchRangeBytesAsync(_http, _url, _headers, _tailStart, _size - 1, linked.Token)
-                    .ConfigureAwait(false);
-                if (res is null || res.Data.Length == 0)
+                RangeProbeResult? res = null;
+                for (int attempt = 0; attempt <= RetryBackoffMs.Length; attempt++)
                 {
-                    if (attempt == 0) continue;
-                    return null;
+                    try
+                    {
+                        Interlocked.Increment(ref _requestCount);
+                        res = await FetchRangeBytesAsync(_http, _url, _headers, _tailStart + filled, _size - 1, ct, requireTotalLength: false)
+                            .ConfigureAwait(false);
+                        if (res is { Data.Length: > 0 })
+                        {
+                            Interlocked.Add(ref _totalNetworkBytes, res.Data.Length);
+                            break;
+                        }
+
+                        if (res is null || !res.Retryable || attempt == RetryBackoffMs.Length)
+                        {
+                            return null;
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        return null;
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+                    {
+                        if (attempt == RetryBackoffMs.Length)
+                        {
+                            Safe.Ignore(ex, "HttpRingBufferStream.LoadTailPinAsync");
+                            return null;
+                        }
+                    }
+
+                    await Task.Delay(RetryBackoffMs[attempt], ct).ConfigureAwait(false);
                 }
 
-                Interlocked.Add(ref _totalNetworkBytes, res.Data.Length);
-                lock (_lock)
+                if (res is not { Data.Length: > 0 }) return null;
+
+                if (filled == 0 && res.Data.Length >= expectedLen)
                 {
-                    if (_disposed) return null;
-                    _tailPin ??= res.Data;
-                    SignalWaitersLocked();
-                    return _tailPin;
+                    assembled = res.Data;
+                    break;
                 }
+
+                assembled ??= new byte[expectedLen];
+                int toCopy = Math.Min(res.Data.Length, expectedLen - filled);
+                System.Buffer.BlockCopy(res.Data, 0, assembled, filled, toCopy);
+                filled += toCopy;
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested || _lifetimeCts.IsCancellationRequested)
+
+            lock (_lock)
             {
-                if (ct.IsCancellationRequested) throw;
-                return null;
+                if (_disposed) return null;
+                _tailPin ??= assembled;
+                SignalWaitersLocked();
+                return _tailPin;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            lock (_lock)
             {
-                if (attempt == 1)
+                if (_tailPin is null)
                 {
-                    Safe.Ignore(ex, "HttpRingBufferStream.LoadTailPinAsync");
-                    return null;
+                    _tailLoadTask = null;
                 }
             }
         }
-
-        return null;
     }
 
-    private bool TryCopyFromChunksLocked(long pos, IBuffer target, int toRead, out int copied)
+    private bool TryCopyFromChunksLocked(long pos, IBuffer target, uint targetOffset, int toRead, out int copied)
     {
         foreach (Chunk c in _chunks)
         {
@@ -427,7 +514,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
             {
                 int rel = (int)(pos - c.Start);
                 int n = Math.Min(toRead, c.Length - rel);
-                c.Buffer.AsBuffer(rel, n).CopyTo(target);
+                c.Buffer.AsBuffer(rel, n).CopyTo(0, target, targetOffset, (uint)n);
                 copied = n;
                 return true;
             }
@@ -437,45 +524,49 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         return false;
     }
 
-    private void EnsurePrefetchRunningLocked(bool allowRestartIfMissing)
+    private CancellationTokenSource? EnsurePrefetchRunningLocked(bool allowRestartIfMissing, long probePos)
     {
-        if (_disposed || _position >= _size) return;
+        if (_disposed || _position >= _size) return null;
 
-        bool running = _prefetchTask is { IsCompleted: false };
+        bool running = !_prefetchEnded;
         if (running)
         {
-            if (!allowRestartIfMissing || IsPrefetchNearLocked(_position))
+            if (!allowRestartIfMissing || IsPrefetchNearLocked(probePos))
             {
-                return;
+                return null;
             }
 
-            RestartPrefetchLocked(_position);
-            return;
+            CancellationTokenSource? toCancel = _prefetchCts;
+            StartPrefetchLocked(GetContiguousEndLocked(_position));
+            return toCancel;
         }
 
         long cursor = GetContiguousEndLocked(_position);
-        if (cursor >= _size) return;
+        long limit = GetPrefetchLimitLocked();
+        if (cursor >= limit) return null;
 
         long ahead = cursor - _position;
         if (allowRestartIfMissing || ahead < _lowWatermark)
         {
             StartPrefetchLocked(cursor);
         }
+
+        return null;
     }
 
     private bool IsPrefetchNearLocked(long pos) =>
-        pos >= _prefetchCursor - _chunkSize && pos <= _prefetchCursor + _chunkSize;
+        pos >= _prefetchCursor && pos <= _prefetchCursor + _chunkSize;
 
-    private void RestartPrefetchLocked(long pos)
-    {
-        try { _prefetchCts?.Cancel(); } catch { }
-        StartPrefetchLocked(GetContiguousEndLocked(pos));
-    }
+    private long GetPrefetchLimitLocked() =>
+        _tailPin is not null ? _tailStart : _size;
 
     private void StartPrefetchLocked(long start)
     {
-        if (start >= _size)
+        long limit = GetPrefetchLimitLocked();
+        if (start >= limit)
         {
+            ++_prefetchGen;
+            _prefetchCts = null;
             _prefetchEnded = true;
             SignalWaitersLocked();
             return;
@@ -489,7 +580,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         _prefetchEnded = false;
         _lastFetchFailed = false;
 
-        _prefetchTask = Task.Run(() => PrefetchLoopAsync(gen, start, loopCts), CancellationToken.None);
+        _ = Task.Run(() => PrefetchLoopAsync(gen, start, loopCts), CancellationToken.None);
     }
 
     private async Task PrefetchLoopAsync(long gen, long start, CancellationTokenSource loopCts)
@@ -499,24 +590,26 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         bool failed = false;
         try
         {
-            while (!token.IsCancellationRequested && cursor < _size)
+            while (!token.IsCancellationRequested)
             {
-                long pos;
+                long end;
                 lock (_lock)
                 {
                     if (_disposed || gen != _prefetchGen) break;
                     PruneLocked(_position);
-                    pos = _position;
+                    long limit = GetPrefetchLimitLocked();
                     cursor = Math.Max(cursor, GetContiguousEndLocked(cursor));
                     _prefetchCursor = cursor;
-                    if (cursor >= _size || cursor - pos >= _forwardCap)
+                    if (cursor >= limit || cursor - _position >= _forwardCap)
                     {
                         break;
                     }
-                }
 
-                long end = Math.Min(_size - 1, cursor + _chunkSize - 1);
-                if (end < cursor) break;
+                    long nextChunkStart = FindNextChunkStartLocked(cursor);
+                    long boundedEnd = nextChunkStart > cursor ? nextChunkStart - 1 : limit - 1;
+                    end = Math.Min(boundedEnd, Math.Min(limit - 1, cursor + _chunkSize - 1));
+                    if (end < cursor) break;
+                }
 
                 (byte[]? rented, int length) = await FetchChunkPooledAsync(cursor, end, token).ConfigureAwait(false);
                 if (rented is null || length <= 0)
@@ -568,9 +661,10 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     private async Task<(byte[]? Buffer, int Length)> FetchChunkPooledAsync(long from, long to, CancellationToken token)
     {
         int expected = (int)(to - from + 1);
-        for (int attempt = 0; attempt < 2; attempt++)
+        for (int attempt = 0; attempt <= RetryBackoffMs.Length; attempt++)
         {
             byte[]? rented = null;
+            bool retry = false;
             try
             {
                 Interlocked.Increment(ref _requestCount);
@@ -583,55 +677,79 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
 
                 if (resp.StatusCode != HttpStatusCode.PartialContent)
                 {
+                    if (!IsTransientStatus(resp.StatusCode) || attempt == RetryBackoffMs.Length)
+                    {
+                        return (null, 0);
+                    }
+                    retry = true;
+                }
+                else if (resp.Content.Headers.ContentRange is not { From: var crFrom } || crFrom != from)
+                {
                     return (null, 0);
                 }
-
-                // Accept capped 206 responses (e.g. CDN returning 512 KB for a 1 MB request) when length matches header.
-                long? declaredLen = resp.Content.Headers.ContentLength;
-                int targetLen = declaredLen is > 0 && declaredLen.Value < expected
-                    ? (int)declaredLen.Value
-                    : expected;
-
-                await using Stream netStream = await resp.Content
-                    .ReadAsStreamAsync(timeoutCts.Token)
-                    .ConfigureAwait(false);
-
-                rented = ArrayPool<byte>.Shared.Rent(targetLen);
-                int totalRead = 0;
-                while (totalRead < targetLen)
+                else
                 {
-                    int n = await netStream
-                        .ReadAsync(rented.AsMemory(totalRead, targetLen - totalRead), timeoutCts.Token)
+                    // Accept capped 206 responses (e.g. CDN returning 512 KB for a 1 MB request) when length matches header.
+                    long? declaredLen = resp.Content.Headers.ContentLength;
+                    int targetLen = declaredLen is > 0 && declaredLen.Value < expected
+                        ? (int)declaredLen.Value
+                        : expected;
+
+                    await using Stream netStream = await resp.Content
+                        .ReadAsStreamAsync(timeoutCts.Token)
                         .ConfigureAwait(false);
-                    if (n == 0) break;
-                    totalRead += n;
-                }
 
-                bool complete = totalRead == targetLen || (declaredLen is null && totalRead > 0);
-                if (!complete)
-                {
-                    ArrayPool<byte>.Shared.Return(rented);
-                    rented = null;
-                    if (attempt == 0 && !token.IsCancellationRequested) continue;
-                    return (null, 0);
-                }
+                    rented = ArrayPool<byte>.Shared.Rent(targetLen);
+                    int totalRead = 0;
+                    while (totalRead < targetLen)
+                    {
+                        int n = await netStream
+                            .ReadAsync(rented.AsMemory(totalRead, targetLen - totalRead), timeoutCts.Token)
+                            .ConfigureAwait(false);
+                        if (n == 0) break;
+                        totalRead += n;
+                    }
 
-                Interlocked.Add(ref _totalNetworkBytes, totalRead);
-                return (rented, totalRead);
+                    bool complete = totalRead == targetLen || (declaredLen is null && totalRead > 0);
+                    if (complete)
+                    {
+                        Interlocked.Add(ref _totalNetworkBytes, totalRead);
+                        byte[] result = rented;
+                        rented = null;
+                        return (result, totalRead);
+                    }
+
+                    if (attempt == RetryBackoffMs.Length || token.IsCancellationRequested)
+                    {
+                        return (null, 0);
+                    }
+                    retry = true;
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
                 throw;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
             {
-                if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
-                if (attempt == 1)
+                if (attempt == RetryBackoffMs.Length)
                 {
                     Safe.Ignore(ex, "HttpRingBufferStream.FetchChunkPooledAsync");
                     return (null, 0);
                 }
+                retry = true;
+            }
+            finally
+            {
+                if (rented is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+
+            if (retry)
+            {
+                await Task.Delay(RetryBackoffMs[attempt], token).ConfigureAwait(false);
             }
         }
 
@@ -643,7 +761,7 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         for (int i = _chunks.Count - 1; i >= 0; i--)
         {
             Chunk existing = _chunks[i];
-            if (existing.Start == incoming.Start && existing.Length >= incoming.Length)
+            if (existing.Start <= incoming.Start && existing.End >= incoming.End)
             {
                 ArrayPool<byte>.Shared.Return(incoming.Buffer);
                 return;
@@ -682,6 +800,19 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         return end;
     }
 
+    private long FindNextChunkStartLocked(long from)
+    {
+        foreach (Chunk c in _chunks)
+        {
+            if (c.Start > from)
+            {
+                return c.Start;
+            }
+        }
+
+        return -1;
+    }
+
     private void PruneLocked(long pos)
     {
         long minKeep = pos - _backCap;
@@ -707,6 +838,12 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     private static TaskCompletionSource NewSignal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private static void CancelSafe(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); } catch { }
+    }
+
     private static HttpRequestMessage BuildRangeRequest(
         string url,
         IReadOnlyDictionary<string, string>? headers,
@@ -730,10 +867,10 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
     }
 
     private sealed record RangeProbeResult(
-        HttpStatusCode StatusCode,
         byte[] Data,
         long TotalLength,
-        string? ContentType);
+        string? ContentType,
+        bool Retryable);
 
     private static async Task<RangeProbeResult?> FetchRangeBytesAsync(
         HttpClient http,
@@ -741,7 +878,8 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
         IReadOnlyDictionary<string, string>? headers,
         long from,
         long to,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requireTotalLength = true)
     {
         using var req = BuildRangeRequest(url, headers, from, to);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -752,26 +890,38 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
 
         if (resp.StatusCode != HttpStatusCode.PartialContent)
         {
+            return IsTransientStatus(resp.StatusCode)
+                ? new RangeProbeResult([], -1, null, Retryable: true)
+                : null;
+        }
+
+        if (resp.Content.Headers.ContentRange is not { From: var crFrom } cr || crFrom != from)
+        {
             return null;
         }
 
-        long total = resp.Content.Headers.ContentRange?.Length ?? -1;
+        if (requireTotalLength && cr.Length is null)
+        {
+            return null;
+        }
+
         string? contentType = resp.Content.Headers.ContentType?.MediaType;
         byte[] data = await resp.Content.ReadAsByteArrayAsync(timeoutCts.Token).ConfigureAwait(false);
-        return new RangeProbeResult(resp.StatusCode, data, total, contentType);
+        return new RangeProbeResult(data, cr.Length ?? -1, contentType, Retryable: false);
     }
 
     public void Dispose()
     {
+        CancellationTokenSource? prefetchToCancel;
         lock (_lock)
         {
             if (_disposed) return;
             _disposed = true;
             _prefetchEnded = true;
             _tailPin = null;
-
-            try { _lifetimeCts.Cancel(); } catch { }
-            try { _prefetchCts?.Cancel(); } catch { }
+            _tailLoadTask = null;
+            prefetchToCancel = _prefetchCts;
+            _prefetchCts = null;
 
             for (int i = _chunks.Count - 1; i >= 0; i--)
             {
@@ -781,5 +931,8 @@ internal sealed class HttpRingBufferStream : IRandomAccessStream
 
             SignalWaitersLocked();
         }
+
+        CancelSafe(_lifetimeCts);
+        CancelSafe(prefetchToCancel);
     }
 }

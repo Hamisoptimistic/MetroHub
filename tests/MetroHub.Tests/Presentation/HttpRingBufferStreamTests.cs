@@ -242,6 +242,140 @@ public class HttpRingBufferStreamTests
         gate.TrySetResult();
     }
 
+    [Fact]
+    public async Task ReadAsync_FillsFullCountAcrossBoundaries_AndRespectsPartialFlag()
+    {
+        byte[] payload = BuildPayload(256 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true);
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/boundary.mp4", null,
+            forwardCapBytes: 128 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.NotNull(stream);
+
+        // InputStreamOptions.None must fill across headPin (64 KB) -> chunk 0 -> chunk 1 in ONE ReadAsync call.
+        const int askFull = 140 * 1024;
+        var fullBuf = new WinBuffer(askFull);
+        IBuffer fullRes = await stream.ReadAsync(fullBuf, askFull, InputStreamOptions.None);
+        Assert.Equal((uint)askFull, fullRes.Length);
+        Assert.Equal(payload.AsSpan(0, askFull).ToArray(), fullRes.ToArray());
+
+        // InputStreamOptions.Partial may return early after the head pin slice.
+        stream.Seek(0);
+        const int askPartial = 96 * 1024;
+        var partBuf = new WinBuffer(askPartial);
+        IBuffer partRes = await stream.ReadAsync(partBuf, askPartial, InputStreamOptions.Partial);
+        Assert.InRange(partRes.Length, 1u, (uint)(64 * 1024));
+        Assert.Equal(payload.AsSpan(0, (int)partRes.Length).ToArray(), partRes.ToArray());
+    }
+
+    [Fact]
+    public async Task Transient503_RetriesWithBackoffAndRecovers()
+    {
+        byte[] payload = BuildPayload(256 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true)
+        {
+            FailStatusOnceForOffset = (64 * 1024, HttpStatusCode.ServiceUnavailable)
+        };
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/retry.mp4", null,
+            forwardCapBytes: 128 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.NotNull(stream);
+        byte[] data = await ReadAllBytesAsync(stream, 128 * 1024);
+        Assert.Equal(payload.AsSpan(0, 128 * 1024).ToArray(), data);
+    }
+
+    [Fact]
+    public async Task Terminal403_ThrowsIOException_InsteadOfSilentEof()
+    {
+        byte[] payload = BuildPayload(256 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true)
+        {
+            PermanentStatusForOffset = (64 * 1024, HttpStatusCode.Forbidden)
+        };
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/expired.mp4", null,
+            forwardCapBytes: 128 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.NotNull(stream);
+        stream.Seek(64 * 1024);
+        var buf = new WinBuffer(1024);
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await stream.ReadAsync(buf, 1024, InputStreamOptions.None));
+    }
+
+    [Fact]
+    public async Task MismatchedContentRangeStart_FailsInsteadOfServingCorruptBytes()
+    {
+        byte[] payload = BuildPayload(256 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true)
+        {
+            ShiftRangeStartBy = 128
+        };
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/badproxy.mp4", null,
+            forwardCapBytes: 128 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.Null(stream);
+    }
+
+    [Fact]
+    public async Task ConcurrentTailReads_ShareSingleTailRequest()
+    {
+        byte[] payload = BuildPayload(256 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true)
+        {
+            DelayMsPerChunk = 50
+        };
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/tail.mp4", null,
+            forwardCapBytes: 64 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.NotNull(stream);
+        long tailOffset = payload.Length - 1024;
+        stream.Seek((ulong)tailOffset);
+        Task<IBuffer> r1 = stream.ReadAsync(new WinBuffer(512), 512, InputStreamOptions.None).AsTask();
+        Task<IBuffer> r2 = stream.ReadAsync(new WinBuffer(512), 512, InputStreamOptions.None).AsTask();
+        await Task.WhenAll(r1, r2);
+
+        Assert.Equal(1, handler.TailRequestCount(payload.Length - 64 * 1024));
+    }
+
+    [Fact]
+    public async Task CappedTail206_AssemblesFullTailWithoutPrematureEof()
+    {
+        byte[] payload = BuildPayload(320 * 1024);
+        var handler = new RangeStubHandler(payload, "video/mp4", supportRanges: true, maxRangeBytes: 24 * 1024);
+        using var http = new HttpClient(handler);
+
+        using HttpRingBufferStream? stream = await HttpRingBufferStream.TryOpenAsync(
+            http, "https://example.com/capped-tail.mp4", null,
+            forwardCapBytes: 64 * 1024, backCapBytes: 64 * 1024, chunkBytes: 64 * 1024, pinBytes: 64 * 1024,
+            CancellationToken.None);
+
+        Assert.NotNull(stream);
+        int tailStart = payload.Length - 64 * 1024;
+        stream.Seek((ulong)tailStart);
+        byte[] tail = await ReadAllBytesAsync(stream, 64 * 1024);
+        Assert.Equal(payload.AsSpan(tailStart, 64 * 1024).ToArray(), tail);
+    }
+
     private static byte[] BuildPayload(int size)
     {
         var data = new byte[size];
@@ -274,12 +408,19 @@ public class HttpRingBufferStreamTests
     {
         private int _calls;
         private long _servedBytes;
+        private int _failedOnce;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> _rangeStartCounts = new();
 
         public string? LastReferer { get; private set; }
         public bool SawAcceptEncoding { get; private set; }
         public int DelayMsPerChunk { get; init; }
         public Task? BlockAfterFirstRequest { get; init; }
         public Action<long>? OnBytesServed { get; init; }
+        public (long Offset, HttpStatusCode Status)? FailStatusOnceForOffset { get; init; }
+        public (long Offset, HttpStatusCode Status)? PermanentStatusForOffset { get; init; }
+        public int ShiftRangeStartBy { get; init; }
+
+        public int TailRequestCount(long tailStart) => _rangeStartCounts.GetValueOrDefault(tailStart);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -312,6 +453,18 @@ public class HttpRingBufferStreamTests
             RangeItemHeaderValue range = request.Headers.Range.Ranges.First();
             long from = range.From ?? 0;
             long to = Math.Min(payload.Length - 1, range.To ?? (payload.Length - 1));
+            _rangeStartCounts.AddOrUpdate(from, 1, (_, c) => c + 1);
+
+            if (PermanentStatusForOffset is { } perm && from == perm.Offset)
+            {
+                return new HttpResponseMessage(perm.Status);
+            }
+
+            if (FailStatusOnceForOffset is { } once && from == once.Offset && Interlocked.Exchange(ref _failedOnce, 1) == 0)
+            {
+                return new HttpResponseMessage(once.Status);
+            }
+
             if (maxRangeBytes.HasValue && to - from + 1 > maxRangeBytes.Value)
             {
                 to = from + maxRangeBytes.Value - 1;
@@ -329,7 +482,8 @@ public class HttpRingBufferStreamTests
                 Content = new ByteArrayContent(slice)
             };
             resp.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-            resp.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, payload.Length);
+            long reportedFrom = Math.Min(payload.Length - 1, from + ShiftRangeStartBy);
+            resp.Content.Headers.ContentRange = new ContentRangeHeaderValue(reportedFrom, Math.Min(payload.Length - 1, to + ShiftRangeStartBy), payload.Length);
             return resp;
         }
     }
