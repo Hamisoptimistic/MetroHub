@@ -1910,7 +1910,15 @@ public sealed class BackdropManager : IDisposable
         if (_window.IsVisible) AdvanceSlideshow();
     }
 
-    private bool TryActivateVideoWallpaper(string imagePath, AppSettings settings, bool muteVideoPlayer, bool holdForAudio, bool startPaused = false, bool keepLoadingShader = false)
+    private bool TryActivateVideoWallpaper(
+        string imagePath,
+        AppSettings settings,
+        bool muteVideoPlayer,
+        bool holdForAudio,
+        bool startPaused = false,
+        bool keepLoadingShader = false,
+        IReadOnlyDictionary<string, string>? httpHeaders = null,
+        string? fileExtension = null)
     {
         // Overlay shader effects (e.g. RainyGlass) run on the WPF MediaElement visual tree.
         if (MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect))
@@ -1928,7 +1936,7 @@ public sealed class BackdropManager : IDisposable
         _compositionVideoHost.SetVolume(muteVideoPlayer ? 0.0 : _onlineVideoVolume);
         _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
         bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
-        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive, _currentIsAudioOnly))
+        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive, _currentIsAudioOnly, httpHeaders, fileExtension))
         {
             _compositionVideoHost.SetAudioBufferingHold(false);
             return false;
@@ -2129,6 +2137,7 @@ public sealed class BackdropManager : IDisposable
         ProxyLeaseState? nextAudioLease = null;
         LocalMediaHeaderProxy.ProxyStreamLease? obsoleteVideoLease = null;
         LocalMediaHeaderProxy.ProxyStreamLease? obsoleteAudioLease = null;
+        bool skipVideoProxyForRing = false;
         string? effectiveVideoSource;
         string? effectiveAudioUrl;
 
@@ -2143,8 +2152,20 @@ public sealed class BackdropManager : IDisposable
                     ? new LiveSegmentStitcher.LiveSequenceAnchor()
                     : null;
 
-            (effectiveVideoSource, nextVideoLease, obsoleteVideoLease) =
-                PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, isLiveSegmentStream, previousVideoLease, liveAnchor);
+            skipVideoProxyForRing =
+                !MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect) &&
+                !isLiveSegmentStream &&
+                CompositionVideoBackdropHost.ShouldUseRingBuffer(videoSource, isLive, _currentIsAudioOnly);
+            if (skipVideoProxyForRing)
+            {
+                effectiveVideoSource = videoSource.Trim();
+                obsoleteVideoLease = previousVideoLease?.Lease;
+            }
+            else
+            {
+                (effectiveVideoSource, nextVideoLease, obsoleteVideoLease) =
+                    PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, isLiveSegmentStream, previousVideoLease, liveAnchor);
+            }
             if (string.IsNullOrEmpty(effectiveVideoSource))
             {
                 return false;
@@ -2200,7 +2221,7 @@ public sealed class BackdropManager : IDisposable
         {
             DetachShader();
         }
-        if (TryActivateVideoWallpaper(effectiveVideoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader))
+        if (TryActivateVideoWallpaper(effectiveVideoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader, httpHeaders: videoHeaders, fileExtension: videoFileExtension))
         {
             SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
@@ -2251,6 +2272,16 @@ public sealed class BackdropManager : IDisposable
         VideoWallpaperLog.Info("Route", "Fallback", $"host=WpfMediaElement  reason={fallbackReason}  source={VideoWallpaperLog.SummarizeUrl(videoSource)}");
 
         // Fallback to WPF MediaElement when overlay shader effects are enabled or Composition fails.
+        if (skipVideoProxyForRing && nextVideoLease is null)
+        {
+            (effectiveVideoSource, nextVideoLease, obsoleteVideoLease) =
+                PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, isLiveSegmentStream, previousVideoLease, liveAnchor: null);
+            if (string.IsNullOrEmpty(effectiveVideoSource))
+            {
+                DisposeUncommittedLeases(nextVideoLease, previousVideoLease, nextAudioLease, previousAudioLease);
+                return false;
+            }
+        }
         _compositionVideoHost?.StopAndHide();
         if (_compositionVideoHost != null)
         {

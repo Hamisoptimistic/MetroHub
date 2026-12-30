@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -11,8 +12,14 @@ using MetroHub.Core.Services;
 using Windows.Foundation;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Media.Streaming.Adaptive;
 using Windows.UI.Composition;
 using Windows.UI.Composition.Desktop;
+using WinHttpBaseProtocolFilter = Windows.Web.Http.Filters.HttpBaseProtocolFilter;
+using WinHttpCacheReadBehavior = Windows.Web.Http.Filters.HttpCacheReadBehavior;
+using WinHttpCacheWriteBehavior = Windows.Web.Http.Filters.HttpCacheWriteBehavior;
+using WinHttpClient = Windows.Web.Http.HttpClient;
+using WinHttpCookieUsageBehavior = Windows.Web.Http.Filters.HttpCookieUsageBehavior;
 
 namespace MetroHub.Presentation.Controllers;
 
@@ -60,7 +67,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private MediaPlayerSurface? _mediaSurface;
     private CompositionSurfaceBrush? _surfaceBrush;
     private MediaSource? _currentMediaSource;
+    private IDisposable? _currentStreamResource;
     private string? _loadedSourcePath;
+    private bool _loadedUsesWinInetCache;
+    private CancellationTokenSource? _sourceOpenCts;
 
     private int _pixelWidth;
     private int _pixelHeight;
@@ -86,7 +96,6 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private TimeSpan _lastObservedPosition;
     private Action<TimeSpan>? _videoLooped;
     private bool _isLoopTrackingAttached;
-    private Windows.Foundation.Size _lastSurfaceSize;
     private CancellationTokenSource? _openWatchdogCts;
     private bool _hasModifiedOwnerStyles;
     private int _savedOwnerCaptionBits;
@@ -137,7 +146,17 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }
     }
 
-    public bool TryShowVideo(string path, double dimOpacity, bool parallaxEnabled, double parallaxRatio, bool muted = false, bool startPaused = false, bool isLive = false, bool isAudioOnly = false)
+    public bool TryShowVideo(
+        string path,
+        double dimOpacity,
+        bool parallaxEnabled,
+        double parallaxRatio,
+        bool muted = false,
+        bool startPaused = false,
+        bool isLive = false,
+        bool isAudioOnly = false,
+        IReadOnlyDictionary<string, string>? httpHeaders = null,
+        string? fileExtension = null)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -171,12 +190,14 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             }
 
             _loadGeneration++;
+            int gen = _loadGeneration;
+            CancelSourceOpen();
+            ReleaseMediaSource();
             ClearSeekState();
             _sourceSetTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _bufferingStartedTimestamp, 0);
             Volatile.Write(ref _lastBufferingProgress, 0.0);
             _lastObservedPosition = TimeSpan.Zero;
-            string? previousPath = _loadedSourcePath;
             _loadedSourcePath = path;
             CurrentVideoPath = path;
             _isActive = true;
@@ -188,37 +209,253 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _videoVisual.Opacity = 0f;
             }
 
-            var uri = new Uri(path, UriKind.Absolute);
-            var nextSource = MediaSource.CreateFromUri(uri);
-            var previousSource = _currentMediaSource;
-            _currentMediaSource = nextSource;
-
-            if (!string.Equals(previousPath, path, StringComparison.OrdinalIgnoreCase))
-            {
-                WinInetVideoCacheCleaner.Acquire(path);
-            }
-            if (_mediaPlayer != null)
-            {
-                _mediaPlayer.Source = nextSource;
-            }
-            previousSource?.Dispose();
-            if (!string.Equals(previousPath, path, StringComparison.OrdinalIgnoreCase))
-            {
-                WinInetVideoCacheCleaner.ReleaseAndEvict(previousPath);
-            }
-
             UpdateVisualLayout(updateSurfaceSize: true);
-            SyncPlacementAndVisibility();
 
-            ArmOpenWatchdog(_loadGeneration, path);
+            bool useAdaptiveLive = ShouldUseAdaptiveLiveHls(path, isLive, isAudioOnly);
+            bool useRingBuffer = ShouldUseRingBuffer(path, isLive, isAudioOnly);
+
+            if (useAdaptiveLive || useRingBuffer)
+            {
+                var cts = new CancellationTokenSource();
+                _sourceOpenCts = cts;
+                IReadOnlyDictionary<string, string>? forwardHeaders = IsLoopbackHttpUrl(path) ? null : httpHeaders;
+                OpenHybridSourceAsync(gen, path, useAdaptiveLive, forwardHeaders, fileExtension, cts)
+                    .FireAndForget("CompositionVideoBackdropHost.OpenHybridSource");
+                return true;
+            }
+
+            var uri = new Uri(path, UriKind.Absolute);
+            AttachMediaSource(gen, MediaSource.CreateFromUri(uri), streamResource: null, path, usesWinInet: true);
             return true;
         }
         catch (Exception ex)
         {
             VideoWallpaperLog.Error(ex, "CompositionVideoBackdropHost.TryShowVideo", "CompHost", "Failed", $"c{_loadGeneration}  source={VideoWallpaperLog.SummarizeUrl(path)}");
-            HideAndPause();
+            StopAndHide();
             CurrentVideoPath = null;
             return false;
+        }
+    }
+
+    internal static bool ShouldUseAdaptiveLiveHls(string path, bool isLive, bool isAudioOnly) =>
+        isLive && !isAudioOnly && IsHlsUrl(path) && IsHttpUrl(path);
+
+    internal static bool ShouldUseRingBuffer(string path, bool isLive, bool isAudioOnly) =>
+        !isLive && !isAudioOnly && !IsHlsUrl(path) && IsHttpUrl(path);
+
+    private static bool IsHttpUrl(string path) =>
+        Uri.TryCreate(path, UriKind.Absolute, out Uri? uri) &&
+        (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+         uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsLoopbackHttpUrl(string path) =>
+        Uri.TryCreate(path, UriKind.Absolute, out Uri? uri) && uri.IsLoopback;
+
+    private void AttachMediaSource(
+        int gen,
+        MediaSource nextSource,
+        IDisposable? streamResource,
+        string path,
+        bool usesWinInet)
+    {
+        if (usesWinInet)
+        {
+            WinInetVideoCacheCleaner.Acquire(path);
+        }
+
+        try
+        {
+            if (_mediaPlayer != null)
+            {
+                _mediaPlayer.Source = nextSource;
+            }
+        }
+        catch
+        {
+            if (usesWinInet)
+            {
+                WinInetVideoCacheCleaner.ReleaseAndEvict(path);
+            }
+            throw;
+        }
+
+        MediaSource? previousSource = _currentMediaSource;
+        IDisposable? previousStream = _currentStreamResource;
+        _currentMediaSource = nextSource;
+        _currentStreamResource = streamResource;
+        _loadedSourcePath = path;
+        _loadedUsesWinInetCache = usesWinInet;
+
+        Safe.TryIgnore(() => previousSource?.Dispose(), "CompositionVideoBackdropHost.DisposePrevSource");
+        Safe.TryIgnore(() => previousStream?.Dispose(), "CompositionVideoBackdropHost.DisposePrevStream");
+
+        SyncPlacementAndVisibility();
+        ArmOpenWatchdog(gen, path);
+    }
+
+    private async Task OpenHybridSourceAsync(
+        int gen,
+        string path,
+        bool useAdaptiveLive,
+        IReadOnlyDictionary<string, string>? headers,
+        string? fileExtension,
+        CancellationTokenSource cts)
+    {
+        CancellationToken ct = cts.Token;
+        MediaSource? nextSource = null;
+        IDisposable? streamResource = null;
+        bool usesWinInet = false;
+        bool transferred = false;
+
+        try
+        {
+            try
+            {
+                if (useAdaptiveLive)
+                {
+                    (nextSource, streamResource) = await TryOpenAdaptiveLiveAsync(path, headers, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    HttpRingBufferStream? ring = await HttpRingBufferStream.TryOpenAsync(path, headers, ct).ConfigureAwait(false);
+                    if (ring is not null)
+                    {
+                        nextSource = MediaSource.CreateFromStream(ring, ring.ContentType);
+                        streamResource = ring;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Safe.Ignore(ex, "CompositionVideoBackdropHost.OpenHybridSourceAsync");
+            }
+
+            if (ct.IsCancellationRequested || _isDisposed)
+            {
+                return;
+            }
+
+            if (nextSource is null)
+            {
+                var fallbackUri = new Uri(path, UriKind.Absolute);
+                if (!useAdaptiveLive &&
+                    OnlineVideoResolver.NeedsHeaderProxy(headers) &&
+                    !fallbackUri.IsLoopback)
+                {
+                    LocalMediaHeaderProxy.ProxyStreamLease lease =
+                        LocalMediaHeaderProxy.Instance.Register(fallbackUri, headers, fileExtension, isLiveSegmentStream: false);
+                    streamResource = lease;
+                    nextSource = MediaSource.CreateFromUri(lease.LocalUri);
+                }
+                else
+                {
+                    nextSource = MediaSource.CreateFromUri(fallbackUri);
+                    usesWinInet = true;
+                }
+            }
+
+            await _ownerWindow.Dispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposed || !_isActive || gen != _loadGeneration || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                try
+                {
+                    AttachMediaSource(gen, nextSource, streamResource, path, usesWinInet);
+                    transferred = true;
+                }
+                catch (Exception ex)
+                {
+                    VideoWallpaperLog.Error(ex, "CompositionVideoBackdropHost.OpenHybridSourceAsync", "CompHost", "Failed", $"c{gen}  source={VideoWallpaperLog.SummarizeUrl(path)}");
+                    StopAndHide();
+                }
+            });
+        }
+        finally
+        {
+            if (!transferred)
+            {
+                Safe.TryIgnore(() => nextSource?.Dispose(), "CompositionVideoBackdropHost.DisposeUnattachedSource");
+                Safe.TryIgnore(() => streamResource?.Dispose(), "CompositionVideoBackdropHost.DisposeUnattachedStream");
+            }
+
+            if (ReferenceEquals(_sourceOpenCts, cts))
+            {
+                _sourceOpenCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private sealed class AdaptiveClientResource(WinHttpClient client, WinHttpBaseProtocolFilter filter) : IDisposable
+    {
+        public void Dispose()
+        {
+            Safe.TryIgnore(client.Dispose, "CompositionVideoBackdropHost.DisposeAdaptiveClient");
+            Safe.TryIgnore(filter.Dispose, "CompositionVideoBackdropHost.DisposeAdaptiveFilter");
+        }
+    }
+
+    private static async Task<(MediaSource? Source, IDisposable? Resource)> TryOpenAdaptiveLiveAsync(
+        string path,
+        IReadOnlyDictionary<string, string>? headers,
+        CancellationToken ct)
+    {
+        var filter = new WinHttpBaseProtocolFilter();
+        filter.CacheControl.WriteBehavior = WinHttpCacheWriteBehavior.NoCache;
+        filter.CacheControl.ReadBehavior = WinHttpCacheReadBehavior.MostRecent;
+        if (headers is not null && headers.ContainsKey("Cookie"))
+        {
+            filter.CookieUsageBehavior = WinHttpCookieUsageBehavior.NoCookies;
+        }
+        var client = new WinHttpClient(filter);
+        var resource = new AdaptiveClientResource(client, filter);
+        try
+        {
+            if (headers is not null)
+            {
+                foreach (KeyValuePair<string, string> kv in headers)
+                {
+                    if (!HttpRingBufferStream.ShouldSkipHeader(kv.Key))
+                    {
+                        client.DefaultRequestHeaders.TryAppendWithoutValidation(kv.Key, kv.Value);
+                    }
+                }
+            }
+
+            AdaptiveMediaSourceCreationResult result = await AdaptiveMediaSource
+                .CreateFromUriAsync(new Uri(path, UriKind.Absolute), client)
+                .AsTask(ct)
+                .ConfigureAwait(false);
+
+            if (result.Status != AdaptiveMediaSourceCreationStatus.Success || result.MediaSource is null)
+            {
+                resource.Dispose();
+                return (null, null);
+            }
+
+            return (MediaSource.CreateFromAdaptiveMediaSource(result.MediaSource), resource);
+        }
+        catch
+        {
+            resource.Dispose();
+            throw;
+        }
+    }
+
+    private void CancelSourceOpen()
+    {
+        CancellationTokenSource? cts = _sourceOpenCts;
+        _sourceOpenCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
         }
     }
 
@@ -387,18 +624,22 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         LastPlaybackPosition = TimeSpan.Zero;
         CurrentVideoPath = null;
         CancelOpenWatchdog();
+        CancelSourceOpen();
         HideBackdropWindow();
         ReleaseMediaSource();
         RestoreOwnerGlassStyles();
     }
 
+    internal static bool IsHlsUrl(string? path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        (Uri.TryCreate(path, UriKind.Absolute, out Uri? uri)
+            ? uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+            : path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
+
     internal static bool ShouldUseNativeLooping(string? path, bool isLive, bool isAudioOnly)
     {
         // Media Foundation's native looping skips leading segments on fMP4 HLS VOD streams (e.g. SoundCloud).
-        if (isLive || isAudioOnly || string.IsNullOrWhiteSpace(path)) return false;
-        return Uri.TryCreate(path, UriKind.Absolute, out Uri? uri)
-            ? !uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
-            : !path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+        return !isLive && !isAudioOnly && !string.IsNullOrWhiteSpace(path) && !IsHlsUrl(path);
     }
 
     internal static Windows.UI.Color ComputeScrimColor(double opacity)
@@ -571,7 +812,6 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 _mediaPlayer.PlaybackSession.NaturalVideoHeight,
                 _pixelWidth,
                 _pixelHeight + extraBottomPx);
-            _lastSurfaceSize = surfaceSize;
             _mediaPlayer.SetSurfaceSize(surfaceSize);
         }
     }
@@ -807,7 +1047,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     {
         Interlocked.Exchange(ref _bufferingStartedTimestamp, Stopwatch.GetTimestamp());
         int gen = _loadGeneration;
-        Volatile.Write(ref _lastBufferingProgress, 1.0);
+        Volatile.Write(ref _lastBufferingProgress, 0.0);
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
             if (!_isDisposed && _isActive && gen == _loadGeneration)
@@ -1059,8 +1299,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     private void ReleaseMediaSource()
     {
+        CancelSourceOpen();
         string? releasedPath = _loadedSourcePath;
+        bool releasedUsesWinInet = _loadedUsesWinInetCache;
         _loadedSourcePath = null;
+        _loadedUsesWinInetCache = false;
 
         if (_mediaPlayer != null)
         {
@@ -1074,7 +1317,16 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _currentMediaSource = null;
         }
 
-        WinInetVideoCacheCleaner.ReleaseAndEvict(releasedPath);
+        if (_currentStreamResource != null)
+        {
+            try { _currentStreamResource.Dispose(); } catch (Exception ex) { Safe.Ignore(ex, "CompositionVideoBackdropHost.DisposeStream"); }
+            _currentStreamResource = null;
+        }
+
+        if (releasedUsesWinInet)
+        {
+            WinInetVideoCacheCleaner.ReleaseAndEvict(releasedPath);
+        }
     }
 
     internal static string? TryBuildWinInetMmsUrl(string? url) =>
@@ -1091,6 +1343,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _isActive = false;
         CurrentVideoPath = null;
         CancelOpenWatchdog();
+        CancelSourceOpen();
 
         if (_ownerHwndSource != null)
         {
