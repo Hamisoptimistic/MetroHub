@@ -71,6 +71,12 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private string? _loadedSourcePath;
     private bool _loadedUsesWinInetCache;
     private CancellationTokenSource? _sourceOpenCts;
+    private bool _liveStreamPendingOpen;
+    private bool _liveStreamFallbackUsed;
+    private bool _isLiveSegmentStream;
+    private LiveSegmentStitcher.LiveSequenceAnchor? _liveAnchor;
+    private IReadOnlyDictionary<string, string>? _currentHttpHeaders;
+    private string? _currentFileExtension;
 
     private int _pixelWidth;
     private int _pixelHeight;
@@ -156,7 +162,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         bool isLive = false,
         bool isAudioOnly = false,
         IReadOnlyDictionary<string, string>? httpHeaders = null,
-        string? fileExtension = null)
+        string? fileExtension = null,
+        bool isLiveSegmentStream = false,
+        LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor = null)
     {
         if (_isDisposed || string.IsNullOrWhiteSpace(path)) return false;
 
@@ -203,6 +211,12 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             _isActive = true;
             _isAudioOnly = isAudioOnly;
             _isPausedByHost = startPaused;
+            _isLiveSegmentStream = isLiveSegmentStream;
+            _liveAnchor = liveAnchor;
+            _currentHttpHeaders = httpHeaders;
+            _currentFileExtension = fileExtension;
+            _liveStreamPendingOpen = false;
+            _liveStreamFallbackUsed = false;
 
             if (_videoVisual != null)
             {
@@ -211,15 +225,16 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             UpdateVisualLayout(updateSurfaceSize: true);
 
+            bool useLiveStream = ShouldUseLiveSegmentStream(path, isLive, isAudioOnly, isLiveSegmentStream);
             bool useAdaptiveLive = ShouldUseAdaptiveLiveHls(path, isLive, isAudioOnly);
             bool useRingBuffer = ShouldUseRingBuffer(path, isLive, isAudioOnly);
 
-            if (useAdaptiveLive || useRingBuffer)
+            if (useLiveStream || useAdaptiveLive || useRingBuffer)
             {
                 var cts = new CancellationTokenSource();
                 _sourceOpenCts = cts;
                 IReadOnlyDictionary<string, string>? forwardHeaders = IsLoopbackHttpUrl(path) ? null : httpHeaders;
-                OpenHybridSourceAsync(gen, path, useAdaptiveLive, forwardHeaders, fileExtension, cts)
+                OpenHybridSourceAsync(gen, path, useLiveStream, useAdaptiveLive, forwardHeaders, fileExtension, liveAnchor, cts)
                     .FireAndForget("CompositionVideoBackdropHost.OpenHybridSource");
                 return true;
             }
@@ -236,6 +251,9 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             return false;
         }
     }
+
+    internal static bool ShouldUseLiveSegmentStream(string path, bool isLive, bool isAudioOnly, bool isLiveSegmentStream) =>
+        isLive && !isAudioOnly && isLiveSegmentStream && IsHttpUrl(path) && !IsLoopbackHttpUrl(path);
 
     internal static bool ShouldUseAdaptiveLiveHls(string path, bool isLive, bool isAudioOnly) =>
         isLive && !isAudioOnly && IsHlsUrl(path) && IsHttpUrl(path);
@@ -296,22 +314,38 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private async Task OpenHybridSourceAsync(
         int gen,
         string path,
+        bool useLiveStream,
         bool useAdaptiveLive,
         IReadOnlyDictionary<string, string>? headers,
         string? fileExtension,
+        LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor,
         CancellationTokenSource cts)
     {
         CancellationToken ct = cts.Token;
         MediaSource? nextSource = null;
         IDisposable? streamResource = null;
         bool usesWinInet = false;
+        bool openedLiveStream = false;
         bool transferred = false;
 
         try
         {
             try
             {
-                if (useAdaptiveLive)
+                if (useLiveStream)
+                {
+                    LiveSegmentStream? liveStream = await LiveSegmentStream
+                        .TryOpenAsync(new Uri(path, UriKind.Absolute), headers, isMp4Audio: false, liveAnchor, ct)
+                        .ConfigureAwait(false);
+                    if (liveStream is not null)
+                    {
+                        nextSource = MediaSource.CreateFromStream(liveStream, liveStream.ContentType);
+                        streamResource = liveStream;
+                        openedLiveStream = true;
+                        VideoWallpaperLog.Info("LiveStream", "Attach", $"c{gen}  direct RAM WebM stream");
+                    }
+                }
+                else if (useAdaptiveLive)
                 {
                     (nextSource, streamResource) = await TryOpenAdaptiveLiveAsync(path, headers, ct).ConfigureAwait(false);
                 }
@@ -343,11 +377,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             {
                 var fallbackUri = new Uri(path, UriKind.Absolute);
                 if (!useAdaptiveLive &&
-                    OnlineVideoResolver.NeedsHeaderProxy(headers) &&
+                    (useLiveStream || OnlineVideoResolver.NeedsHeaderProxy(headers)) &&
                     !fallbackUri.IsLoopback)
                 {
                     LocalMediaHeaderProxy.ProxyStreamLease lease =
-                        LocalMediaHeaderProxy.Instance.Register(fallbackUri, headers, fileExtension, isLiveSegmentStream: false);
+                        LocalMediaHeaderProxy.Instance.Register(fallbackUri, headers, fileExtension, isLiveSegmentStream: useLiveStream, liveAnchor);
                     streamResource = lease;
                     nextSource = MediaSource.CreateFromUri(lease.LocalUri);
                 }
@@ -367,6 +401,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
                 try
                 {
+                    _liveStreamPendingOpen = openedLiveStream;
                     AttachMediaSource(gen, nextSource, streamResource, path, usesWinInet);
                     transferred = true;
                 }
@@ -620,6 +655,12 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         _usesManualLoop = false;
         _isPausedByHost = false;
         _isPausedByAudioGate = false;
+        _isLiveSegmentStream = false;
+        _liveStreamPendingOpen = false;
+        _liveStreamFallbackUsed = false;
+        _liveAnchor = null;
+        _currentHttpHeaders = null;
+        _currentFileExtension = null;
         _lastObservedPosition = TimeSpan.Zero;
         LastPlaybackPosition = TimeSpan.Zero;
         CurrentVideoPath = null;
@@ -1039,6 +1080,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             LastDurationText = durText;
             LastCanSeek = canSeek;
             LastOpenElapsedMs = elapsedMs;
+            if (_liveStreamPendingOpen)
+            {
+                _liveStreamPendingOpen = false;
+                VideoWallpaperLog.Info("LiveStream", "Opened", $"c{gen}  {naturalW}x{naturalH}  {elapsedMs:0}ms  0 disk cache");
+            }
             VideoOpened?.Invoke();
         }).FireAndForget("CompositionVideoBackdropHost.OnMediaPlayerOpened");
     }
@@ -1211,6 +1257,19 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 return;
             }
             string failedPath = CurrentVideoPath ?? string.Empty;
+            if (_liveStreamPendingOpen && !_liveStreamFallbackUsed && _isLiveSegmentStream &&
+                Uri.TryCreate(failedPath, UriKind.Absolute, out Uri? fallbackUri))
+            {
+                _liveStreamPendingOpen = false;
+                _liveStreamFallbackUsed = true;
+                VideoWallpaperLog.Warn("LiveStream", "Fallback", $"c{gen}  falling back to proxy  {errorMessage}");
+                int retryGen = ++_loadGeneration;
+                ReleaseMediaSource();
+                LocalMediaHeaderProxy.ProxyStreamLease lease =
+                    LocalMediaHeaderProxy.Instance.Register(fallbackUri, _currentHttpHeaders, _currentFileExtension, isLiveSegmentStream: true, _liveAnchor);
+                AttachMediaSource(retryGen, MediaSource.CreateFromUri(lease.LocalUri), lease, failedPath, usesWinInet: false);
+                return;
+            }
             TimeSpan failedPos = CanSeek ? Position : TimeSpan.Zero;
             StopAndHide();
             LastPlaybackPosition = failedPos;

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -171,16 +170,20 @@ internal static class LiveSegmentStitcher
         bool isHead,
         bool isMp4Audio,
         LiveSequenceAnchor? anchor,
-        NetworkStream clientStream,
-        Action onHeadersSent,
-        CancellationToken ct)
+        Stream clientStream,
+        Action? onHeadersSent,
+        CancellationToken ct,
+        bool writeHttpHeaders = true)
     {
-        await clientStream.WriteAsync(isMp4Audio ? LiveMp4AudioHeaders : LiveWebmHeaders, ct).ConfigureAwait(false);
-        onHeadersSent();
-        if (isHead)
+        if (writeHttpHeaders)
         {
-            await clientStream.FlushAsync(ct).ConfigureAwait(false);
-            return;
+            await clientStream.WriteAsync(isMp4Audio ? LiveMp4AudioHeaders : LiveWebmHeaders, ct).ConfigureAwait(false);
+            onHeadersSent?.Invoke();
+            if (isHead)
+            {
+                await clientStream.FlushAsync(ct).ConfigureAwait(false);
+                return;
+            }
         }
 
         (long nextSeq, byte[]? initialSegment) = await BootstrapStartAsync(sendRequestAsync, baseUri, isMp4Audio, anchor, ct).ConfigureAwait(false);

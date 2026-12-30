@@ -1919,7 +1919,9 @@ public sealed class BackdropManager : IDisposable
         bool startPaused = false,
         bool keepLoadingShader = false,
         IReadOnlyDictionary<string, string>? httpHeaders = null,
-        string? fileExtension = null)
+        string? fileExtension = null,
+        bool isLiveSegmentStream = false,
+        LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor = null)
     {
         // Overlay shader effects (e.g. RainyGlass) run on the WPF MediaElement visual tree.
         if (MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect))
@@ -1937,7 +1939,7 @@ public sealed class BackdropManager : IDisposable
         _compositionVideoHost.SetVolume(muteVideoPlayer ? 0.0 : _onlineVideoVolume);
         _compositionVideoHost.SetAudioBufferingHold(holdForAudio);
         bool parallaxEnabled = SupportsParallax(settings.BackdropType) && settings.WallpaperParallax && _contentScrollViewer != null;
-        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive, _currentIsAudioOnly, httpHeaders, fileExtension))
+        if (!_compositionVideoHost.TryShowVideo(imagePath, settings.WallpaperDimOpacity, parallaxEnabled, GetParallaxRatio(), muteVideoPlayer, startPaused, _currentVideoIsLive, _currentIsAudioOnly, httpHeaders, fileExtension, isLiveSegmentStream, liveAnchor))
         {
             _compositionVideoHost.SetAudioBufferingHold(false);
             return false;
@@ -2139,6 +2141,7 @@ public sealed class BackdropManager : IDisposable
         LocalMediaHeaderProxy.ProxyStreamLease? obsoleteVideoLease = null;
         LocalMediaHeaderProxy.ProxyStreamLease? obsoleteAudioLease = null;
         bool skipVideoProxyForRing = false;
+        LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor = null;
         string? effectiveVideoSource;
         string? effectiveAudioUrl;
 
@@ -2148,15 +2151,15 @@ public sealed class BackdropManager : IDisposable
                                             !string.IsNullOrWhiteSpace(audioUrl) &&
                                             !string.Equals(audioFileExtension, "m3u8", StringComparison.OrdinalIgnoreCase) &&
                                             !audioUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
-            LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor =
+            liveAnchor =
                 isLiveSegmentStream && isLiveAudioSegmentStream
                     ? new LiveSegmentStitcher.LiveSequenceAnchor()
                     : null;
 
             skipVideoProxyForRing =
                 !MetroShaderEffect.IsOverlayEffectSupported(settings.WallpaperOverlayEffect) &&
-                !isLiveSegmentStream &&
-                CompositionVideoBackdropHost.ShouldUseRingBuffer(videoSource, isLive, _currentIsAudioOnly);
+                (CompositionVideoBackdropHost.ShouldUseRingBuffer(videoSource, isLive, _currentIsAudioOnly) ||
+                 CompositionVideoBackdropHost.ShouldUseLiveSegmentStream(videoSource, isLive, _currentIsAudioOnly, isLiveSegmentStream));
             if (skipVideoProxyForRing)
             {
                 effectiveVideoSource = videoSource.Trim();
@@ -2222,7 +2225,7 @@ public sealed class BackdropManager : IDisposable
         {
             DetachShader();
         }
-        if (TryActivateVideoWallpaper(effectiveVideoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader, httpHeaders: videoHeaders, fileExtension: videoFileExtension))
+        if (TryActivateVideoWallpaper(effectiveVideoSource, settings, muteVideoPlayer, holdForAudio, startPaused, keepLoadingShader, httpHeaders: videoHeaders, fileExtension: videoFileExtension, isLiveSegmentStream: isLiveSegmentStream, liveAnchor: liveAnchor))
         {
             SyncCompositionLoopTracking();
             if (hasSplitAudio && _compositionVideoHost != null)
@@ -2276,7 +2279,7 @@ public sealed class BackdropManager : IDisposable
         if (skipVideoProxyForRing && nextVideoLease is null)
         {
             (effectiveVideoSource, nextVideoLease, obsoleteVideoLease) =
-                PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, isLiveSegmentStream, previousVideoLease, liveAnchor: null);
+                PrepareProxyTarget(videoSource, videoHeaders, videoFileExtension, isLiveSegmentStream, previousVideoLease, liveAnchor);
             if (string.IsNullOrEmpty(effectiveVideoSource))
             {
                 DisposeUncommittedLeases(nextVideoLease, previousVideoLease, nextAudioLease, previousAudioLease);
