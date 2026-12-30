@@ -186,14 +186,47 @@
             <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
         </Style>
 
-        <!-- Shared directory link button style for FMStream / GitHub / StreamURL -->
+        <!-- Shared directory link button style for FMStream / GitHub / StreamURL (matches TextLinkButtonStyle) -->
         <Style x:Key="DirectoryHyperlinkStyle" TargetType="{x:Type ui:HyperlinkButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
             <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Padding" Value="6,3" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ui:HyperlinkButton}">
+                        <Border x:Name="PillBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{DynamicResource ControlCornerRadius}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="PillBorder" Property="Opacity" Value="0.35" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="CommandBarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
@@ -235,16 +268,6 @@
 
         <!-- ROW 0: Seamless 48px Command Bar -->
         <Grid Grid.Row="0" Height="48" Panel.ZIndex="10">
-            <Grid.Style>
-                <Style TargetType="Grid">
-                    <Setter Property="Background" Value="Transparent" />
-                    <Style.Triggers>
-                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
-                        </Trigger>
-                    </Style.Triggers>
-                </Style>
-            </Grid.Style>
 
             <!-- Discover Header: Search / Paste URL | Categories | [×] -->
             <Grid x:Name="DiscoverHeaderRow" Margin="0,0,48,0">
@@ -275,19 +298,9 @@
                 <Button x:Name="RadioCategoriesButton"
                         Grid.Column="2"
                         Style="{StaticResource CommandBarIconButtonStyle}"
+                        Content="Categories"
                         ToolTip="Manage categories"
-                        Click="OnOpenCategoriesClick">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="Folder24"
-                                       FontSize="15"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,0,7,0"
-                                       VerticalAlignment="Center" />
-                        <TextBlock Text="Categories"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                        Click="OnOpenCategoriesClick" />
             </Grid>
 
             <!-- Categories Header: [← Back] Manage Categories | [×] -->

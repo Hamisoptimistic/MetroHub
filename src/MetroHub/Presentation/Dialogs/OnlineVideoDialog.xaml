@@ -426,16 +426,6 @@
         <!-- Borderless Command Palette Header -->
         <StackPanel Grid.Row="0" Panel.ZIndex="50">
             <Grid Height="48" Panel.ZIndex="10">
-                <Grid.Style>
-                    <Style TargetType="Grid">
-                        <Setter Property="Background" Value="Transparent" />
-                        <Style.Triggers>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter Property="Background" Value="#08FFFFFF" />
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
-                </Grid.Style>
 
                 <Grid x:Name="CommandBarRow">
                     <Grid.ColumnDefinitions>
