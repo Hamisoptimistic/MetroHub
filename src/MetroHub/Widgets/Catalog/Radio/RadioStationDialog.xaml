@@ -303,44 +303,35 @@
                         Click="OnOpenCategoriesClick" />
             </Grid>
 
-            <!-- Categories Header: [← Back] Manage Categories | [×] -->
+            <!-- Categories Header: [←] Manage Categories | [×] -->
             <Grid x:Name="CategoriesHeaderRow" Margin="0,0,48,0" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <Button Grid.Column="0"
-                        Style="{StaticResource CommandBarIconButtonStyle}"
-                        Padding="16,0,12,0"
+                        Style="{DynamicResource SubtleButtonStyle}"
+                        Width="34"
+                        Height="34"
+                        Margin="10,0,0,0"
+                        Padding="0"
+                        VerticalAlignment="Center"
                         ToolTip="Back to search (Esc)"
                         Click="OnCloseCategoriesClick">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="ArrowLeft24"
-                                       FontSize="15"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,0,6,0"
-                                       VerticalAlignment="Center" />
-                        <TextBlock Text="Back"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                    <ui:SymbolIcon Symbol="ArrowLeft24"
+                                   FontSize="16"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
-                    </StackPanel>
                 </Button>
 
-                <Rectangle Grid.Column="1"
-                           Width="1"
-                           Height="20"
-                           Fill="{DynamicResource SurfaceBorderSubtleBrush}"
-                           VerticalAlignment="Center"
-                           SnapsToDevicePixels="True" />
-
-                <TextBlock Grid.Column="2"
+                <TextBlock Grid.Column="1"
                            Text="Manage Categories"
                            FontSize="{DynamicResource TypeBodyStrongFontSize}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"
-                           Margin="14,0,0,0"
+                           Margin="10,0,0,0"
                            VerticalAlignment="Center" />
             </Grid>
 
@@ -685,15 +676,16 @@
                         UseLayoutRounding="True">
                     <Border.Style>
                         <Style TargetType="Border">
-                            <Setter Property="Background" Value="{DynamicResource SurfaceGlassSubtleBrush}" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+                            <Setter Property="Background" Value="{DynamicResource WidgetDividerBrush}" />
+                            <Setter Property="BorderBrush" Value="#28FFFFFF" />
                             <Style.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
+                                    <Setter Property="Background" Value="#1CFFFFFF" />
+                                    <Setter Property="BorderBrush" Value="#45FFFFFF" />
                                 </Trigger>
                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource FluentPressedBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                    <Setter Property="Background" Value="#22FFFFFF" />
+                                    <Setter Property="BorderBrush" Value="#65FFFFFF" />
                                 </Trigger>
                             </Style.Triggers>
                         </Style>
@@ -757,31 +749,16 @@
                                 Grid.Column="4"
                                 Content="Add"
                                 Width="72"
+                                MinWidth="0"
+                                Height="Auto"
+                                Padding="0"
                                 VerticalAlignment="Stretch"
+                                IsEnabled="False"
+                                Style="{DynamicResource AccentButtonStyle}"
                                 Command="{Binding AddCategoryCommand}">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                    <Style.Resources>
-                                        <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
-                                    </Style.Resources>
-                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                                    <Setter Property="FontWeight" Value="SemiBold" />
-                                    <Style.Triggers>
-                                        <Trigger Property="Tag" Value="Active">
-                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                        </Trigger>
-                                        <MultiTrigger>
-                                            <MultiTrigger.Conditions>
-                                                <Condition Property="Tag" Value="Active" />
-                                                <Condition Property="IsMouseOver" Value="True" />
-                                            </MultiTrigger.Conditions>
-                                            <Setter Property="Background" Value="{DynamicResource SystemAccentColorSecondaryBrush}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorForegroundBrush}" />
-                                        </MultiTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
+                            <Button.Resources>
+                                <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+                            </Button.Resources>
                         </Button>
                     </Grid>
                 </Border>

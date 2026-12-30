@@ -959,7 +959,7 @@ public sealed partial class RadioStationDialog : MetroDialog
     private void OnNewCategoryTextBoxTextChanged(object sender, TextChangedEventArgs e)
     {
         if (AddCategoryButton == null || NewCategoryNameTextBox == null) return;
-        AddCategoryButton.Tag = !string.IsNullOrWhiteSpace(NewCategoryNameTextBox.Text) ? "Active" : null;
+        AddCategoryButton.IsEnabled = !string.IsNullOrWhiteSpace(NewCategoryNameTextBox.Text);
     }
 
     private void OnNewCategoryTextBoxKeyDown(object sender, KeyEventArgs e)
