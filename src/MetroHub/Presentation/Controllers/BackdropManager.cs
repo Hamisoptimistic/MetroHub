@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MetroHub.Core.Models;
@@ -1244,7 +1245,7 @@ public sealed class BackdropManager : IDisposable
                     audioFileExtension = resolved.AudioFileExtension;
                     if (resolved.IsAudioOnly)
                     {
-                        LoadAudioCoverWallpaperAsync(resolved.ThumbnailUrl, settings.WallpaperDimOpacity, currentGen, ct)
+                        LoadAudioCoverWallpaperAsync(resolved.ThumbnailUrl, settings.WallpaperDimOpacity, currentGen, ct, resolved.Title, resolved.Channel)
                             .FireAndForget("BackdropManager.LoadAudioCoverWallpaper");
                     }
                 }
@@ -2819,7 +2820,7 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
-    private async Task LoadAudioCoverWallpaperAsync(string? thumbnailUrl, double dimOpacity, int generation, CancellationToken ct)
+    private async Task LoadAudioCoverWallpaperAsync(string? thumbnailUrl, double dimOpacity, int generation, CancellationToken ct, string? title = null, string? artist = null)
     {
         if (string.IsNullOrWhiteSpace(thumbnailUrl)) return;
 
@@ -2834,7 +2835,7 @@ public sealed class BackdropManager : IDisposable
         double w = _window.ActualWidth > 0 ? _window.ActualWidth : SystemParameters.PrimaryScreenWidth;
         double h = _window.ActualHeight > 0 ? _window.ActualHeight : SystemParameters.PrimaryScreenHeight;
         _wallpaperImage.Effect = null;
-        _wallpaperImage.Source = ComposeAlbumArtWallpaper(cover, w, h);
+        _wallpaperImage.Source = ComposeAlbumArtWallpaper(cover, w, h, title, artist);
         _wallpaperImage.BeginAnimation(UIElement.OpacityProperty, null);
         _wallpaperImage.Opacity = 1.0;
         _wallpaperImage.Visibility = Visibility.Visible;
@@ -2848,6 +2849,12 @@ public sealed class BackdropManager : IDisposable
     }
 
     private static readonly SolidColorBrush AudioCoverVignetteBrush = CreateFrozenBrush(Color.FromArgb(0x55, 0, 0, 0));
+    private static readonly RadialGradientBrush AudioCoverRadialVignetteBrush = CreateAudioRadialVignetteBrush();
+    private static readonly SolidColorBrush AudioCoverGhostBrush = CreateFrozenBrush(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush AudioCoverTitleBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush AudioCoverArtistBrush = CreateFrozenBrush(Color.FromArgb(0xD8, 0xD8, 0xE2, 0xEC));
+    private static readonly Typeface AudioDisplayLightTypeface = new(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.Light, FontStretches.Normal);
+    private static readonly RenderTargetBitmap AudioCoverSoftShadow = BakeSoftCoverShadow();
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
     {
@@ -2856,16 +2863,75 @@ public sealed class BackdropManager : IDisposable
         return brush;
     }
 
-    internal static DrawingImage ComposeAlbumArtWallpaper(BitmapSource cover, double width, double height)
+    private static RenderTargetBitmap BakeSoftCoverShadow()
+    {
+        const int size = 160;
+        const double pad = 40.0;
+        var visual = new DrawingVisual
+        {
+            Effect = new BlurEffect { Radius = 26, RenderingBias = RenderingBias.Quality }
+        };
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(CreateFrozenBrush(Color.FromArgb(0xA8, 0, 0, 0)), null, new Rect(pad, pad, size - pad * 2, size - pad * 2));
+        }
+
+        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private static RadialGradientBrush CreateAudioRadialVignetteBrush()
+    {
+        var brush = new RadialGradientBrush(Color.FromArgb(0x00, 0, 0, 0), Color.FromArgb(0x7A, 0, 0, 0))
+        {
+            Center = new Point(0.5, 0.48),
+            GradientOrigin = new Point(0.5, 0.48),
+            RadiusX = 0.72,
+            RadiusY = 0.78
+        };
+        brush.Freeze();
+        return brush;
+    }
+
+    private static RenderTargetBitmap BakeSmoothBlurredBackdrop(BitmapSource cover)
+    {
+        const int bw = 180;
+        int bh = Math.Max(1, (int)Math.Round(bw * cover.PixelHeight / Math.Max(1.0, cover.PixelWidth)));
+        const double pad = 24.0;
+
+        var visual = new DrawingVisual
+        {
+            Effect = new BlurEffect { Radius = 18, RenderingBias = RenderingBias.Performance }
+        };
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.Linear);
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.DrawImage(cover, new Rect(-pad, -pad, bw + pad * 2, bh + pad * 2));
+        }
+
+        var rtb = new RenderTargetBitmap(bw, bh, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private static FormattedText CreateAudioText(string text, Typeface typeface, double fontSize, Brush brush, double maxWidth, int maxLines) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, fontSize, brush, 1.0)
+        {
+            MaxTextWidth = maxWidth,
+            MaxLineCount = maxLines,
+            Trimming = TextTrimming.CharacterEllipsis
+        };
+
+    internal static DrawingImage ComposeAlbumArtWallpaper(BitmapSource cover, double width, double height, string? title = null, string? artist = null)
     {
         double w = Math.Max(320, width);
         double h = Math.Max(200, height);
         var bounds = new Rect(0, 0, w, h);
 
-        // Downscale to ~24px wide so Linear interpolation produces a smooth blur with zero GPU shader cost.
-        double downScale = 24.0 / Math.Max(1.0, cover.PixelWidth);
-        var blurredBg = new TransformedBitmap(cover, new ScaleTransform(downScale, downScale));
-        blurredBg.Freeze();
+        BitmapSource blurredBg = BakeSmoothBlurredBackdrop(cover);
 
         double imgRatio = cover.PixelWidth / Math.Max(1.0, (double)cover.PixelHeight);
         double viewRatio = w / h;
@@ -2873,18 +2939,81 @@ public sealed class BackdropManager : IDisposable
         double fillH = imgRatio > viewRatio ? h : w / imgRatio;
         var fillRect = new Rect((w - fillW) * 0.5, (h - fillH) * 0.5, fillW, fillH);
 
-        double coverSize = Math.Min(w, h) * 0.54;
-        var coverRect = new Rect((w - coverSize) * 0.5, (h - coverSize) * 0.5, coverSize, coverSize);
+        string cleanTitle = (title ?? string.Empty).Trim().ToLowerInvariant();
+        string cleanArtist = (artist ?? string.Empty).Trim().ToLowerInvariant();
+        bool hasText = cleanTitle.Length > 0 || cleanArtist.Length > 0;
+
+        double coverSize = Math.Min(w, h) * (hasText ? 0.36 : 0.54);
+        double gap = w * 0.036;
+        double maxTextW = Math.Clamp(w * 0.42, 180.0, 620.0);
+
+        double titleFontSize = Math.Clamp(h * 0.056, 22.0, 62.0);
+        FormattedText? titleFt = cleanTitle.Length > 0
+            ? new FormattedText(cleanTitle, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, AudioDisplayLightTypeface, titleFontSize, AudioCoverTitleBrush, 1.0)
+            {
+                MaxTextWidth = maxTextW,
+                MaxLineCount = 2,
+                LineHeight = titleFontSize * 1.08,
+                Trimming = TextTrimming.CharacterEllipsis
+            }
+            : null;
+        FormattedText? artistFt = cleanArtist.Length > 0
+            ? CreateAudioText(cleanArtist, AudioDisplayLightTypeface, Math.Clamp(h * 0.028, 14.0, 30.0), AudioCoverArtistBrush, maxTextW, maxLines: 1)
+            : null;
+
+        double textW = hasText
+            ? Math.Max(titleFt?.WidthIncludingTrailingWhitespace ?? 0, artistFt?.WidthIncludingTrailingWhitespace ?? 0)
+            : 0;
+        double totalGroupW = hasText ? coverSize + gap + textW : coverSize;
+        double coverX = (w - totalGroupW) * 0.5;
+        double coverY = (h - coverSize) * 0.5;
+        var coverRect = new Rect(coverX, coverY, coverSize, coverSize);
 
         var group = new DrawingGroup
         {
             ClipGeometry = new RectangleGeometry(bounds)
         };
+        RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.HighQuality);
         using (DrawingContext dc = group.Open())
         {
             dc.DrawImage(blurredBg, fillRect);
             dc.DrawRectangle(AudioCoverVignetteBrush, null, bounds);
+            dc.DrawRectangle(AudioCoverRadialVignetteBrush, null, bounds);
+
+            // Subtle Zune-style ghost artist watermark behind the cover/text pair
+            if (cleanArtist.Length > 0)
+            {
+                var ghostFt = new FormattedText(cleanArtist, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    AudioDisplayLightTypeface, Math.Clamp(h * 0.28, 72.0, 260.0), AudioCoverGhostBrush, 1.0);
+                dc.DrawText(ghostFt, new Point(-w * 0.015, h * 0.04));
+            }
+
+            // True smooth blurred shadow (zero hard stepped borders) + sharp cover art
+            double shadowPad = coverSize * 0.5;
+            dc.DrawImage(AudioCoverSoftShadow, new Rect(
+                coverRect.X - shadowPad,
+                coverRect.Y - shadowPad + coverSize * 0.06,
+                coverRect.Width + shadowPad * 2,
+                coverRect.Height + shadowPad * 2));
             dc.DrawImage(cover, coverRect);
+
+            if (hasText)
+            {
+                double lineGap = titleFt is not null && artistFt is not null ? Math.Clamp(h * 0.004, 2.0, 5.0) : 0;
+                double textH = (titleFt?.Height ?? 0) + lineGap + (artistFt?.Height ?? 0);
+                double tx = coverRect.Right + gap;
+                double ty = coverRect.Y + (coverSize - textH) * 0.5;
+
+                if (titleFt is not null)
+                {
+                    dc.DrawText(titleFt, new Point(tx, ty));
+                    ty += titleFt.Height + lineGap;
+                }
+                if (artistFt is not null)
+                {
+                    dc.DrawText(artistFt, new Point(tx, ty));
+                }
+            }
         }
 
         group.Freeze();
