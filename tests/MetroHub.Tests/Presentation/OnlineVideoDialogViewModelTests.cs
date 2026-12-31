@@ -98,6 +98,10 @@ public class OnlineVideoDialogViewModelTests
             Assert.Null(current.OnlineVideoUrl);
             Assert.Empty(current.OnlineVideoHistory);
 
+            // Single-quality stream hides pill picker and shows static text
+            Assert.False(preview.HasQualityPicker);
+            Assert.True(preview.ShowStaticQuality);
+
             // Cancel hides preview without saving, clears SourceIcon, and resets ResolveStatus
             vm.CancelPreviewOrResolve();
             Assert.False(vm.HasPreview);
@@ -113,6 +117,65 @@ public class OnlineVideoDialogViewModelTests
             Assert.True(vm.HasPreview);
             Assert.Equal("2K", vm.Preview!.QualityLabel);
             Assert.Equal("MP4", vm.Preview.CodecLabel);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoMaxHeight = originalHeight;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_MultiTierPreview_SwitchesCodecAndPersistsPreferredHeightPerVideo()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        int originalHeight = current.OnlineVideoMaxHeight;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            current.OnlineVideoMaxHeight = 1440;
+            current.OnlineVideoHistory = [];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(
+                    "https://stream.example.com/1440.webm",
+                    "Coastline Drive",
+                    IsDirect: false,
+                    Qualities:
+                    [
+                        new ResolvedVideoQuality(2160, "4K", "https://stream.example.com/2160.webm", false, CodecShort: "av1"),
+                        new ResolvedVideoQuality(1440, "2K", "https://stream.example.com/1440.webm", false, CodecShort: "vp9"),
+                        new ResolvedVideoQuality(1080, "1080p", "https://stream.example.com/1080.mp4", false, CodecShort: "h264")
+                    ])),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null));
+
+            vm.InputUrl = "https://www.youtube.com/watch?v=coast";
+            await vm.SearchAsync();
+
+            var preview = vm.Preview!;
+            Assert.True(preview.HasQualityPicker);
+            Assert.False(preview.ShowStaticQuality);
+            Assert.Equal([1080, 1440, 2160], preview.QualityOptions.Select(o => o.Height));
+            Assert.Equal(1440, preview.SelectedQualityOption!.Height);
+            Assert.Equal("VP9", preview.CodecLabel);
+
+            preview.SelectedQualityOption = preview.QualityOptions[2];
+            Assert.Equal("4K", preview.QualityLabel);
+            Assert.Equal("AV1", preview.CodecLabel);
+
+            vm.AddPreview();
+            Assert.Equal(1440, current.OnlineVideoMaxHeight);
+            Assert.Equal(2160, current.OnlineVideoHistory[0].PreferredHeight);
         }
         finally
         {

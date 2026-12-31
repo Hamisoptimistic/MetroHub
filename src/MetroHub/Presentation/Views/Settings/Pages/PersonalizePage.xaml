@@ -252,13 +252,13 @@
                                 Click="OnManageOnlineVideoClick" />
                     </ui:CardControl>
 
-                    <!-- Max Resolution -->
+                    <!-- Default Quality -->
                     <ui:CardControl>
                         <ui:CardControl.Icon>
                             <ui:SymbolIcon Symbol="Video24" FontSize="18" />
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
-                            <TextBlock Text="Max Resolution"
+                            <TextBlock Text="Default Quality"
                                        FontSize="{DynamicResource TypeBodyFontSize}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />

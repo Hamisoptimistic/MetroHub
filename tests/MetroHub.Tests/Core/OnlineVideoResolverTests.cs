@@ -514,6 +514,8 @@ public sealed class OnlineVideoResolverTests : IDisposable
 
     [Theory]
     [InlineData("vcodec=avc1.64002A acodec=mp4a 1920x1080@60 proto=m3u8_native", 1080)]
+    [InlineData("vcodec=vp9 1080x1920@60", 1080)]
+    [InlineData("vcodec=vp9 720x1280@30", 720)]
     [InlineData("vcodec=h26x acodec=none 1280x720@30", 720)]
     [InlineData("vcodec=hev1 3840x2160", 2160)]
     [InlineData(null, null)]

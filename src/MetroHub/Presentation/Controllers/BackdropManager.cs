@@ -265,22 +265,68 @@ public sealed class BackdropManager : IDisposable
     public bool SelectOnlineVideoQuality(int height)
     {
         var settings = _settingsProvider();
-        if (!IsOnlineVideoBackdrop(settings.BackdropType)) return false;
-
-        int normalized = BackdropCatalog.NormalizeOnlineVideoHeight(height);
-        bool changed = settings.OnlineVideoMaxHeight != normalized || _forceOnlineVideo1080Fallback;
-        _forceOnlineVideo1080Fallback = false;
-        if (settings.OnlineVideoMaxHeight != normalized)
-        {
-            settings.OnlineVideoMaxHeight = normalized;
-        }
-        else if (!changed && _activeQualityHeight == normalized)
+        if (!IsOnlineVideoBackdrop(settings.BackdropType) || string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
         {
             return false;
         }
 
-        SettingsService.Instance.NotifyChanged(nameof(AppSettings.OnlineVideoMaxHeight));
+        int normalized = BackdropCatalog.NormalizeOnlineVideoHeight(height);
+        string trimmedUrl = settings.OnlineVideoUrl.Trim();
+        int idx = FindHistoryItemIndex(settings.OnlineVideoHistory, trimmedUrl);
+        int? currentPreferred = idx >= 0 ? settings.OnlineVideoHistory[idx].PreferredHeight : null;
+        bool changed = currentPreferred != normalized || _forceOnlineVideo1080Fallback;
+        _forceOnlineVideo1080Fallback = false;
+        if (!changed && _activeQualityHeight == normalized)
+        {
+            return false;
+        }
+
+        SetHistoryPreferredHeight(settings, trimmedUrl, normalized);
+        SettingsService.Instance.Save();
+        ResetOnlineVideoRetryState();
+        HotSwapOnlineVideoQualityAsync(BeginNewWallpaperGeneration())
+            .FireAndForget("BackdropManager.HotSwapOnlineVideoQuality");
         return true;
+    }
+
+    internal static int FindHistoryItemIndex(
+        System.Collections.Generic.IReadOnlyList<OnlineVideoHistoryItem>? history,
+        string? url)
+    {
+        if (history is null || string.IsNullOrWhiteSpace(url)) return -1;
+        string trimmed = url.Trim();
+        for (int i = 0; i < history.Count; i++)
+        {
+            if (string.Equals(history[i].Url?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    internal static int GetEffectiveOnlineVideoHeight(AppSettings settings, string? url)
+    {
+        int idx = FindHistoryItemIndex(settings.OnlineVideoHistory, url);
+        if (idx >= 0 && settings.OnlineVideoHistory[idx].PreferredHeight is int preferred && preferred > 0)
+        {
+            return BackdropCatalog.NormalizeOnlineVideoHeight(preferred);
+        }
+
+        return BackdropCatalog.NormalizeOnlineVideoHeight(settings.OnlineVideoMaxHeight);
+    }
+
+    private static void SetHistoryPreferredHeight(AppSettings settings, string url, int height)
+    {
+        settings.OnlineVideoHistory ??= new();
+        int idx = FindHistoryItemIndex(settings.OnlineVideoHistory, url);
+        if (idx >= 0)
+        {
+            settings.OnlineVideoHistory[idx] = settings.OnlineVideoHistory[idx] with { PreferredHeight = height };
+            return;
+        }
+
+        settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(url, url, PreferredHeight: height));
     }
 
     public bool JumpToOnlineVideoLive()
@@ -451,19 +497,7 @@ public sealed class BackdropManager : IDisposable
             return null;
         }
 
-        int currentIndex = -1;
-        string trimmedCurrent = currentUrl?.Trim() ?? string.Empty;
-        if (!string.IsNullOrEmpty(trimmedCurrent))
-        {
-            for (int i = 0; i < history.Count; i++)
-            {
-                if (string.Equals(history[i].Url?.Trim(), trimmedCurrent, StringComparison.OrdinalIgnoreCase))
-                {
-                    currentIndex = i;
-                    break;
-                }
-            }
-        }
+        int currentIndex = FindHistoryItemIndex(history, currentUrl);
 
         int baseIndex = currentIndex >= 0 ? currentIndex : 0;
         int nextIndex = ((baseIndex + delta) % history.Count + history.Count) % history.Count;
@@ -572,7 +606,9 @@ public sealed class BackdropManager : IDisposable
                     break;
                 case nameof(AppSettings.OnlineVideoMaxHeight):
                     ResetOnlineVideoRetryState();
-                    if (IsOnlineVideoBackdrop(settings.BackdropType))
+                    int prefIdx = FindHistoryItemIndex(settings.OnlineVideoHistory, settings.OnlineVideoUrl);
+                    bool hasPerVideoOverride = prefIdx >= 0 && settings.OnlineVideoHistory[prefIdx].PreferredHeight > 0;
+                    if (IsOnlineVideoBackdrop(settings.BackdropType) && !hasPerVideoOverride)
                     {
                         HotSwapOnlineVideoQualityAsync(BeginNewWallpaperGeneration())
                             .FireAndForget("BackdropManager.HotSwapOnlineVideoQuality");
@@ -1211,7 +1247,7 @@ public sealed class BackdropManager : IDisposable
                 if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl))
                 {
                     StartOnlineVideoLoadingShader();
-                    int requestedHeight = _forceOnlineVideo1080Fallback ? 1080 : settings.OnlineVideoMaxHeight;
+                    int requestedHeight = _forceOnlineVideo1080Fallback ? 1080 : GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl);
                     var resolveSw = System.Diagnostics.Stopwatch.StartNew();
                     OnlineVideoResolution resolved = await OnlineVideoResolver.Instance
                         .ResolveAsync(settings.OnlineVideoUrl, requestedHeight, null, ct)
@@ -2606,7 +2642,7 @@ public sealed class BackdropManager : IDisposable
 
         int currentGen = _wallpaperLoadGeneration;
         string url = settings.OnlineVideoUrl.Trim();
-        int targetHeight = _forceOnlineVideo1080Fallback ? 1080 : settings.OnlineVideoMaxHeight;
+        int targetHeight = _forceOnlineVideo1080Fallback ? 1080 : GetEffectiveOnlineVideoHeight(settings, url);
 
         try
         {
@@ -3038,28 +3074,26 @@ public sealed class BackdropManager : IDisposable
         string? resolvedChannel = string.IsNullOrWhiteSpace(resolved.Channel) ? null : resolved.Channel.Trim();
 
         settings.OnlineVideoHistory ??= new();
-        for (int i = 0; i < settings.OnlineVideoHistory.Count; i++)
+        int existingIdx = FindHistoryItemIndex(settings.OnlineVideoHistory, trimmedUrl);
+        if (existingIdx >= 0)
         {
-            OnlineVideoHistoryItem item = settings.OnlineVideoHistory[i];
-            if (string.Equals(item.Url?.Trim(), trimmedUrl, StringComparison.OrdinalIgnoreCase))
+            OnlineVideoHistoryItem item = settings.OnlineVideoHistory[existingIdx];
+            OnlineVideoHistoryItem updated = item with
             {
-                OnlineVideoHistoryItem updated = item with
-                {
-                    Title = resolved.Title,
-                    ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
-                    Duration = resolvedDuration ?? item.Duration,
-                    Channel = resolvedChannel ?? item.Channel,
-                    IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null),
-                    IsAudioOnly = resolved.IsAudioOnly || item.IsAudioOnly
-                };
+                Title = resolved.Title,
+                ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
+                Duration = resolvedDuration ?? item.Duration,
+                Channel = resolvedChannel ?? item.Channel,
+                IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null),
+                IsAudioOnly = resolved.IsAudioOnly || item.IsAudioOnly
+            };
 
-                if (!Equals(item, updated))
-                {
-                    settings.OnlineVideoHistory[i] = updated;
-                    SettingsService.Instance.Save();
-                }
-                return;
+            if (!Equals(item, updated))
+            {
+                settings.OnlineVideoHistory[existingIdx] = updated;
+                SettingsService.Instance.Save();
             }
+            return;
         }
 
         settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(
@@ -3187,7 +3221,7 @@ public sealed class BackdropManager : IDisposable
             OnlineVideoRetryAction retryAction = ResolveOnlineVideoRetry(
                 activeUrl,
                 DateTime.UtcNow,
-                settings.OnlineVideoMaxHeight);
+                GetEffectiveOnlineVideoHeight(settings, activeUrl));
             if (retryAction != OnlineVideoRetryAction.None && !string.IsNullOrEmpty(activeUrl))
             {
                 _pendingRestoreUrl = activeUrl;

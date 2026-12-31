@@ -663,7 +663,7 @@
             <Grid controls:ClipHelper.IsCornerClipped="True"
                   controls:ClipHelper.CornerRadius="{DynamicResource ControlCornerRadius}"
                   controls:ClipHelper.BorderThickness="0">
-                <Grid Margin="14" Height="108">
+                <Grid Margin="14" MinHeight="108">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="192" />
                         <ColumnDefinition Width="*" />
@@ -871,52 +871,79 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
+
+                            <!-- Row 3: Codec -->
+                            <TextBlock Text="{Binding Preview.CodecLabel}"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,5,0,0"
+                                       Visibility="{Binding Preview.HasCodec, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
 
-                        <Grid Grid.Row="1" Margin="0,10,0,0">
+                        <Grid Grid.Row="1" Margin="0,8,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0"
-                                        Orientation="Horizontal"
-                                        VerticalAlignment="Center"
-                                        Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
+                            <!-- Row 4: Quality options (when > 1 tier) or plain text (single tier / audio) -->
+                            <Grid Grid.Column="0"
+                                  VerticalAlignment="Center"
+                                  Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}">
+                                <ListBox ItemsSource="{Binding Preview.QualityOptions}"
+                                         SelectedItem="{Binding Preview.SelectedQualityOption, Mode=TwoWay}"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Padding="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                         Visibility="{Binding Preview.HasQualityPicker, Converter={StaticResource BoolToVis}}">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Margin" Value="0,0,18,0" />
+                                            <Setter Property="Padding" Value="0,2" />
+                                            <Setter Property="Cursor" Value="Hand" />
+                                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                            <Setter Property="Opacity" Value="0.45" />
+                                            <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
+                                            <Setter Property="FontWeight" Value="Normal" />
+                                            <Setter Property="AutomationProperties.Name" Value="{Binding Label}" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Opacity" Value="0.9" />
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                    <Setter Property="Opacity" Value="1" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                </ListBox>
+
                                 <TextBlock Text="{Binding Preview.QualityLabel}"
                                            FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"
-                                           Visibility="{Binding Preview.HasQuality, Converter={StaticResource BoolToVis}}" />
-
-                                <Rectangle Width="1"
-                                           Height="12"
-                                           Fill="{DynamicResource SurfaceBorderBrush}"
-                                           Margin="10,1,10,0"
-                                           VerticalAlignment="Center">
-                                    <Rectangle.Style>
-                                        <Style TargetType="Rectangle">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <MultiDataTrigger>
-                                                    <MultiDataTrigger.Conditions>
-                                                        <Condition Binding="{Binding Preview.HasQuality}" Value="True" />
-                                                        <Condition Binding="{Binding Preview.HasCodec}" Value="True" />
-                                                    </MultiDataTrigger.Conditions>
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </MultiDataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Rectangle.Style>
-                                </Rectangle>
-
-                                <TextBlock Text="{Binding Preview.CodecLabel}"
-                                           FontSize="{DynamicResource TypeBodyFontSize}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center"
-                                           Visibility="{Binding Preview.HasCodec, Converter={StaticResource BoolToVis}}" />
-                            </StackPanel>
+                                           Visibility="{Binding Preview.ShowStaticQuality, Converter={StaticResource BoolToVis}}" />
+                            </Grid>
 
                             <StackPanel Grid.Column="1"
                                         Orientation="Horizontal"

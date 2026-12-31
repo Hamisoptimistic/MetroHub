@@ -14,6 +14,11 @@ using MetroHub.Presentation.Controllers;
 namespace MetroHub.Presentation.Dialogs;
 
 /// <summary>
+/// Represents one selectable video quality tier on the preview card.
+/// </summary>
+public sealed record PreviewQualityOption(int Height, string Label, string? CodecLabel);
+
+/// <summary>
 /// Represents a preview or saved online video card in <see cref="OnlineVideoDialog"/>.
 /// </summary>
 public sealed partial class OnlineVideoCardItem : ObservableObject
@@ -31,7 +36,9 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         bool isSearchResult = false,
         string? metaLine = null,
         bool isAudioOnly = false,
-        bool isPreview = false)
+        bool isPreview = false,
+        IReadOnlyList<PreviewQualityOption>? qualityOptions = null,
+        PreviewQualityOption? selectedQualityOption = null)
     {
         Url = url;
         Title = title;
@@ -40,13 +47,15 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         Channel = channel;
         IsLive = isLive;
         _isActive = isActive;
-        QualityLabel = qualityLabel;
-        CodecLabel = codecLabel;
+        _qualityLabel = qualityLabel;
+        _codecLabel = codecLabel;
         IsSearchResult = isSearchResult;
         MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
         IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com");
         IsPreview = isPreview;
+        QualityOptions = qualityOptions ?? [];
+        _selectedQualityOption = selectedQualityOption;
     }
 
     public string Url { get; }
@@ -55,12 +64,31 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public string? Duration { get; }
     public string? Channel { get; }
     public bool IsLive { get; }
-    public string? QualityLabel { get; }
-    public string? CodecLabel { get; }
     public bool IsSearchResult { get; }
     public string? MetaLine { get; }
     public bool IsAudioOnly { get; }
     public bool IsPreview { get; }
+    public IReadOnlyList<PreviewQualityOption> QualityOptions { get; }
+    public bool HasQualityPicker => QualityOptions.Count > 1;
+    public bool ShowStaticQuality => !HasQualityPicker && HasQuality;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasQuality), nameof(ShowStaticQuality))]
+    private string? _qualityLabel;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCodec))]
+    private string? _codecLabel;
+
+    [ObservableProperty]
+    private PreviewQualityOption? _selectedQualityOption;
+
+    partial void OnSelectedQualityOptionChanged(PreviewQualityOption? value)
+    {
+        if (value is null) return;
+        QualityLabel = value.Label;
+        CodecLabel = value.CodecLabel;
+    }
 
     public bool HasDuration => !IsLive && !string.IsNullOrWhiteSpace(Duration);
     public bool HasChannel => !string.IsNullOrWhiteSpace(Channel);
@@ -489,7 +517,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         try
         {
-            int maxHeight = BackdropCatalog.NormalizeOnlineVideoHeight(_settingsService.Current.OnlineVideoMaxHeight);
+            int maxHeight = BackdropManager.GetEffectiveOnlineVideoHeight(_settingsService.Current, url);
 
             OnlineVideoResolution resolved = await _onlineVideoResolver(
                     url,
@@ -504,6 +532,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             }
 
             string effectiveTitle = string.IsNullOrWhiteSpace(resolved.Title) ? url : resolved.Title.Trim();
+            var (qualityOptions, selectedQuality) = BuildPreviewQualityOptions(resolved, maxHeight);
             var previewCard = new OnlineVideoCardItem(
                 url,
                 effectiveTitle,
@@ -511,10 +540,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 resolved.Duration,
                 resolved.Channel,
                 resolved.IsLive,
-                qualityLabel: FormatQualityBadge(resolved, maxHeight),
-                codecLabel: FormatCodecBadge(resolved),
+                qualityLabel: selectedQuality?.Label ?? FormatQualityBadge(resolved, maxHeight),
+                codecLabel: selectedQuality?.CodecLabel ?? FormatCodecBadge(resolved),
                 isAudioOnly: resolved.IsAudioOnly,
-                isPreview: resolved.IsPreview)
+                isPreview: resolved.IsPreview,
+                qualityOptions: qualityOptions,
+                selectedQualityOption: selectedQuality)
             {
                 SourceIcon = ResolvingSourceIcon
             };
@@ -845,6 +876,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         current.OnlineVideoHistory.RemoveAll(item =>
             string.Equals(item.Url?.Trim(), preview.Url, StringComparison.OrdinalIgnoreCase));
 
+        int? preferredHeight = preview.SelectedQualityOption?.Height;
         var newHistoryItem = new OnlineVideoHistoryItem(
             preview.Url,
             preview.Title,
@@ -852,7 +884,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             preview.Duration,
             preview.Channel,
             preview.IsLive,
-            preview.IsAudioOnly);
+            preview.IsAudioOnly,
+            preferredHeight);
         current.OnlineVideoHistory.Insert(0, newHistoryItem);
 
         bool backdropChanged = !string.Equals(current.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase);
@@ -1046,22 +1079,52 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             .FirstOrDefault(q => string.Equals(q.StreamUrl, resolved.StreamUrl, StringComparison.Ordinal))
             ?.CodecShort;
 
-        if (!string.IsNullOrWhiteSpace(codecShort))
+        return NormalizeCodecLabel(codecShort) ??
+               (string.IsNullOrWhiteSpace(resolved.FileExtension)
+                   ? null
+                   : resolved.FileExtension.Trim().TrimStart('.').ToUpperInvariant());
+    }
+
+    internal static (IReadOnlyList<PreviewQualityOption> Options, PreviewQualityOption? Selected) BuildPreviewQualityOptions(
+        OnlineVideoResolution resolved,
+        int preferredHeight)
+    {
+        if (resolved.IsAudioOnly || resolved.Qualities is not { Count: > 1 } qualities)
         {
-            return codecShort.Trim().ToLowerInvariant() switch
-            {
-                "av1" => "AV1",
-                "hevc" => "HEVC",
-                "vp9" => "VP9",
-                "h264" => "H.264",
-                _ => codecShort.Trim().ToUpperInvariant()
-            };
+            return ([], null);
         }
 
-        return string.IsNullOrWhiteSpace(resolved.FileExtension)
+        string? fallbackExt = string.IsNullOrWhiteSpace(resolved.FileExtension)
             ? null
             : resolved.FileExtension.Trim().TrimStart('.').ToUpperInvariant();
+
+        var ordered = qualities
+            .OrderBy(q => q.Height)
+            .Select(q => (
+                Quality: q,
+                Option: new PreviewQualityOption(
+                    q.Height,
+                    string.IsNullOrWhiteSpace(q.Label) ? BackdropCatalog.FormatOnlineVideoQualityLabel(q.Height) : q.Label,
+                    NormalizeCodecLabel(q.CodecShort) ?? fallbackExt)))
+            .ToList();
+
+        var selected = ordered.FirstOrDefault(x => string.Equals(x.Quality.StreamUrl, resolved.StreamUrl, StringComparison.Ordinal)).Option
+            ?? ordered.LastOrDefault(x => x.Option.Height <= preferredHeight).Option
+            ?? ordered[0].Option;
+
+        return (ordered.Select(x => x.Option).ToList(), selected);
     }
+
+    private static string? NormalizeCodecLabel(string? codecShort) =>
+        codecShort?.Trim().ToLowerInvariant() switch
+        {
+            "av1" => "AV1",
+            "hevc" => "HEVC",
+            "vp9" => "VP9",
+            "h264" => "H.264",
+            { Length: > 0 } other => other.ToUpperInvariant(),
+            _ => null
+        };
 
     private void LoadHistoryFromSettings()
     {

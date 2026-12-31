@@ -249,7 +249,7 @@ public class MediaControlOverlayTests
     }
 
     [Fact]
-    public void BackdropManager_SelectOnlineVideoQuality_NormalizesUpdatesAndGuardsMode()
+    public void BackdropManager_SelectOnlineVideoQuality_NormalizesSavesPerVideoAndGuardsMode()
     {
         WpfTestHost.RunSta(() =>
         {
@@ -257,7 +257,11 @@ public class MediaControlOverlayTests
             {
                 BackdropType = "OnlineVideo",
                 OnlineVideoUrl = "https://example.com/watch?v=1",
-                OnlineVideoMaxHeight = 1080
+                OnlineVideoMaxHeight = 1080,
+                OnlineVideoHistory =
+                [
+                    new OnlineVideoHistoryItem("https://example.com/watch?v=1", "Demo Video")
+                ]
             };
 
             var window = new Window();
@@ -268,14 +272,18 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             Assert.True(mgr.SelectOnlineVideoQuality(2160));
-            Assert.Equal(2160, settings.OnlineVideoMaxHeight);
+            Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+            Assert.Equal(2160, settings.OnlineVideoHistory[0].PreferredHeight);
+            Assert.Equal(2160, BackdropManager.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
 
             Assert.True(mgr.SelectOnlineVideoQuality(480));
             Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+            Assert.Equal(1080, settings.OnlineVideoHistory[0].PreferredHeight);
 
             settings.BackdropType = "Mica";
             Assert.False(mgr.SelectOnlineVideoQuality(1440));
-            Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+            Assert.Equal(1080, settings.OnlineVideoHistory[0].PreferredHeight);
+            Assert.Equal(1080, BackdropManager.GetEffectiveOnlineVideoHeight(settings, "https://example.com/other"));
         });
     }
 
@@ -524,7 +532,8 @@ public class MediaControlOverlayTests
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 Assert.False(qualityMenu.IsOpen);
                 Assert.False(overlay.IsInteracting);
-                Assert.Equal(1080, settings.OnlineVideoMaxHeight);
+                Assert.Equal(2160, settings.OnlineVideoMaxHeight);
+                Assert.Equal(1080, BackdropManager.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
             }
             finally
             {

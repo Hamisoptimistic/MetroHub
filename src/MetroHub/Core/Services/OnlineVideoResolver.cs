@@ -2662,14 +2662,15 @@ public sealed class OnlineVideoResolver
             var qualities = new List<ResolvedVideoQuality>(selectedTiers.Count);
             foreach (VideoCandidate c in selectedTiers)
             {
-                string label = BackdropCatalog.FormatOnlineVideoQualityLabel(c.Height);
+                int tierHeight = ResolveTierHeight(c);
+                string label = BackdropCatalog.FormatOnlineVideoQualityLabel(tierHeight);
                 string codecShort = FormatCodecShort(c.Vcodec);
                 bool requiresLiveProxy = isLive && IsLiveAdaptiveWebmCandidate(c);
                 bool tierUsesSplitAudio = requiresLiveProxy
                     ? effectiveAudioUrl is not null
                     : usesSplitAudio;
                 qualities.Add(new ResolvedVideoQuality(
-                    c.Height,
+                    tierHeight,
                     label,
                     c.Url,
                     tierUsesSplitAudio,
@@ -2941,40 +2942,45 @@ public sealed class OnlineVideoResolver
         return 0;
     }
 
+    private static int ResolveTierHeight(VideoCandidate c) =>
+        c.Width > 0 && c.Height > 0 ? Math.Min(c.Width, c.Height) : c.Height;
+
     private static List<VideoCandidate> SelectHeightTiers(List<VideoCandidate> candidates)
     {
         var bestByHeight = new Dictionary<int, VideoCandidate>();
         foreach (VideoCandidate c in candidates)
         {
-            if (c.Height is < 720 or > 2160)
+            int tierHeight = ResolveTierHeight(c);
+            if (tierHeight is < 720 or > 2160)
             {
                 continue;
             }
 
-            if (!bestByHeight.TryGetValue(c.Height, out VideoCandidate current) || IsBetterCandidate(c, current))
+            if (!bestByHeight.TryGetValue(tierHeight, out VideoCandidate current) || IsBetterCandidate(c, current))
             {
-                bestByHeight[c.Height] = c;
+                bestByHeight[tierHeight] = c;
             }
         }
 
         if (bestByHeight.Count > 0)
         {
             var tiers = new List<VideoCandidate>(bestByHeight.Values);
-            tiers.Sort(static (a, b) => b.Height.CompareTo(a.Height));
+            tiers.Sort(static (a, b) => ResolveTierHeight(b).CompareTo(ResolveTierHeight(a)));
             return tiers;
         }
 
         VideoCandidate? bestLow = null;
         foreach (VideoCandidate c in candidates)
         {
-            if (c.Height is <= 0 or >= 720)
+            int tierHeight = ResolveTierHeight(c);
+            if (tierHeight is <= 0 or >= 720)
             {
                 continue;
             }
 
             if (bestLow is null ||
-                c.Height > bestLow.Value.Height ||
-                (c.Height == bestLow.Value.Height && IsBetterCandidate(c, bestLow.Value)))
+                tierHeight > ResolveTierHeight(bestLow.Value) ||
+                (tierHeight == ResolveTierHeight(bestLow.Value) && IsBetterCandidate(c, bestLow.Value)))
             {
                 bestLow = c;
             }
@@ -3492,7 +3498,7 @@ public sealed class OnlineVideoResolver
 
             if (int.TryParse(heightSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int height) && height > 0)
             {
-                return height;
+                return Math.Min(width, height);
             }
         }
 
