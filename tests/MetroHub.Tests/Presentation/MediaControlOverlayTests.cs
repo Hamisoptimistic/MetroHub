@@ -24,6 +24,19 @@ public class MediaControlOverlayTests
         Assert.Equal(expected, actual);
     }
 
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=mKCieTImjvU", "https://www.youtube.com/")]
+    [InlineData("https://youtu.be/mKCieTImjvU", "https://www.youtube.com/")]
+    [InlineData("https://www.twitch.tv/shroud", "https://www.twitch.tv/")]
+    [InlineData("https://api.soundcloud.com/tracks/498963372", "https://soundcloud.com/")]
+    [InlineData("https://www.bilibili.com/video/BV1xx411c7mD", "https://www.bilibili.com/")]
+    [InlineData(@"C:\Videos\local.mp4", null)]
+    [InlineData("", null)]
+    public void ResolveFaviconRootUrl_NormalizesSupportedSources(string url, string? expected)
+    {
+        Assert.Equal(expected, MediaControlOverlayControl.ResolveFaviconRootUrl(url));
+    }
+
     [Fact]
     public void ResolveAdjacentHistoryUrl_ReturnsNullWhenHistoryHasFewerThanTwoItems()
     {

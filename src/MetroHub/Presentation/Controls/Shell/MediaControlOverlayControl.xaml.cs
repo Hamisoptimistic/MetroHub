@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -8,6 +10,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
@@ -53,6 +56,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private Storyboard? _liveWaveStoryboard;
     private IReadOnlyList<ResolvedVideoQuality> _renderedQualities = [];
     private int _renderedActiveQualityHeight;
+    private readonly Dictionary<string, Task<BitmapImage?>> _faviconTasks = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action? InteractionCompleted;
 
@@ -198,6 +202,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         SetActive(false);
         ClearQualityMenu();
         ClearMenuItems(HistoryMenu, OnHistoryOptionClick);
+        _faviconTasks.Clear();
 
         if (_backdropManager != null)
         {
@@ -581,6 +586,19 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         }
     }
 
+    internal static string? ResolveFaviconRootUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            return null;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            return null;
+        if (OnlineVideoResolver.IsSoundCloudSource(null, uri.Host))
+            return "https://soundcloud.com/";
+        if (string.Equals(uri.Host, "youtu.be", StringComparison.OrdinalIgnoreCase))
+            return "https://www.youtube.com/";
+        return uri.GetLeftPart(UriPartial.Authority) + "/";
+    }
+
     private void RebuildHistoryMenu()
     {
         ClearMenuItems(HistoryMenu, OnHistoryOptionClick);
@@ -603,6 +621,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
             var item = new MenuItem
             {
+                Icon = CreateHistorySourceIcon(url),
                 Header = new TextBlock
                 {
                     Text = title,
@@ -617,6 +636,49 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             HistoryMenu.Items.Add(item);
         }
     }
+
+    private Image? CreateHistorySourceIcon(string url)
+    {
+        if (ResolveFaviconRootUrl(url) is not string rootUrl) return null;
+
+        var icon = new Image { Width = 16, Height = 16, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+
+        if (!_faviconTasks.TryGetValue(rootUrl, out Task<BitmapImage?>? task))
+            _faviconTasks[rootUrl] = task = LoadHistoryFaviconAsync(rootUrl);
+
+        if (task.IsCompletedSuccessfully) icon.Source = task.Result;
+        else _ = AssignIconWhenReadyAsync(icon, task);
+        return icon;
+    }
+
+    private async Task AssignIconWhenReadyAsync(Image icon, Task<BitmapImage?> task)
+    {
+        BitmapImage? bmp = await task;
+        if (!_isDisposed && bmp is not null) icon.Source = bmp;
+    }
+
+    private static Task<BitmapImage?> LoadHistoryFaviconAsync(string rootUrl) => Task.Run(async () =>
+    {
+        try
+        {
+            string? path = WebFaviconService.GetCachedIconPath(rootUrl);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                path = (await WebFaviconService.GetFaviconPathAsync(rootUrl).ConfigureAwait(false)).IconPath;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.StreamSource = fs;
+            bmp.DecodePixelWidth = 32;
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex) { Safe.Ignore(ex, "MediaControlOverlayControl.LoadHistoryFavicon"); return null; }
+    });
 
     private void SyncQualityControls(
         bool isVideoActive,
