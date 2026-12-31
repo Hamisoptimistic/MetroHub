@@ -353,7 +353,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ClearSearchResults();
         }
 
-        if (_suppressSuggestions || SearchSource is not (OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic or OnlineVideoSearchSource.SoundCloud))
+        if (_suppressSuggestions || SearchSource == OnlineVideoSearchSource.Bandcamp)
         {
             return;
         }

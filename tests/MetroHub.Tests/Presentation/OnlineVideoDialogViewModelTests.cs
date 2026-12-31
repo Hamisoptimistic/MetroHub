@@ -1282,14 +1282,14 @@ public class OnlineVideoDialogViewModelTests
             Assert.True(vm.IsYouTubeSource);
             Assert.Equal("Search YouTube, or paste a link from Twitch, Kick, Bilibili, Rumble, SoundCloud, Bandcamp…", vm.SearchPlaceholder);
 
-            // Switch to Kick: placeholder changes, autocomplete is skipped, and no auto-search runs.
+            // Switch to Kick: placeholder changes, autocomplete runs, and no auto-search runs.
             vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
             Assert.True(vm.IsKickSource);
             Assert.Equal("Find a Kick streamer, or paste any link...", vm.SearchPlaceholder);
             int suggestBefore = suggestCalls;
             vm.InputUrl = "xqc";
             await Task.Delay(30);
-            Assert.Equal(suggestBefore, suggestCalls);
+            Assert.Equal(suggestBefore + 1, suggestCalls);
             Assert.Empty(searchedSources);
 
             // VODs appear immediately while live check is still in flight; then LIVE pins at index 0.

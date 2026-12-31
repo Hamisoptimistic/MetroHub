@@ -1641,6 +1641,43 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void ParseTwitchAndKickSuggestions_CleanDedupeCapAndRejectInvalid()
+    {
+        const string twitchJson = """
+            {
+              "data": {
+                "searchSuggestions": {
+                  "edges": [
+                    { "node": { "text": "shroud" } },
+                    { "node": { "text": "  SHROUD " } },
+                    { "node": { "text": "imnot_shroud" } },
+                    { "node": null }
+                  ]
+                }
+              }
+            }
+            """;
+
+        Assert.Equal(["shroud", "imnot_shroud"], OnlineVideoResolver.ParseTwitchSuggestionsJson(twitchJson, maxResults: 6));
+        Assert.Empty(OnlineVideoResolver.ParseTwitchSuggestionsJson("not json"));
+
+        const string kickJson = """
+            {
+              "channels": [
+                { "slug": "xqc" },
+                { "slug": "  XQC " },
+                { "slug": "xqcisoffline" },
+                { "slug": "xqc247" },
+                null
+              ]
+            }
+            """;
+
+        Assert.Equal(["xqc", "xqcisoffline", "xqc247"], OnlineVideoResolver.ParseKickSuggestionsJson(kickJson, maxResults: 6));
+        Assert.Empty(OnlineVideoResolver.ParseKickSuggestionsJson("{}"));
+    }
+
+    [Fact]
     public void BuildSearchStartInfo_And_ParseSearchResultLine_SupportTwitchAndKick()
     {
         Assert.Equal("shroud", OnlineVideoResolver.NormalizeChannelName("  @shroud  "));

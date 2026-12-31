@@ -416,12 +416,16 @@ public sealed class OnlineVideoResolver
     private static string? _soundCloudClientId;
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
 
+    private const string TwitchWebClientId = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+    private const string TwitchSuggestQuery = "query SearchSuggestions($queryFragment: String!) { searchSuggestions(queryFragment: $queryFragment) { edges { node { text } } } }";
+    private const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+
     public static async Task<IReadOnlyList<string>> GetSuggestionsAsync(
         string? query,
         OnlineVideoSearchSource source,
         CancellationToken ct = default)
     {
-        if (source is not (OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic or OnlineVideoSearchSource.SoundCloud))
+        if (source == OnlineVideoSearchSource.Bandcamp)
         {
             return [];
         }
@@ -438,13 +442,8 @@ public sealed class OnlineVideoResolver
             {
                 case OnlineVideoSearchSource.YouTube:
                 {
-                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    timeoutCts.CancelAfter(SuggestTimeout);
-                    string url = $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={Uri.EscapeDataString(sanitized)}";
-                    using HttpResponseMessage response = await HttpHelper.Client.GetAsync(url, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
-                    return response.IsSuccessStatusCode
-                        ? ParseSuggestionsJson(await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false), MaxSuggestions)
-                        : [];
+                    using var request = new HttpRequestMessage(HttpMethod.Get, $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={Uri.EscapeDataString(sanitized)}");
+                    return ParseSuggestionsJson(await SendSuggestRequestAsync(request, ct).ConfigureAwait(false), MaxSuggestions);
                 }
                 case OnlineVideoSearchSource.YouTubeMusic:
                 {
@@ -468,6 +467,35 @@ public sealed class OnlineVideoResolver
                         ct).ConfigureAwait(false);
                     return ParseSoundCloudSuggestionsJson(json, MaxSuggestions);
                 }
+                case OnlineVideoSearchSource.Twitch:
+                {
+                    using var ms = new MemoryStream();
+                    using (var writer = new Utf8JsonWriter(ms))
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("operationName", "SearchSuggestions");
+                        writer.WriteStartObject("variables");
+                        writer.WriteString("queryFragment", sanitized);
+                        writer.WriteEndObject();
+                        writer.WriteString("query", TwitchSuggestQuery);
+                        writer.WriteEndObject();
+                    }
+                    using var request = new HttpRequestMessage(HttpMethod.Post, "https://gql.twitch.tv/gql")
+                    {
+                        Content = new ByteArrayContent(ms.ToArray())
+                    };
+                    request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                    request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
+                    request.Headers.TryAddWithoutValidation("Client-ID", TwitchWebClientId);
+                    return ParseTwitchSuggestionsJson(await SendSuggestRequestAsync(request, ct).ConfigureAwait(false), MaxSuggestions);
+                }
+                case OnlineVideoSearchSource.Kick:
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, $"https://kick.com/api/search?searched_word={Uri.EscapeDataString(sanitized)}");
+                    request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
+                    request.Headers.TryAddWithoutValidation("Accept", "application/json");
+                    return ParseKickSuggestionsJson(await SendSuggestRequestAsync(request, ct).ConfigureAwait(false), MaxSuggestions);
+                }
                 default:
                     return [];
             }
@@ -483,49 +511,83 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    internal static IReadOnlyList<string> ParseSuggestionsJson(string? json, int maxResults = MaxSuggestions)
+    private static async Task<string?> SendSuggestRequestAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0)
-        {
-            return [];
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        using (doc)
-        {
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 2 || root[1].ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var results = new List<string>(Math.Min(maxResults, root[1].GetArrayLength()));
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (JsonElement el in root[1].EnumerateArray())
-            {
-                if (results.Count >= maxResults)
-                {
-                    break;
-                }
-
-                if (el.ValueKind == JsonValueKind.String) AddSuggestion(results, seen, el.GetString(), maxResults);
-                if (results.Count >= maxResults) break;
-            }
-
-            return results;
-        }
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SuggestTimeout);
+        using HttpResponseMessage response = await HttpHelper.Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false)
+            : null;
     }
 
-    internal static IReadOnlyList<string> ParseYouTubeMusicSuggestionsJson(string? json, int maxResults = MaxSuggestions)
+    internal static IReadOnlyList<string> ParseSuggestionsJson(string? json, int maxResults = MaxSuggestions) =>
+        ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
+        {
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 2 || root[1].ValueKind != JsonValueKind.Array) return;
+            foreach (JsonElement el in root[1].EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.String) AddSuggestion(results, seen, el.GetString(), max);
+                if (results.Count >= max) break;
+            }
+        });
+
+    internal static IReadOnlyList<string> ParseYouTubeMusicSuggestionsJson(string? json, int maxResults = MaxSuggestions) =>
+        ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
+        {
+            foreach (JsonElement r in EnumeratePropertyObjects(root, "searchSuggestionRenderer"))
+            {
+                if (r.TryGetProperty("suggestion", out JsonElement s)) AddSuggestion(results, seen, GetInnerTubeText(s), max);
+                if (results.Count >= max) break;
+            }
+        });
+
+    internal static IReadOnlyList<string> ParseSoundCloudSuggestionsJson(string? json, int maxResults = MaxSuggestions) =>
+        ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
+        {
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("collection", out JsonElement col) || col.ValueKind != JsonValueKind.Array) return;
+            foreach (JsonElement item in col.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object) AddSuggestion(results, seen, GetJsonString(item, "output") ?? GetJsonString(item, "query"), max);
+                if (results.Count >= max) break;
+            }
+        });
+
+    internal static IReadOnlyList<string> ParseTwitchSuggestionsJson(string? json, int maxResults = MaxSuggestions) =>
+        ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
+        {
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object ||
+                !data.TryGetProperty("searchSuggestions", out JsonElement ss) || ss.ValueKind != JsonValueKind.Object ||
+                !ss.TryGetProperty("edges", out JsonElement edges) || edges.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+            foreach (JsonElement edge in edges.EnumerateArray())
+            {
+                if (edge.ValueKind == JsonValueKind.Object && edge.TryGetProperty("node", out JsonElement node) && node.ValueKind == JsonValueKind.Object)
+                {
+                    AddSuggestion(results, seen, GetJsonString(node, "text"), max);
+                }
+                if (results.Count >= max) break;
+            }
+        });
+
+    internal static IReadOnlyList<string> ParseKickSuggestionsJson(string? json, int maxResults = MaxSuggestions) =>
+        ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
+        {
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("channels", out JsonElement channels) || channels.ValueKind != JsonValueKind.Array) return;
+            foreach (JsonElement ch in channels.EnumerateArray())
+            {
+                if (ch.ValueKind == JsonValueKind.Object) AddSuggestion(results, seen, GetJsonString(ch, "slug"), max);
+                if (results.Count >= max) break;
+            }
+        });
+
+    private static List<string> ParseSuggestionsCore(
+        string? json,
+        int maxResults,
+        Action<JsonElement, List<string>, HashSet<string>, int> fill)
     {
         if (string.IsNullOrWhiteSpace(json) || maxResults <= 0) return [];
         JsonDocument doc;
@@ -536,38 +598,7 @@ public sealed class OnlineVideoResolver
         {
             var results = new List<string>(maxResults);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (JsonElement r in EnumeratePropertyObjects(doc.RootElement, "searchSuggestionRenderer"))
-            {
-                if (r.TryGetProperty("suggestion", out JsonElement s)) AddSuggestion(results, seen, GetInnerTubeText(s), maxResults);
-                if (results.Count >= maxResults) break;
-            }
-            return results;
-        }
-    }
-
-    internal static IReadOnlyList<string> ParseSoundCloudSuggestionsJson(string? json, int maxResults = MaxSuggestions)
-    {
-        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0) return [];
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(json); }
-        catch (JsonException) { return []; }
-
-        using (doc)
-        {
-            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("collection", out JsonElement col) ||
-                col.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var results = new List<string>(Math.Min(maxResults, col.GetArrayLength()));
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (JsonElement item in col.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.Object) AddSuggestion(results, seen, GetJsonString(item, "output") ?? GetJsonString(item, "query"), maxResults);
-                if (results.Count >= maxResults) break;
-            }
+            fill(doc.RootElement, results, seen, maxResults);
             return results;
         }
     }
@@ -1029,7 +1060,7 @@ public sealed class OnlineVideoResolver
 
             string url = $"https://api-v2.soundcloud.com/{pathAndQuery}&client_id={Uri.EscapeDataString(clientId)}";
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+            request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
 
             using HttpResponseMessage response = await HttpHelper.Client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -1080,7 +1111,7 @@ public sealed class OnlineVideoResolver
             Content = new ByteArrayContent(ms.ToArray())
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+        request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
 
         using HttpResponseMessage response = await HttpHelper.Client
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -1134,7 +1165,7 @@ public sealed class OnlineVideoResolver
             Content = new ByteArrayContent(ms.ToArray())
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+        request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
         request.Headers.Referrer = new Uri($"https://{host}/");
         request.Headers.TryAddWithoutValidation("Origin", $"https://{host}");
 
@@ -1648,7 +1679,7 @@ public sealed class OnlineVideoResolver
         try
         {
             using var pageReq = new HttpRequestMessage(HttpMethod.Get, "https://soundcloud.com");
-            pageReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+            pageReq.Headers.UserAgent.ParseAdd(DefaultUserAgent);
             using HttpResponseMessage pageResp = await HttpHelper.Client.SendAsync(pageReq, timeoutCts.Token).ConfigureAwait(false);
             if (!pageResp.IsSuccessStatusCode) return null;
 
