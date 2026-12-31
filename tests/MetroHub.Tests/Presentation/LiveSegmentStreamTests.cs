@@ -72,6 +72,23 @@ public class LiveSegmentStreamTests
     }
 
     [Fact]
+    public async Task SeekPastLiveEdge_DoesNotPruneBufferedChunks()
+    {
+        using var stream = new LiveSegmentStream("video/webm", maxBufferBytes: 64 * 1024, backCapBytes: 0, headPinBytes: 16);
+        byte[] data = new byte[1024];
+        for (int i = 0; i < data.Length; i++) data[i] = (byte)(i % 251);
+
+        await stream.AppendAsync(data, CancellationToken.None);
+
+        // Probe seek far past live edge must not wipe unread buffered data.
+        stream.Seek((ulong)(LiveSegmentStream.VirtualLiveSize - 64));
+        Assert.Empty(await ReadExactAsync(stream, 64).WaitAsync(TimeSpan.FromSeconds(1)));
+
+        stream.Seek(0);
+        Assert.Equal(data, await ReadExactAsync(stream, data.Length));
+    }
+
+    [Fact]
     public async Task AppendAsync_AppliesBackpressureUntilReaderConsumes()
     {
         using var stream = new LiveSegmentStream("video/webm", maxBufferBytes: 64 * 1024, backCapBytes: 0, headPinBytes: 16);

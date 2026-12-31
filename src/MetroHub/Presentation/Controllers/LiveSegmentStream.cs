@@ -374,6 +374,7 @@ internal sealed class LiveSegmentStream : IRandomAccessStream
 
     private bool PruneLocked()
     {
+        if (_position > _written) return false;
         bool pruned = false;
         long keepFrom = Math.Max(0, _position - _backCapBytes);
         while (_chunks.Count > 0 && _chunks[0].End <= keepFrom)
