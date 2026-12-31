@@ -257,6 +257,18 @@
                                              DragStarted="OnVolumeDragStarted"
                                              DragCompleted="OnVolumeDragCompleted"
                                              ValueChanged="OnVolumeValueChanged" />
+
+                <Button x:Name="ShuffleButton"
+                        Style="{StaticResource WidgetMicroButtonStyle}"
+                        Width="30"
+                        Margin="6,0,0,0"
+                        ToolTip="Shuffle"
+                        AutomationProperties.Name="Shuffle"
+                        Click="OnShuffleClick">
+                    <TextBlock x:Name="ShuffleIcon"
+                               Text="&#xE8B1;"
+                               Style="{StaticResource OverlayGlyphStyle}" />
+                </Button>
             </StackPanel>
 
             <!-- 4. Divider + Quality Pill + Open Online Video Dialog -->

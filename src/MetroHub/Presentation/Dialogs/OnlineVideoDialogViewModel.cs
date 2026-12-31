@@ -319,6 +319,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             OnPropertyChanged(nameof(ShowGridHeading));
             OnPropertyChanged(nameof(ShowEmptyState));
         };
+        if (Enum.TryParse(_settingsService.Current.OnlineVideoSearchSource, ignoreCase: true, out OnlineVideoSearchSource savedSource) &&
+            Enum.IsDefined(savedSource))
+        {
+            _searchSource = savedSource;
+        }
         LoadHistoryFromSettings();
     }
 
@@ -335,6 +340,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         IsSourceMenuOpen = false;
         SearchSource = source;
+        _settingsService.Current.OnlineVideoSearchSource = source.ToString();
+        _settingsService.Save();
     }
 
     partial void OnInputUrlChanged(string value)

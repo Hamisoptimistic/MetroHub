@@ -88,7 +88,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
     private double _parallaxRatio;
     private bool _isActive;
     private bool _isAudioOnly;
+    private bool _usesNativeLoop;
     private bool _usesManualLoop;
+    private bool _loopSuppressed;
+    public Func<bool>? MediaEndedOverride { get; set; }
     private bool _isPausedByHost;
     private bool _isMuted;
     private double _volume = 1.0;
@@ -176,10 +179,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
             EnsureInitialized();
             EnsureOwnerHook();
             bool useNativeLoop = ShouldUseNativeLooping(path, isLive, isAudioOnly);
+            _usesNativeLoop = useNativeLoop;
             _usesManualLoop = !isLive && !useNativeLoop;
             if (_mediaPlayer != null)
             {
-                _mediaPlayer.IsLoopingEnabled = useNativeLoop;
+                _mediaPlayer.IsLoopingEnabled = useNativeLoop && !_loopSuppressed;
             }
 
             LastPlaybackPosition = TimeSpan.Zero;
@@ -1230,13 +1234,32 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         }).FireAndForget("CompositionVideoBackdropHost.OnPositionChanged");
     }
 
+    public void SetLoopSuppressed(bool suppressed)
+    {
+        _loopSuppressed = suppressed;
+        if (_mediaPlayer != null && _isActive)
+        {
+            _mediaPlayer.IsLoopingEnabled = _usesNativeLoop && !suppressed;
+        }
+    }
+
     private void OnMediaPlayerEnded(MediaPlayer sender, object args)
     {
         int gen = _loadGeneration;
         _ownerWindow.Dispatcher.InvokeAsync(() =>
         {
-            if (_isDisposed || !_isActive || gen != _loadGeneration || !_usesManualLoop ||
+            if (_isDisposed || !_isActive || gen != _loadGeneration ||
                 _isPausedByHost || _isPausedByAudioGate || _mediaPlayer == null)
+            {
+                return;
+            }
+
+            if (_loopSuppressed && MediaEndedOverride?.Invoke() == true)
+            {
+                return;
+            }
+
+            if (!_usesManualLoop && !(_loopSuppressed && _usesNativeLoop))
             {
                 return;
             }

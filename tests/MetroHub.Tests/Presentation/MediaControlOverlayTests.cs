@@ -836,4 +836,70 @@ public class MediaControlOverlayTests
             }
         });
     }
+
+    [Fact]
+    public void PickRandomHistoryUrl_ExcludesCurrentAndRequiresTwoItems()
+    {
+        var single = new List<OnlineVideoHistoryItem> { new("https://a", "A") };
+        Assert.Null(OnlineMediaEngine.PickRandomHistoryUrl(single, "https://a", new Random(0)));
+
+        var items = new List<OnlineVideoHistoryItem>
+        {
+            new("https://a", "A"),
+            new("https://b", "B"),
+            new("https://c", "C")
+        };
+
+        var rng = new Random(42);
+        for (int i = 0; i < 20; i++)
+        {
+            string? picked = OnlineMediaEngine.PickRandomHistoryUrl(items, "https://b", rng);
+            Assert.NotNull(picked);
+            Assert.NotEqual("https://b", picked);
+        }
+    }
+
+    [Fact]
+    public void MediaControlOverlayControl_ShuffleToggle_SwitchesOnMediaEndedWithoutChangingCurrent()
+    {
+        WpfTestHost.RunSta(() =>
+        {
+            var settings = new AppSettings
+            {
+                BackdropType = "OnlineVideo",
+                OnlineVideoUrl = "https://a",
+                OnlineVideoHistory =
+                [
+                    new OnlineVideoHistoryItem("https://a", "A"),
+                    new OnlineVideoHistoryItem("https://b", "B")
+                ]
+            };
+
+            var window = new Window();
+            using var mgr = new BackdropManager(
+                window,
+                () => settings,
+                null, null, null, null, null, null, null, null,
+                (_, _) => { });
+
+            using var overlay = new MediaControlOverlayControl();
+            overlay.Attach(mgr.MediaEngine, () => settings, () => { });
+
+            var shuffleButton = Assert.IsType<Button>(overlay.FindName("ShuffleButton"));
+            Assert.True(shuffleButton.IsEnabled);
+            Assert.False(mgr.MediaEngine.IsShuffleEnabled);
+            Assert.False(mgr.MediaEngine.HandleMediaEnded());
+
+            mgr.MediaEngine.ToggleShuffle();
+            Assert.True(mgr.MediaEngine.IsShuffleEnabled);
+            // Turning shuffle on must keep current track playing.
+            Assert.Equal("https://a", settings.OnlineVideoUrl);
+
+            // MediaEnded advances to another item from recent history.
+            Assert.True(mgr.MediaEngine.HandleMediaEnded());
+            Assert.Equal("https://b", settings.OnlineVideoUrl);
+
+            window.Close();
+        });
+    }
 }

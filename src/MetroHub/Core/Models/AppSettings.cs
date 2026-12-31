@@ -17,6 +17,7 @@ public sealed class AppSettings
     public string? SlideshowCurrentPath { get; set; }
     public DateTime? SlideshowLastChangedUtc { get; set; }
     public string? OnlineVideoUrl { get; set; }
+    public string? OnlineVideoSearchSource { get; set; }
     public int OnlineVideoMaxHeight { get; set; } = 1080;
     public double OnlineVideoVolume { get; set; } = 1.0;
     public bool ShowMediaControlOverlay { get; set; } = true;

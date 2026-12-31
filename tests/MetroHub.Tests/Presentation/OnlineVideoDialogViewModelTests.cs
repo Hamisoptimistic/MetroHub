@@ -1320,6 +1320,33 @@ public class OnlineVideoDialogViewModelTests
         finally
         {
             current.OnlineVideoHistory = originalHistory;
+            current.OnlineVideoSearchSource = null;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void SearchSource_PersistsLastSelectionAndFallsBackToYouTube()
+    {
+        var current = SettingsService.Instance.Current;
+        string? original = current.OnlineVideoSearchSource;
+        try
+        {
+            current.OnlineVideoSearchSource = "NotASource";
+            using (var fallbackVm = new OnlineVideoDialogViewModel(SettingsService.Instance))
+            {
+                Assert.True(fallbackVm.IsYouTubeSource);
+                fallbackVm.SelectSearchSource(OnlineVideoSearchSource.YouTubeMusic);
+            }
+
+            Assert.Equal("YouTubeMusic", current.OnlineVideoSearchSource);
+            using var reopenedVm = new OnlineVideoDialogViewModel(SettingsService.Instance);
+            Assert.True(reopenedVm.IsYouTubeMusicSource);
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = original;
+            SettingsService.Instance.Save();
         }
     }
 
@@ -1434,6 +1461,8 @@ public class OnlineVideoDialogViewModelTests
         finally
         {
             current.OnlineVideoHistory = originalHistory;
+            current.OnlineVideoSearchSource = null;
+            SettingsService.Instance.Save();
         }
     }
 

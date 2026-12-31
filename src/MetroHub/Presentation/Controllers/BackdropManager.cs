@@ -141,6 +141,7 @@ public sealed class BackdropManager : IDisposable
                 resolved.AudioFileExtension,
                 resolved.RequiresLiveSegmentProxy));
 
+        _mediaEngine.ShuffleChanged += OnShuffleChanged;
         SettingsService.Instance.SettingChanged += OnSettingChanged;
         _window.IsVisibleChanged += OnWindowIsVisibleChanged;
         WinInetVideoCacheCleaner.ScheduleStartupSweep();
@@ -1035,6 +1036,10 @@ public sealed class BackdropManager : IDisposable
             {
                 VideoWallpaperLog.Error(ex, "BackdropManager.UpdateWallpaperDisplayAsync", "Backdrop", "Failed", $"g{currentGen}  backdrop={backdropType}");
                 OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, SaveSettingsFromBackground);
+                if (!string.IsNullOrWhiteSpace(settings.OnlineVideoUrl) && _mediaEngine.TrySkipDeadShuffleLink())
+                {
+                    return;
+                }
             }
             else if (DailyWallpaperService.IsVideoWallpaper(settings.CustomWallpaperPath))
             {
@@ -1607,7 +1612,11 @@ public sealed class BackdropManager : IDisposable
 
         if (_compositionVideoHost == null)
         {
-            _compositionVideoHost = new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed);
+            _compositionVideoHost = new CompositionVideoBackdropHost(_window, OnCompositionVideoFailed)
+            {
+                MediaEndedOverride = _mediaEngine.HandleMediaEnded
+            };
+            _compositionVideoHost.SetLoopSuppressed(_mediaEngine.IsShuffleEnabled);
             _compositionVideoHost.VideoOpened += OnCompositionVideoOpened;
             _compositionVideoHost.BufferingStateChanged += OnCompositionVideoBufferingChanged;
         }
@@ -1921,8 +1930,11 @@ public sealed class BackdropManager : IDisposable
         }
     }
 
+    private void OnShuffleChanged(bool enabled) => _compositionVideoHost?.SetLoopSuppressed(enabled);
+
     private void OnCompositionVideoOpened()
     {
+        _mediaEngine.ResetShuffleSkipCount();
         _mediaEngine.ApplyPendingRestore();
         _mediaEngine.NotifyVideoOpened();
         if (_compositionVideoHost is { } host)
@@ -2285,6 +2297,10 @@ public sealed class BackdropManager : IDisposable
                     OnlineVideoResolver.Instance.PreferVisionOsFallback(activeUrl);
                     OnlineVideoResolver.Instance.Invalidate(activeUrl);
                 }
+                if (_mediaEngine.TrySkipDeadShuffleLink())
+                {
+                    return;
+                }
                 VideoWallpaperLog.Warn("Playback", "Retry", $"skipped (cooldown/already retried)  url={VideoWallpaperLog.SummarizeUrl(settings.OnlineVideoUrl)}");
                 _toastAction("Couldn't play this online video. Try again later.", true);
             }
@@ -2301,6 +2317,7 @@ public sealed class BackdropManager : IDisposable
     public void Dispose()
     {
         _isDisposed = true;
+        _mediaEngine.ShuffleChanged -= OnShuffleChanged;
         SettingsService.Instance.SettingChanged -= OnSettingChanged;
         _window.IsVisibleChanged -= OnWindowIsVisibleChanged;
         _slideshowTimer?.Stop();

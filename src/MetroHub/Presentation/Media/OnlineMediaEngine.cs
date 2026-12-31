@@ -28,7 +28,8 @@ public readonly record struct OnlineVideoPlaybackState(
     int ActiveQualityHeight,
     bool IsBuffering = false,
     bool IsBehindLive = false,
-    bool IsAudioOnly = false)
+    bool IsAudioOnly = false,
+    bool IsShuffleEnabled = false)
 {
     public OnlineVideoPlaybackState(
         bool isActive,
@@ -41,7 +42,7 @@ public readonly record struct OnlineVideoPlaybackState(
         bool isLive,
         bool canGoPrevious,
         bool canGoNext)
-        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0, false, false, false)
+        : this(isActive, isPaused, isMuted, volume, position, duration, canSeek, isLive, canGoPrevious, canGoNext, [], 0, false, false, false, false)
     {
     }
 }
@@ -130,8 +131,11 @@ public sealed class OnlineMediaEngine : IDisposable
     private TimeSpan? _pendingRestorePosition;
     private bool _pendingRestorePaused;
     private PendingVideoLogEntry? _pendingVideoLog;
+    private bool _isShuffleEnabled;
+    private int _shuffleSkipCount;
 
     public bool IsMuted => _isMuted;
+    public bool IsShuffleEnabled => _isShuffleEnabled;
     public bool IsPaused => _isPaused;
     public bool IsPausedByUser => _isPausedByUser;
     public double Volume => _volume;
@@ -153,6 +157,7 @@ public sealed class OnlineMediaEngine : IDisposable
     internal bool PendingRestorePaused => _pendingRestorePaused;
 
     public event Action? StateChanged;
+    public event Action<bool>? ShuffleChanged;
 
     internal OnlineMediaEngine(
         Dispatcher dispatcher,
@@ -280,10 +285,32 @@ public sealed class OnlineMediaEngine : IDisposable
         StateChanged?.Invoke();
     }
 
+    public void ToggleShuffle()
+    {
+        _isShuffleEnabled = !_isShuffleEnabled;
+        _shuffleSkipCount = 0;
+        ShuffleChanged?.Invoke(_isShuffleEnabled);
+        StateChanged?.Invoke();
+    }
+
+    public bool HandleMediaEnded() => _isShuffleEnabled && !_isLive && StepHistory(1);
+
+    internal bool TrySkipDeadShuffleLink()
+    {
+        if (!_isShuffleEnabled || _shuffleSkipCount >= 2) return false;
+        _shuffleSkipCount++;
+        return StepHistory(1);
+    }
+
+    internal void ResetShuffleSkipCount() => _shuffleSkipCount = 0;
+
     public bool StepHistory(int delta)
     {
         var settings = _settingsProvider();
-        if (ResolveAdjacentHistoryUrl(settings.OnlineVideoHistory, settings.OnlineVideoUrl, delta) is not string nextUrl)
+        string? nextUrl = _isShuffleEnabled
+            ? PickRandomHistoryUrl(settings.OnlineVideoHistory, settings.OnlineVideoUrl, Random.Shared)
+            : ResolveAdjacentHistoryUrl(settings.OnlineVideoHistory, settings.OnlineVideoUrl, delta);
+        if (nextUrl is null)
         {
             return false;
         }
@@ -389,7 +416,8 @@ public sealed class OnlineMediaEngine : IDisposable
             _activeQualityHeight,
             isBuffering,
             isLive && (_isLiveBehind || _isPausedByUser),
-            _isAudioOnly);
+            _isAudioOnly,
+            _isShuffleEnabled);
     }
 
     public OnlineVideoInfo GetVideoInfo()
@@ -882,6 +910,7 @@ public sealed class OnlineMediaEngine : IDisposable
         _audioSync = null;
         DisposeActiveProxyLeases();
         StateChanged = null;
+        ShuffleChanged = null;
     }
 
     internal static int FindHistoryItemIndex(IReadOnlyList<OnlineVideoHistoryItem>? history, string? url)
@@ -928,6 +957,20 @@ public sealed class OnlineMediaEngine : IDisposable
         int nextIndex = ((baseIndex + delta) % history.Count + history.Count) % history.Count;
         string? nextUrl = history[nextIndex].Url?.Trim();
         return string.IsNullOrWhiteSpace(nextUrl) ? null : nextUrl;
+    }
+
+    internal static string? PickRandomHistoryUrl(
+        IReadOnlyList<OnlineVideoHistoryItem>? history,
+        string? currentUrl,
+        Random rng)
+    {
+        if (history is null || history.Count <= 1) return null;
+        string trimmedCurrent = currentUrl?.Trim() ?? string.Empty;
+        var candidates = history
+            .Select(h => h.Url?.Trim())
+            .Where(u => !string.IsNullOrWhiteSpace(u) && !string.Equals(u, trimmedCurrent, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return candidates.Count == 0 ? null : candidates[rng.Next(candidates.Count)];
     }
 
     internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)

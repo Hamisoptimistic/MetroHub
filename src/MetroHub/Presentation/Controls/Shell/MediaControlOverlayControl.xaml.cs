@@ -314,6 +314,18 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             }
 
             SyncQualityControls(state.IsActive, state.AvailableQualities, state.ActiveQualityHeight);
+            ShuffleButton.IsEnabled = state.CanGoNext;
+            string shuffleLabel = state.IsShuffleEnabled ? "Shuffle: On" : "Shuffle: Off";
+            ShuffleButton.ToolTip = shuffleLabel;
+            AutomationProperties.SetName(ShuffleButton, shuffleLabel);
+            if (state.IsShuffleEnabled && state.CanGoNext)
+            {
+                ShuffleIcon.SetResourceReference(TextBlock.ForegroundProperty, "SystemAccentColorPrimaryBrush");
+            }
+            else
+            {
+                ShuffleIcon.ClearValue(TextBlock.ForegroundProperty);
+            }
             HistoryButton.IsEnabled = IsControlEnabled() &&
                                       _settingsProvider?.Invoke().OnlineVideoHistory is { Count: > 0 };
             InfoButton.IsEnabled = IsControlEnabled() && state.IsActive;
@@ -333,6 +345,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         if (IsControlEnabled())
         {
             _mediaEngine?.JumpToLive();
+        }
+    }
+
+    private void OnShuffleClick(object sender, RoutedEventArgs e)
+    {
+        if (IsControlEnabled())
+        {
+            _mediaEngine?.ToggleShuffle();
         }
     }
 
