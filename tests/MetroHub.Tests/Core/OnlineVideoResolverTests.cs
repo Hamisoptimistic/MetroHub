@@ -1857,31 +1857,107 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
-    public void YouTubeMusic_SearchArgsAndFlatLineAndForceAudioOnly_Work()
+    public void YouTubeMusic_InnerTubeSearchAndArtworkAndForceAudioOnly_Work()
     {
-        System.Diagnostics.ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo(
-            "wild blue john mayer",
-            fetchCount: 40,
-            streamJsonLines: true,
-            source: OnlineVideoSearchSource.YouTubeMusic);
-        Assert.Contains("https://music.youtube.com/search?q=wild%20blue%20john%20mayer#songs", psi.ArgumentList);
-        Assert.Contains("--playlist-end", psi.ArgumentList);
-        Assert.Contains("40", psi.ArgumentList);
+        string searchJson = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "items": [
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "Q0TEUMPIhk8" },
+                        "flexColumns": [
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Paradise" }] } } },
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                            { "text": "Coldplay" },
+                            { "text": " & " },
+                            { "text": "Rihanna" },
+                            { "text": " • " },
+                            { "text": "Mylo Xyloto" },
+                            { "text": " • " },
+                            { "text": "4:39" }
+                          ] } } },
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "2.6B plays" }] } } }
+                        ],
+                        "thumbnail": {
+                          "musicThumbnailRenderer": {
+                            "thumbnail": {
+                              "thumbnails": [
+                                { "url": "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj", "width": 60, "height": 60 },
+                                { "url": "https://yt3.googleusercontent.com/abc=w120-h120-l90-rj", "width": 120, "height": 120 },
+                                { "url": "https://i.ytimg.com/vi/Q0TEUMPIhk8/hqdefault.jpg", "width": 480, "height": 360 }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "Q0TEUMPIhk8" },
+                        "flexColumns": [
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Duplicate" }] } } }
+                        ]
+                      }
+                    },
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "bad/id" },
+                        "flexColumns": [
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Bad Id" }] } } }
+                        ]
+                      }
+                    },
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "NO_ART_1" },
+                        "flexColumns": [
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "No Art" }] } } },
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "3:12" }] } } }
+                        ],
+                        "thumbnail": null
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """;
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        OnlineVideoSearchResult? parsed = OnlineVideoResolver.ParseSearchResultLine(
-            """{"id":"duUG_sS6h4c","title":"Wild Blue","ie_key":"Youtube","_type":"url","url":"https://music.youtube.com/watch?v=duUG_sS6h4c"}""",
-            seen,
-            OnlineVideoSearchSource.YouTubeMusic);
-        Assert.NotNull(parsed);
-        Assert.Equal("https://music.youtube.com/watch?v=duUG_sS6h4c", parsed!.Url);
-        Assert.Equal("https://i.ytimg.com/vi/duUG_sS6h4c/mqdefault.jpg", parsed.ThumbnailUrl);
-        Assert.True(parsed.IsAudioOnly);
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseYouTubeMusicSearchJson(searchJson);
+        Assert.Equal(2, results.Count);
+        OnlineVideoSearchResult track = results[0];
+        Assert.Equal("https://music.youtube.com/watch?v=Q0TEUMPIhk8", track.Url);
+        Assert.Equal("Paradise", track.Title);
+        Assert.Equal("Coldplay & Rihanna", track.Channel);
+        Assert.Equal("4:39", track.Duration);
+        Assert.Equal("2.6B views", track.ViewCount);
+        Assert.Equal("https://yt3.googleusercontent.com/abc=w544-h544-l90-rj", track.ThumbnailUrl);
+        Assert.True(track.IsAudioOnly);
+        Assert.Null(results[1].Channel);
+        Assert.Equal("3:12", results[1].Duration);
+        Assert.Null(results[1].ThumbnailUrl);
 
-        Assert.Null(OnlineVideoResolver.ParseSearchResultLine(
-            """{"id":"VL123","title":"Playlist","ie_key":"YoutubeTab","_type":"url","url":"https://music.youtube.com/browse/VL123"}""",
-            seen,
-            OnlineVideoSearchSource.YouTubeMusic));
+        string nextJson = """
+            {
+              "contents": {
+                "playlistPanelVideoRenderer": {
+                  "videoId": "Q0TEUMPIhk8",
+                  "thumbnail": {
+                    "thumbnails": [
+                      { "url": "https://yt3.googleusercontent.com/abc=w120-h120-l90-rj", "width": 120, "height": 120 },
+                      { "url": "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj", "width": 544, "height": 544 }
+                    ]
+                  }
+                }
+              }
+            }
+            """;
+        Assert.Equal(
+            "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj",
+            OnlineVideoResolver.ParseYouTubeMusicNextArtworkUrl(nextJson, "Q0TEUMPIhk8"));
+        Assert.Null(OnlineVideoResolver.ParseYouTubeMusicNextArtworkUrl(nextJson, "OTHER"));
 
         string watchJson = """
             {
@@ -1905,24 +1981,6 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("John Mayer", audioOnly.Channel);
         Assert.Equal("https://example.com/audio.m4a", audioOnly.StreamUrl);
         Assert.Empty(audioOnly.Qualities ?? []);
-    }
-
-    [Fact]
-    public void ParseItunesArtworkUrl_MatchesDurationAndUpgradesTo600()
-    {
-        string json = """
-            {
-              "results": [
-                { "trackTimeMillis": 180000, "artworkUrl100": "https://is1-ssl.mzstatic.com/image/wrong/100x100bb.jpg" },
-                { "trackTimeMillis": 217000, "artworkUrl100": "https://is1-ssl.mzstatic.com/image/match/100x100bb.jpg" }
-              ]
-            }
-            """;
-
-        Assert.Equal(
-            "https://is1-ssl.mzstatic.com/image/match/600x600bb.jpg",
-            OnlineVideoResolver.ParseItunesArtworkUrl(json, expectedDurationSeconds: 217));
-        Assert.Null(OnlineVideoResolver.ParseItunesArtworkUrl(json, expectedDurationSeconds: 300));
     }
 
     [Fact]
