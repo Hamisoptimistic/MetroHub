@@ -416,16 +416,16 @@ public sealed class OnlineVideoResolver
     private static string? _soundCloudClientId;
     private const string DefaultSearchErrorMessage = "Couldn't search YouTube right now. Try again.";
 
-    public static Task<IReadOnlyList<string>> GetYouTubeSuggestionsAsync(
+    public static async Task<IReadOnlyList<string>> GetSuggestionsAsync(
         string? query,
-        CancellationToken ct = default) =>
-        GetYouTubeSuggestionsAsync(query, httpClient: null, ct);
-
-    internal static async Task<IReadOnlyList<string>> GetYouTubeSuggestionsAsync(
-        string? query,
-        HttpClient? httpClient,
+        OnlineVideoSearchSource source,
         CancellationToken ct = default)
     {
+        if (source is not (OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic or OnlineVideoSearchSource.SoundCloud))
+        {
+            return [];
+        }
+
         string sanitized = SanitizeSearchQuery(query);
         if (sanitized.Length < 2 || TryNormalizeInputUrl(sanitized, out _))
         {
@@ -434,19 +434,43 @@ public sealed class OnlineVideoResolver
 
         try
         {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(SuggestTimeout);
-
-            string url = $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={Uri.EscapeDataString(sanitized)}";
-            HttpClient client = httpClient ?? HttpHelper.Client;
-            using HttpResponseMessage response = await client.GetAsync(url, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            switch (source)
             {
-                return [];
+                case OnlineVideoSearchSource.YouTube:
+                {
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeoutCts.CancelAfter(SuggestTimeout);
+                    string url = $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={Uri.EscapeDataString(sanitized)}";
+                    using HttpResponseMessage response = await HttpHelper.Client.GetAsync(url, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+                    return response.IsSuccessStatusCode
+                        ? ParseSuggestionsJson(await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false), MaxSuggestions)
+                        : [];
+                }
+                case OnlineVideoSearchSource.YouTubeMusic:
+                {
+                    string? json = await PostInnerTubeAsync(
+                        "music.youtube.com",
+                        "WEB_REMIX",
+                        "1.20240925.01.00",
+                        "music/get_search_suggestions",
+                        w => w.WriteString("input", sanitized),
+                        ct,
+                        region: "US",
+                        timeout: SuggestTimeout).ConfigureAwait(false);
+                    return ParseYouTubeMusicSuggestionsJson(json, MaxSuggestions);
+                }
+                case OnlineVideoSearchSource.SoundCloud:
+                {
+                    string? json = await SendSoundCloudGetAsync(
+                        $"search/queries?q={Uri.EscapeDataString(sanitized)}&limit={MaxSuggestions}",
+                        SuggestTimeout,
+                        throwOnError: false,
+                        ct).ConfigureAwait(false);
+                    return ParseSoundCloudSuggestionsJson(json, MaxSuggestions);
+                }
+                default:
+                    return [];
             }
-
-            string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-            return ParseSuggestionsJson(json, MaxSuggestions);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -454,7 +478,7 @@ public sealed class OnlineVideoResolver
         }
         catch (Exception ex)
         {
-            Safe.Ignore(ex, "OnlineVideoResolver.GetYouTubeSuggestionsAsync");
+            Safe.Ignore(ex, "OnlineVideoResolver.GetSuggestionsAsync");
             return [];
         }
     }
@@ -493,23 +517,69 @@ public sealed class OnlineVideoResolver
                     break;
                 }
 
-                if (el.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                string cleaned = SanitizeTitle(el.GetString());
-                if (cleaned.Length > 0 && seen.Add(cleaned))
-                {
-                    results.Add(cleaned);
-                }
+                if (el.ValueKind == JsonValueKind.String) AddSuggestion(results, seen, el.GetString(), maxResults);
+                if (results.Count >= maxResults) break;
             }
 
             return results;
         }
     }
 
-    public async IAsyncEnumerable<OnlineVideoSearchResult> SearchYouTubeStreamAsync(
+    internal static IReadOnlyList<string> ParseYouTubeMusicSuggestionsJson(string? json, int maxResults = MaxSuggestions)
+    {
+        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0) return [];
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException) { return []; }
+
+        using (doc)
+        {
+            var results = new List<string>(maxResults);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement r in EnumeratePropertyObjects(doc.RootElement, "searchSuggestionRenderer"))
+            {
+                if (r.TryGetProperty("suggestion", out JsonElement s)) AddSuggestion(results, seen, GetInnerTubeText(s), maxResults);
+                if (results.Count >= maxResults) break;
+            }
+            return results;
+        }
+    }
+
+    internal static IReadOnlyList<string> ParseSoundCloudSuggestionsJson(string? json, int maxResults = MaxSuggestions)
+    {
+        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0) return [];
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException) { return []; }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("collection", out JsonElement col) ||
+                col.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<string>(Math.Min(maxResults, col.GetArrayLength()));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement item in col.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object) AddSuggestion(results, seen, GetJsonString(item, "output") ?? GetJsonString(item, "query"), maxResults);
+                if (results.Count >= maxResults) break;
+            }
+            return results;
+        }
+    }
+
+    private static void AddSuggestion(List<string> results, HashSet<string> seen, string? raw, int maxResults)
+    {
+        if (results.Count >= maxResults || string.IsNullOrWhiteSpace(raw)) return;
+        string cleaned = SanitizeTitle(raw);
+        if (cleaned.Length > 0 && seen.Add(cleaned)) results.Add(cleaned);
+    }
+
+    public async IAsyncEnumerable<OnlineVideoSearchResult> SearchStreamAsync(
         string query,
         Action<string>? statusCallback = null,
         OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube,
@@ -683,7 +753,7 @@ public sealed class OnlineVideoResolver
                 if (process.ExitCode != 0)
                 {
                     string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
-                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchYouTubeStreamAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={process.ExitCode}  yielded={yielded}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
+                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchStreamAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={process.ExitCode}  yielded={yielded}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
                     if (yielded == 0 && !(IsChannelSearchSource(source) && IsChannelMissingOrOfflineError(stderr)))
                     {
                         string detail = FirstNonEmptyLine(stderr);
@@ -935,18 +1005,29 @@ public sealed class OnlineVideoResolver
 
     private static async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchSoundCloudApiAsync(string query, CancellationToken ct)
     {
-        string? clientId = await GetSoundCloudClientIdAsync(allowCache: true, ct).ConfigureAwait(false);
+        string json = await SendSoundCloudGetAsync(
+            $"search/tracks?q={Uri.EscapeDataString(query)}&limit={SoundCloudApiLimit}",
+            SoundCloudApiTimeout,
+            throwOnError: true,
+            ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+        return ParseSoundCloudApiResultsJson(json);
+    }
+
+    private static async Task<string?> SendSoundCloudGetAsync(string pathAndQuery, TimeSpan timeout, bool throwOnError, CancellationToken ct)
+    {
+        string? clientId = await GetSoundCloudClientIdAsync(allowCache: true, timeout, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(clientId))
         {
-            throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+            return throwOnError ? throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.") : null;
         }
 
         for (int attempt = 0; attempt < 2; attempt++)
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(SoundCloudApiTimeout);
+            timeoutCts.CancelAfter(timeout);
 
-            string url = $"https://api-v2.soundcloud.com/search/tracks?q={Uri.EscapeDataString(query)}&client_id={Uri.EscapeDataString(clientId)}&limit={SoundCloudApiLimit}";
+            string url = $"https://api-v2.soundcloud.com/{pathAndQuery}&client_id={Uri.EscapeDataString(clientId)}";
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
 
@@ -957,29 +1038,25 @@ public sealed class OnlineVideoResolver
             if (attempt == 0 && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 Volatile.Write(ref _soundCloudClientId, null);
-                clientId = await GetSoundCloudClientIdAsync(allowCache: false, ct).ConfigureAwait(false);
-                if (string.IsNullOrEmpty(clientId))
-                {
-                    break;
-                }
+                clientId = await GetSoundCloudClientIdAsync(allowCache: false, timeout, ct).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(clientId)) break;
                 continue;
             }
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                throw new InvalidOperationException("SoundCloud is temporarily limiting searches. Try again in a moment.");
+                return throwOnError ? throw new InvalidOperationException("SoundCloud is temporarily limiting searches. Try again in a moment.") : null;
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+                return throwOnError ? throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.") : null;
             }
 
-            string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-            return ParseSoundCloudApiResultsJson(json);
+            return await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         }
 
-        throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+        return throwOnError ? throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.") : null;
     }
 
     private static async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchBandcampApiAsync(string query, CancellationToken ct)
@@ -1030,10 +1107,11 @@ public sealed class OnlineVideoResolver
         string endpoint,
         Action<Utf8JsonWriter> writeFields,
         CancellationToken ct,
-        string? region = null)
+        string? region = null,
+        TimeSpan? timeout = null)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(SoundCloudApiTimeout);
+        timeoutCts.CancelAfter(timeout ?? SoundCloudApiTimeout);
 
         using var ms = new MemoryStream();
         using (var writer = new Utf8JsonWriter(ms))
@@ -1547,7 +1625,7 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    private static async Task<string?> GetSoundCloudClientIdAsync(bool allowCache, CancellationToken ct)
+    private static async Task<string?> GetSoundCloudClientIdAsync(bool allowCache, TimeSpan timeout, CancellationToken ct)
     {
         if (allowCache)
         {
@@ -1565,7 +1643,7 @@ public sealed class OnlineVideoResolver
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(SoundCloudApiTimeout);
+        timeoutCts.CancelAfter(timeout);
 
         try
         {

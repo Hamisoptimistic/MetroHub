@@ -170,10 +170,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string, int, Action<string>?, CancellationToken, Task<OnlineVideoResolution>> _onlineVideoResolver;
     private readonly Func<string, string?, CancellationToken, Task<BitmapImage?>> _thumbnailLoader;
     private readonly Func<string, CancellationToken, Task<BitmapImage?>> _faviconLoader;
-    private readonly Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _youtubeStreamSearcher;
+    private readonly Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>> _streamSearcher;
     private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>> _channelLiveChecker;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
-    private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>> _youtubeSuggester;
+    private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<IReadOnlyList<string>>> _suggester;
     private readonly TimeSpan _suggestDebounce;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly List<OnlineVideoSearchResult> _pendingSearchResults = [];
@@ -296,22 +296,22 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string, CancellationToken, Task<BitmapImage?>>? faviconLoader = null,
         Func<string, Action<string>?, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? youtubeSearcher = null,
         Func<string?, CancellationToken, Task<BitmapImage?>>? searchThumbnailLoader = null,
-        Func<string, CancellationToken, Task<IReadOnlyList<string>>>? youtubeSuggester = null,
+        Func<string, OnlineVideoSearchSource, CancellationToken, Task<IReadOnlyList<string>>>? suggester = null,
         TimeSpan? suggestDebounce = null,
-        Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? youtubeStreamSearcher = null,
+        Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? streamSearcher = null,
         Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>>? channelLiveChecker = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
         _thumbnailLoader = thumbnailLoader ?? OnlineVideoThumbnailCache.GetOrDownloadAsync;
         _faviconLoader = faviconLoader ?? LoadDefaultFaviconAsync;
-        _youtubeStreamSearcher = youtubeStreamSearcher
+        _streamSearcher = streamSearcher
             ?? (youtubeSearcher is not null
                 ? (q, _, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
-                : (q, source, ct) => OnlineVideoResolver.Instance.SearchYouTubeStreamAsync(q, null, source, ct));
+                : (q, source, ct) => OnlineVideoResolver.Instance.SearchStreamAsync(q, null, source, ct));
         _channelLiveChecker = channelLiveChecker ?? OnlineVideoResolver.Instance.CheckChannelLiveAsync;
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
-        _youtubeSuggester = youtubeSuggester ?? ((q, ct) => OnlineVideoResolver.GetYouTubeSuggestionsAsync(q, ct));
+        _suggester = suggester ?? ((q, source, ct) => OnlineVideoResolver.GetSuggestionsAsync(q, source, ct));
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
         HistoryItems.CollectionChanged += (_, _) =>
@@ -353,7 +353,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ClearSearchResults();
         }
 
-        if (_suppressSuggestions || SearchSource != OnlineVideoSearchSource.YouTube)
+        if (_suppressSuggestions || SearchSource is not (OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic or OnlineVideoSearchSource.SoundCloud))
         {
             return;
         }
@@ -440,7 +440,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 return;
             }
 
-            IReadOnlyList<string> suggestions = await _youtubeSuggester(query, ct).ConfigureAwait(true);
+            IReadOnlyList<string> suggestions = await _suggester(query, SearchSource, ct).ConfigureAwait(true);
             if (ct.IsCancellationRequested || !ReferenceEquals(_suggestCts, cts) || _disposed)
             {
                 return;
@@ -497,7 +497,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             return ResolvePreviewAsync(normalizedUrl, highlightSearchCard: null);
         }
 
-        return SearchYouTubeQueryAsync(trimmed);
+        return SearchQueryAsync(trimmed);
     }
 
     private async Task ResolvePreviewAsync(string url, OnlineVideoCardItem? highlightSearchCard)
@@ -622,7 +622,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
     }
 
-    private async Task SearchYouTubeQueryAsync(string query)
+    private async Task SearchQueryAsync(string query)
     {
         OnlineVideoSearchSource activeSource = SearchSource;
         bool isChannelSource = OnlineVideoResolver.IsChannelSearchSource(activeSource);
@@ -700,7 +700,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         try
         {
-            await foreach (OnlineVideoSearchResult r in _youtubeStreamSearcher(normalizedQuery, activeSource, ct).ConfigureAwait(true))
+            await foreach (OnlineVideoSearchResult r in _streamSearcher(normalizedQuery, activeSource, ct).ConfigureAwait(true))
             {
                 if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
                 {
@@ -782,7 +782,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
         catch (Exception ex)
         {
-            VideoWallpaperLog.Error(ex, "OnlineVideoDialogViewModel.SearchYouTubeQueryAsync", "UI", "Failed", $"Search #{sid}");
+            VideoWallpaperLog.Error(ex, "OnlineVideoDialogViewModel.SearchQueryAsync", "UI", "Failed", $"Search #{sid}");
             if (!ct.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed && !firstBatchShown)
             {
                 ClearSearchResults();

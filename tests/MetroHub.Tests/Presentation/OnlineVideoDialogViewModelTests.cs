@@ -1071,7 +1071,7 @@ public class OnlineVideoDialogViewModelTests
                         [new OnlineVideoSearchResult("https://www.youtube.com/watch?v=x1", "Tokyo Rain")]);
                 },
                 (_, _) => Task.FromResult<BitmapImage?>(null),
-                (query, _) =>
+                (query, _, _) =>
                 {
                     suggestQueries.Add(query);
                     return Task.FromResult<IReadOnlyList<string>>(["tokyo rain", "tokyo rain walk", "tokyo rain lofi"]);
@@ -1171,7 +1171,7 @@ public class OnlineVideoDialogViewModelTests
                     }
                     return Task.FromResult<BitmapImage?>(null);
                 },
-                youtubeStreamSearcher: FakeStream);
+                streamSearcher: FakeStream);
 
             vm.InputUrl = "ambient rain";
             Task searchTask = vm.SearchAsync();
@@ -1267,13 +1267,13 @@ public class OnlineVideoDialogViewModelTests
                 null,
                 (_, _, _) => Task.FromResult<BitmapImage?>(null),
                 (_, _) => Task.FromResult<BitmapImage?>(null),
-                youtubeSuggester: (_, _) =>
+                suggester: (_, _, _) =>
                 {
                     suggestCalls++;
                     return Task.FromResult<IReadOnlyList<string>>(["rain 4k"]);
                 },
                 suggestDebounce: TimeSpan.Zero,
-                youtubeStreamSearcher: FakeStream,
+                streamSearcher: FakeStream,
                 channelLiveChecker: (channel, source, _) =>
                     source == OnlineVideoSearchSource.Kick
                         ? liveGate.Task
@@ -1400,7 +1400,7 @@ public class OnlineVideoDialogViewModelTests
                     }
                     return Task.FromResult<BitmapImage?>(null);
                 },
-                youtubeStreamSearcher: FakeStream,
+                streamSearcher: FakeStream,
                 channelLiveChecker: (_, _, _) => liveGate.Task);
 
             vm.SelectSearchSource(OnlineVideoSearchSource.Twitch);

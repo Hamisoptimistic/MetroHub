@@ -1603,6 +1603,44 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void ParseYouTubeMusicAndSoundCloudSuggestions_CleanDedupeCapAndRejectInvalid()
+    {
+        const string ytmJson = """
+            {
+              "contents": [
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "cold" }, { "text": "play" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "  COLDPLAY " }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "coldplay paradise" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "coldplay yellow" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "coldplay live" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "coldplay songs" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "coldplay clocks" }] } } },
+                { "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": "extra item" }] } } }
+              ]
+            }
+            """;
+
+        IReadOnlyList<string> ytm = OnlineVideoResolver.ParseYouTubeMusicSuggestionsJson(ytmJson, maxResults: 6);
+        Assert.Equal(["coldplay", "coldplay paradise", "coldplay yellow", "coldplay live", "coldplay songs", "coldplay clocks"], ytm);
+        Assert.Empty(OnlineVideoResolver.ParseYouTubeMusicSuggestionsJson("not json"));
+
+        const string scJson = """
+            {
+              "collection": [
+                { "output": "coldplay" },
+                { "output": "  COLDPLAY " },
+                { "query": "coldplay songs" },
+                { "output": "coldplay remix" }
+              ]
+            }
+            """;
+
+        IReadOnlyList<string> sc = OnlineVideoResolver.ParseSoundCloudSuggestionsJson(scJson, maxResults: 6);
+        Assert.Equal(["coldplay", "coldplay songs", "coldplay remix"], sc);
+        Assert.Empty(OnlineVideoResolver.ParseSoundCloudSuggestionsJson("{}"));
+    }
+
+    [Fact]
     public void BuildSearchStartInfo_And_ParseSearchResultLine_SupportTwitchAndKick()
     {
         Assert.Equal("shroud", OnlineVideoResolver.NormalizeChannelName("  @shroud  "));
