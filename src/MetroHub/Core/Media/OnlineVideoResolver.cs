@@ -67,6 +67,7 @@ public enum OnlineVideoSearchSource
     YouTube,
     Twitch,
     Kick,
+    Bilibili,
     SoundCloud,
     Bandcamp,
     YouTubeMusic
@@ -418,7 +419,7 @@ public sealed class OnlineVideoResolver
 
     private const string TwitchWebClientId = "kimne78kx3ncx6brgo4mv6wki5h1ko";
     private const string TwitchSuggestQuery = "query SearchSuggestions($queryFragment: String!) { searchSuggestions(queryFragment: $queryFragment) { edges { node { text } } } }";
-    private const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+    internal const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
     public static async Task<IReadOnlyList<string>> GetSuggestionsAsync(
         string? query,
@@ -489,6 +490,8 @@ public sealed class OnlineVideoResolver
                     request.Headers.TryAddWithoutValidation("Client-ID", TwitchWebClientId);
                     return ParseTwitchSuggestionsJson(await SendSuggestRequestAsync(request, ct).ConfigureAwait(false), MaxSuggestions);
                 }
+                case OnlineVideoSearchSource.Bilibili:
+                    return await BilibiliSearchClient.GetSuggestionsAsync(sanitized, MaxSuggestions, ct).ConfigureAwait(false);
                 case OnlineVideoSearchSource.Kick:
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Get, $"https://kick.com/api/search?searched_word={Uri.EscapeDataString(sanitized)}");
@@ -511,7 +514,7 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    private static async Task<string?> SendSuggestRequestAsync(HttpRequestMessage request, CancellationToken ct)
+    internal static async Task<string?> SendSuggestRequestAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(SuggestTimeout);
@@ -584,7 +587,7 @@ public sealed class OnlineVideoResolver
             }
         });
 
-    private static List<string> ParseSuggestionsCore(
+    internal static List<string> ParseSuggestionsCore(
         string? json,
         int maxResults,
         Action<JsonElement, List<string>, HashSet<string>, int> fill)
@@ -603,7 +606,7 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    private static void AddSuggestion(List<string> results, HashSet<string> seen, string? raw, int maxResults)
+    internal static void AddSuggestion(List<string> results, HashSet<string> seen, string? raw, int maxResults)
     {
         if (results.Count >= maxResults || string.IsNullOrWhiteSpace(raw)) return;
         string cleaned = SanitizeTitle(raw);
@@ -638,6 +641,19 @@ public sealed class OnlineVideoResolver
                 yield return video;
             }
             VideoWallpaperLog.Info("Search", "Done", $"r{rid}  youtube innertube results={ytCount}  {ytSw.ElapsedMilliseconds}ms");
+            yield break;
+        }
+        if (source == OnlineVideoSearchSource.Bilibili)
+        {
+            statusCallback?.Invoke($"Searching {sourceName}…");
+            var biliSw = Stopwatch.StartNew();
+            int biliCount = 0;
+            await foreach (OnlineVideoSearchResult video in BilibiliSearchClient.SearchStreamAsync(trimmedQuery, SearchStreamFetchCount, ct).ConfigureAwait(false))
+            {
+                biliCount++;
+                yield return video;
+            }
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  bilibili wbi results={biliCount}  {biliSw.ElapsedMilliseconds}ms");
             yield break;
         }
         if (source == OnlineVideoSearchSource.SoundCloud)
@@ -957,6 +973,7 @@ public sealed class OnlineVideoResolver
 
     internal static bool IsKeywordSearchSource(OnlineVideoSearchSource source) =>
         source is OnlineVideoSearchSource.YouTube
+            or OnlineVideoSearchSource.Bilibili
             or OnlineVideoSearchSource.SoundCloud
             or OnlineVideoSearchSource.Bandcamp
             or OnlineVideoSearchSource.YouTubeMusic;
@@ -968,6 +985,7 @@ public sealed class OnlineVideoResolver
     {
         OnlineVideoSearchSource.Twitch => "Twitch",
         OnlineVideoSearchSource.Kick => "Kick",
+        OnlineVideoSearchSource.Bilibili => "Bilibili",
         OnlineVideoSearchSource.SoundCloud => "SoundCloud",
         OnlineVideoSearchSource.Bandcamp => "Bandcamp",
         OnlineVideoSearchSource.YouTubeMusic => "YouTube Music",
@@ -1572,7 +1590,7 @@ public sealed class OnlineVideoResolver
             : bestUrl;
     }
 
-    private static bool IsSafeVideoId(string? id) =>
+    internal static bool IsSafeVideoId(string? id) =>
         !string.IsNullOrWhiteSpace(id) && id.IndexOfAny([' ', '/', '?', '&', '#']) < 0;
 
     private static string? TryGetQueryVideoId(Uri uri)
@@ -2042,7 +2060,7 @@ public sealed class OnlineVideoResolver
             : null;
     }
 
-    private static string? NormalizeThumbnailUrl(string? url) =>
+    internal static string? NormalizeThumbnailUrl(string? url) =>
         url is not null && url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
 
     private static bool IsUnwantedSearchThumbnail(string url) =>
@@ -2945,7 +2963,7 @@ public sealed class OnlineVideoResolver
         return len == 0 ? title.Trim() : sb.ToString(0, len);
     }
 
-    private static string? SanitizeTextOrNull(string? text)
+    internal static string? SanitizeTextOrNull(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         string sanitized = SanitizeTitle(text);
@@ -3982,7 +4000,7 @@ public sealed class OnlineVideoResolver
             : string.Create(CultureInfo.InvariantCulture, $"{ts.Minutes}:{ts.Seconds:D2}");
     }
 
-    private static string? GetJsonString(JsonElement obj, string propertyName, bool normalizeNaNone = false)
+    internal static string? GetJsonString(JsonElement obj, string propertyName, bool normalizeNaNone = false)
     {
         if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.String)
         {
@@ -4057,7 +4075,7 @@ public sealed class OnlineVideoResolver
                 : string.Create(CultureInfo.InvariantCulture, $"{value} {unit}s ago");
     }
 
-    private static long GetJsonLong(JsonElement obj, string propertyName)
+    internal static long GetJsonLong(JsonElement obj, string propertyName)
     {
         if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Number)
         {
@@ -4074,7 +4092,7 @@ public sealed class OnlineVideoResolver
             : 0;
     }
 
-    private static double GetJsonDouble(JsonElement obj, string propertyName)
+    internal static double GetJsonDouble(JsonElement obj, string propertyName)
     {
         if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Number)
         {

@@ -236,6 +236,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(IsYouTubeSource))]
     [NotifyPropertyChangedFor(nameof(IsTwitchSource))]
     [NotifyPropertyChangedFor(nameof(IsKickSource))]
+    [NotifyPropertyChangedFor(nameof(IsBilibiliSource))]
     [NotifyPropertyChangedFor(nameof(IsSoundCloudSource))]
     [NotifyPropertyChangedFor(nameof(IsBandcampSource))]
     [NotifyPropertyChangedFor(nameof(IsYouTubeMusicSource))]
@@ -253,6 +254,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsYouTubeSource => SearchSource == OnlineVideoSearchSource.YouTube;
     public bool IsTwitchSource => SearchSource == OnlineVideoSearchSource.Twitch;
     public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
+    public bool IsBilibiliSource => SearchSource == OnlineVideoSearchSource.Bilibili;
     public bool IsSoundCloudSource => SearchSource == OnlineVideoSearchSource.SoundCloud;
     public bool IsBandcampSource => SearchSource == OnlineVideoSearchSource.Bandcamp;
     public bool IsYouTubeMusicSource => SearchSource == OnlineVideoSearchSource.YouTubeMusic;
@@ -260,6 +262,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
         OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
+        OnlineVideoSearchSource.Bilibili => "Search Bilibili, or paste a link...",
         OnlineVideoSearchSource.SoundCloud => "Search SoundCloud, or paste a link...",
         OnlineVideoSearchSource.Bandcamp => "Search Bandcamp, or paste a link...",
         OnlineVideoSearchSource.YouTubeMusic => "Search YouTube Music, or paste a link...",

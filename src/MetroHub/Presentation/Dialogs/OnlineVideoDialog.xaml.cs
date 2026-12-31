@@ -122,6 +122,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         SourceYouTubeItem.IsChecked = _viewModel.IsYouTubeSource;
         SourceTwitchItem.IsChecked = _viewModel.IsTwitchSource;
         SourceKickItem.IsChecked = _viewModel.IsKickSource;
+        SourceBilibiliItem.IsChecked = _viewModel.IsBilibiliSource;
         SourceSoundCloudItem.IsChecked = _viewModel.IsSoundCloudSource;
         SourceBandcampItem.IsChecked = _viewModel.IsBandcampSource;
         SourceYouTubeMusicItem.IsChecked = _viewModel.IsYouTubeMusicSource;

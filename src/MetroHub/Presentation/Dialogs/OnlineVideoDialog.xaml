@@ -512,6 +512,14 @@
                                         <Image Source="{StaticResource KickVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem x:Name="SourceBilibiliItem"
+                                          Header="Bilibili"
+                                          Tag="Bilibili"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource BilibiliVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                                 <Separator />
                                 <MenuItem x:Name="SourceSoundCloudItem"
                                           Tag="SoundCloud"
@@ -595,6 +603,10 @@
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsKickSource}" Value="True">
                                                                 <Setter Property="Source" Value="{StaticResource KickVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsBilibiliSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource BilibiliVectorImage}" />
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsSoundCloudSource}" Value="True">
