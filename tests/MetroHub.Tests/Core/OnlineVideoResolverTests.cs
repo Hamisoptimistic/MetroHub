@@ -1857,6 +1857,75 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void YouTubeMusic_SearchArgsAndFlatLineAndForceAudioOnly_Work()
+    {
+        System.Diagnostics.ProcessStartInfo psi = OnlineVideoResolver.BuildSearchStartInfo(
+            "wild blue john mayer",
+            fetchCount: 40,
+            streamJsonLines: true,
+            source: OnlineVideoSearchSource.YouTubeMusic);
+        Assert.Contains("https://music.youtube.com/search?q=wild%20blue%20john%20mayer#songs", psi.ArgumentList);
+        Assert.Contains("--playlist-end", psi.ArgumentList);
+        Assert.Contains("40", psi.ArgumentList);
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        OnlineVideoSearchResult? parsed = OnlineVideoResolver.ParseSearchResultLine(
+            """{"id":"duUG_sS6h4c","title":"Wild Blue","ie_key":"Youtube","_type":"url","url":"https://music.youtube.com/watch?v=duUG_sS6h4c"}""",
+            seen,
+            OnlineVideoSearchSource.YouTubeMusic);
+        Assert.NotNull(parsed);
+        Assert.Equal("https://music.youtube.com/watch?v=duUG_sS6h4c", parsed!.Url);
+        Assert.Equal("https://i.ytimg.com/vi/duUG_sS6h4c/mqdefault.jpg", parsed.ThumbnailUrl);
+        Assert.True(parsed.IsAudioOnly);
+
+        Assert.Null(OnlineVideoResolver.ParseSearchResultLine(
+            """{"id":"VL123","title":"Playlist","ie_key":"YoutubeTab","_type":"url","url":"https://music.youtube.com/browse/VL123"}""",
+            seen,
+            OnlineVideoSearchSource.YouTubeMusic));
+
+        string watchJson = """
+            {
+              "extractor": "youtube",
+              "webpage_url": "https://www.youtube.com/watch?v=duUG_sS6h4c",
+              "title": "Wild Blue",
+              "artist": "John Mayer",
+              "channel": "John Mayer - Topic",
+              "duration": 252,
+              "formats": [
+                { "format_id": "18", "url": "https://example.com/video.mp4", "ext": "mp4", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "width": 640, "height": 360, "protocol": "https" },
+                { "format_id": "140", "url": "https://example.com/audio.m4a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129.5, "protocol": "https" },
+                { "format_id": "251", "url": "https://example.com/audio.webm", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 138.0, "protocol": "https" }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? audioOnly = OnlineVideoResolver.ParseYtDlpJson(watchJson, "music.youtube.com", forceAudioOnly: true);
+        Assert.NotNull(audioOnly);
+        Assert.True(audioOnly!.IsAudioOnly);
+        Assert.Equal("John Mayer", audioOnly.Channel);
+        Assert.Equal("https://example.com/audio.m4a", audioOnly.StreamUrl);
+        Assert.Empty(audioOnly.Qualities ?? []);
+    }
+
+    [Fact]
+    public void ParseItunesArtworkUrl_MatchesDurationAndUpgradesTo600()
+    {
+        string json = """
+            {
+              "results": [
+                { "trackTimeMillis": 180000, "artworkUrl100": "https://is1-ssl.mzstatic.com/image/wrong/100x100bb.jpg" },
+                { "trackTimeMillis": 217000, "artworkUrl100": "https://is1-ssl.mzstatic.com/image/match/100x100bb.jpg" }
+              ]
+            }
+            """;
+
+        Assert.Equal(
+            "https://is1-ssl.mzstatic.com/image/match/600x600bb.jpg",
+            OnlineVideoResolver.ParseItunesArtworkUrl(json, expectedDurationSeconds: 217));
+        Assert.Null(OnlineVideoResolver.ParseItunesArtworkUrl(json, expectedDurationSeconds: 300));
+    }
+
+    [Fact]
     public void ParseYtDlpJson_SoundCloud_PicksBestAudioAndDetectsPreview()
     {
         string fullJson = """

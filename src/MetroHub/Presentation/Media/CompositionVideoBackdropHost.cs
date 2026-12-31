@@ -230,14 +230,15 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
             bool useLiveStream = ShouldUseLiveSegmentStream(path, isLive, isAudioOnly, isLiveSegmentStream);
             bool useAdaptiveLive = ShouldUseAdaptiveLiveHls(path, isLive, isAudioOnly);
+            bool useDashAudio = ShouldUseDashAudio(path, isLive, isAudioOnly, fileExtension);
             bool useRingBuffer = ShouldUseRingBuffer(path, isLive, isAudioOnly);
 
-            if (useLiveStream || useAdaptiveLive || useRingBuffer)
+            if (useLiveStream || useAdaptiveLive || useDashAudio || useRingBuffer)
             {
                 var cts = new CancellationTokenSource();
                 _sourceOpenCts = cts;
                 IReadOnlyDictionary<string, string>? forwardHeaders = IsLoopbackHttpUrl(path) ? null : httpHeaders;
-                OpenHybridSourceAsync(gen, path, useLiveStream, useAdaptiveLive, forwardHeaders, fileExtension, liveAnchor, cts)
+                OpenHybridSourceAsync(gen, path, useLiveStream, useAdaptiveLive, useDashAudio, forwardHeaders, fileExtension, liveAnchor, cts)
                     .FireAndForget("CompositionVideoBackdropHost.OpenHybridSource");
                 return true;
             }
@@ -260,6 +261,11 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
 
     internal static bool ShouldUseAdaptiveLiveHls(string path, bool isLive, bool isAudioOnly) =>
         isLive && !isAudioOnly && IsHlsUrl(path) && IsHttpUrl(path);
+
+    internal static bool ShouldUseDashAudio(string path, bool isLive, bool isAudioOnly, string? fileExtension) =>
+        !isLive && isAudioOnly && !IsHlsUrl(path) && IsHttpUrl(path) &&
+        (string.Equals(fileExtension, "m4a", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(fileExtension, "mp4", StringComparison.OrdinalIgnoreCase));
 
     internal static bool ShouldUseRingBuffer(string path, bool isLive, bool isAudioOnly) =>
         !isLive && !isAudioOnly && !IsHlsUrl(path) && IsHttpUrl(path);
@@ -319,6 +325,7 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
         string path,
         bool useLiveStream,
         bool useAdaptiveLive,
+        bool useDashAudio,
         IReadOnlyDictionary<string, string>? headers,
         string? fileExtension,
         LiveSegmentStitcher.LiveSequenceAnchor? liveAnchor,
@@ -351,6 +358,10 @@ internal sealed class CompositionVideoBackdropHost : IDisposable
                 else if (useAdaptiveLive)
                 {
                     (nextSource, streamResource) = await TryOpenAdaptiveLiveAsync(path, headers, ct).ConfigureAwait(false);
+                }
+                else if (useDashAudio)
+                {
+                    (nextSource, streamResource) = await VideoBackdropAudioSync.TryCreateDashAudioSourceAsync(path).ConfigureAwait(false);
                 }
                 else
                 {

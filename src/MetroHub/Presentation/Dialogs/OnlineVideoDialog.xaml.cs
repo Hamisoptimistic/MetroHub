@@ -124,6 +124,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         SourceKickItem.IsChecked = _viewModel.IsKickSource;
         SourceSoundCloudItem.IsChecked = _viewModel.IsSoundCloudSource;
         SourceBandcampItem.IsChecked = _viewModel.IsBandcampSource;
+        SourceYouTubeMusicItem.IsChecked = _viewModel.IsYouTubeMusicSource;
         SourcePickerMenu.PlacementTarget = SourcePickerButton;
         SourcePickerMenu.IsOpen = true;
     }

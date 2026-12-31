@@ -609,7 +609,7 @@ internal sealed class VideoBackdropAudioSync : IDisposable
             """;
     }
 
-    private static async Task<(MediaSource? Source, AdaptiveMediaSource? Adaptive)> TryCreateDashAudioSourceAsync(string url)
+    internal static async Task<(MediaSource? Source, AdaptiveMediaSource? Adaptive)> TryCreateDashAudioSourceAsync(string url)
     {
         try
         {

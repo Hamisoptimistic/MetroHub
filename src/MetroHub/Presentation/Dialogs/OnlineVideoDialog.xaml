@@ -107,6 +107,27 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <DrawingImage x:Key="YouTubeMusicVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#FFFF0000">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="12,12" RadiusX="11" RadiusY="11" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing>
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#FFFFFFFF" Thickness="1.4" />
+                        </GeometryDrawing.Pen>
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="12,12" RadiusX="6.4" RadiusY="6.4" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M 10.2,8.8 L 15.6,12 L 10.2,15.2 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
             <DrawingImage.Drawing>
                 <DrawingGroup>
@@ -526,6 +547,23 @@
                                         <Image Source="{StaticResource BandcampVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem x:Name="SourceYouTubeMusicItem"
+                                          Tag="YouTubeMusic"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="YouTube Music" VerticalAlignment="Center" />
+                                            <TextBlock Text="Audio"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </MenuItem.Header>
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource YouTubeMusicVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </ContextMenu>
                         </Button.ContextMenu>
                         <Button.Template>
@@ -565,6 +603,10 @@
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsBandcampSource}" Value="True">
                                                                 <Setter Property="Source" Value="{StaticResource BandcampVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsYouTubeMusicSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource YouTubeMusicVectorImage}" />
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                         </Style.Triggers>

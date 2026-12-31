@@ -55,7 +55,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         IsSearchResult = isSearchResult;
         MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
-        IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com") || IsHostMatch(SourceHost, "bandcamp.com");
+        IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com") || IsHostMatch(SourceHost, "bandcamp.com") || IsHostMatch(SourceHost, "music.youtube.com");
         IsPreview = isPreview;
         QualityOptions = qualityOptions ?? [];
         _selectedQualityOption = selectedQualityOption;
@@ -238,6 +238,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(IsKickSource))]
     [NotifyPropertyChangedFor(nameof(IsSoundCloudSource))]
     [NotifyPropertyChangedFor(nameof(IsBandcampSource))]
+    [NotifyPropertyChangedFor(nameof(IsYouTubeMusicSource))]
     [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
 
@@ -254,12 +255,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
     public bool IsSoundCloudSource => SearchSource == OnlineVideoSearchSource.SoundCloud;
     public bool IsBandcampSource => SearchSource == OnlineVideoSearchSource.Bandcamp;
+    public bool IsYouTubeMusicSource => SearchSource == OnlineVideoSearchSource.YouTubeMusic;
     public string SearchPlaceholder => SearchSource switch
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
         OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
         OnlineVideoSearchSource.SoundCloud => "Search SoundCloud, or paste a link...",
         OnlineVideoSearchSource.Bandcamp => "Search Bandcamp, or paste a link...",
+        OnlineVideoSearchSource.YouTubeMusic => "Search YouTube Music, or paste a link...",
         _ => "Search YouTube, or paste a link from Twitch, Kick, Bilibili, Rumble, SoundCloud, Bandcamp…"
     };
 
@@ -752,7 +755,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 ErrorText = activeSource switch
                 {
                     OnlineVideoSearchSource.YouTube => NoResultsError,
-                    OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp => "No tracks found.",
+                    OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.YouTubeMusic => "No tracks found.",
                     _ => $"No live stream or videos found for \"{normalizedQuery}\"."
                 };
                 return;
@@ -1418,9 +1421,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         string rootUrl = OnlineVideoResolver.IsSoundCloudSource(null, uri.Host)
             ? "https://soundcloud.com/"
-            : (OnlineVideoResolver.IsBandcampSource(null, uri.Host)
+            : OnlineVideoResolver.IsBandcampSource(null, uri.Host)
                 ? "https://bandcamp.com/"
-                : uri.GetLeftPart(UriPartial.Authority) + "/");
+                : OnlineVideoResolver.IsYouTubeMusicSource(uri.Host)
+                    ? "https://music.youtube.com/"
+                    : uri.GetLeftPart(UriPartial.Authority) + "/";
         WebFaviconResult result = await WebFaviconService.GetFaviconPathAsync(rootUrl, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.IconPath) || !File.Exists(result.IconPath))
         {
@@ -1519,6 +1524,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         if (OnlineVideoResolver.IsBandcampSource(null, host))
         {
             return "Fetching audio info from Bandcamp…";
+        }
+
+        if (OnlineVideoResolver.IsYouTubeMusicSource(host))
+        {
+            return "Fetching audio info from YouTube Music…";
         }
 
         return isAudioOnly

@@ -68,7 +68,8 @@ public enum OnlineVideoSearchSource
     Twitch,
     Kick,
     SoundCloud,
-    Bandcamp
+    Bandcamp,
+    YouTubeMusic
 }
 
 public sealed record OnlineVideoSearchResult(
@@ -352,11 +353,18 @@ public sealed class OnlineVideoResolver
         }
 
         HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
-        ParsedVideoPackage? package = ParseYtDlpPackage(stdout, uri!.Host, caps);
+        bool isYouTubeMusic = IsYouTubeMusicSource(uri!.Host);
+        ParsedVideoPackage? package = ParseYtDlpPackage(stdout, uri.Host, caps, out double durationSeconds, forceAudioOnly: isYouTubeMusic);
         if (package is null)
         {
             VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  parse failed  exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stdout={stdout.Trim()}", $"stderr={stderr.Trim()}");
             throw new InvalidOperationException("No playable video stream was found for this URL.");
+        }
+
+        if (isYouTubeMusic && package.IsAudioOnly &&
+            await TryFetchItunesArtworkUrlAsync(package.Title, package.Channel, durationSeconds, ct).ConfigureAwait(false) is { } squareArt)
+        {
+            package = package with { ThumbnailUrl = squareArt };
         }
 
         OnlineVideoResolution resolved = package.ToResolution(normalizedHeight);
@@ -555,7 +563,7 @@ public sealed class OnlineVideoResolver
         }
 
         int rid = VideoWallpaperLog.NextId();
-        if (source == OnlineVideoSearchSource.YouTube &&
+        if (source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic &&
             DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
         {
             VideoWallpaperLog.Warn("Search", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
@@ -874,7 +882,10 @@ public sealed class OnlineVideoResolver
     }
 
     internal static bool IsKeywordSearchSource(OnlineVideoSearchSource source) =>
-        source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp;
+        source is OnlineVideoSearchSource.YouTube
+            or OnlineVideoSearchSource.SoundCloud
+            or OnlineVideoSearchSource.Bandcamp
+            or OnlineVideoSearchSource.YouTubeMusic;
 
     internal static bool IsChannelSearchSource(OnlineVideoSearchSource source) =>
         source is OnlineVideoSearchSource.Twitch or OnlineVideoSearchSource.Kick;
@@ -885,6 +896,7 @@ public sealed class OnlineVideoResolver
         OnlineVideoSearchSource.Kick => "Kick",
         OnlineVideoSearchSource.SoundCloud => "SoundCloud",
         OnlineVideoSearchSource.Bandcamp => "Bandcamp",
+        OnlineVideoSearchSource.YouTubeMusic => "YouTube Music",
         _ => "YouTube"
     };
 
@@ -947,6 +959,16 @@ public sealed class OnlineVideoResolver
             psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
             psi.ArgumentList.Add("--");
             psi.ArgumentList.Add($"ytsearch{fetchCount}:{SanitizeSearchQuery(query)}");
+            return psi;
+        }
+
+        if (source == OnlineVideoSearchSource.YouTubeMusic)
+        {
+            psi.ArgumentList.Add("--playlist-end");
+            psi.ArgumentList.Add(fetchCount.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
+            psi.ArgumentList.Add("--");
+            psi.ArgumentList.Add($"https://music.youtube.com/search?q={Uri.EscapeDataString(SanitizeSearchQuery(query))}#songs");
             return psi;
         }
 
@@ -1434,7 +1456,16 @@ public sealed class OnlineVideoResolver
         string? viewCount = FormatViewCount(GetJsonLong(entry, "view_count"));
         string? uploadedAgo = isLive ? null : FormatRelativeAge(GetJsonDouble(entry, "timestamp"));
 
-        result = new OnlineVideoSearchResult(videoUrl, title, thumbnailUrl, duration, channel, isLive, viewCount, uploadedAgo);
+        result = new OnlineVideoSearchResult(
+            videoUrl,
+            title,
+            thumbnailUrl,
+            duration,
+            channel,
+            isLive,
+            viewCount,
+            uploadedAgo,
+            IsAudioOnly: source == OnlineVideoSearchSource.YouTubeMusic);
         return true;
     }
 
@@ -1447,14 +1478,15 @@ public sealed class OnlineVideoResolver
         OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
         videoId = null;
+        bool isYouTubeSearch = source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic;
         string? webpageUrl = GetJsonString(entry, "webpage_url", normalizeNaNone: true);
-        if (source == OnlineVideoSearchSource.YouTube && IsDisallowedSearchUrl(webpageUrl))
+        if (isYouTubeSearch && IsDisallowedSearchUrl(webpageUrl))
         {
             return null;
         }
 
         string? rawUrl = GetJsonString(entry, "url", normalizeNaNone: true);
-        if (source == OnlineVideoSearchSource.YouTube && IsDisallowedSearchUrl(rawUrl))
+        if (isYouTubeSearch && IsDisallowedSearchUrl(rawUrl))
         {
             return null;
         }
@@ -1477,14 +1509,18 @@ public sealed class OnlineVideoResolver
         }
 
         videoId = id;
-        return source == OnlineVideoSearchSource.YouTube
-            ? $"https://www.youtube.com/watch?v={id}"
-            : null;
+        return source switch
+        {
+            OnlineVideoSearchSource.YouTube => $"https://www.youtube.com/watch?v={id}",
+            OnlineVideoSearchSource.YouTubeMusic => $"https://music.youtube.com/watch?v={id}",
+            _ => null
+        };
     }
 
     private static bool IsAllowedSearchExtractor(string ieKey, OnlineVideoSearchSource source) => source switch
     {
-        OnlineVideoSearchSource.YouTube => string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase),
+        OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic =>
+            string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase),
         OnlineVideoSearchSource.Twitch =>
             string.Equals(ieKey, "TwitchVod", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ieKey, "TwitchStream", StringComparison.OrdinalIgnoreCase),
@@ -1577,7 +1613,7 @@ public sealed class OnlineVideoResolver
             return topLevelThumb;
         }
 
-        return source == OnlineVideoSearchSource.YouTube && !string.IsNullOrWhiteSpace(videoId)
+        return source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic && !string.IsNullOrWhiteSpace(videoId)
             ? $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg"
             : null;
     }
@@ -2402,7 +2438,10 @@ public sealed class OnlineVideoResolver
 
     private static bool ShouldFetchFirstPlaylistItem(string url) =>
         (IsBandcampSource(null, url) && !url.Contains("/track/", StringComparison.OrdinalIgnoreCase)) ||
-        (IsSoundCloudSource(null, url) && url.Contains("/sets/", StringComparison.OrdinalIgnoreCase));
+        (IsSoundCloudSource(null, url) && url.Contains("/sets/", StringComparison.OrdinalIgnoreCase)) ||
+        (IsYouTubeMusicSource(url) &&
+         (url.Contains("/playlist", StringComparison.OrdinalIgnoreCase) ||
+          url.Contains("/browse/", StringComparison.OrdinalIgnoreCase)));
 
     internal static bool IsDirectMediaUrl(string? url) => TryGetDirectMedia(url, out _, out _);
 
@@ -2527,12 +2566,15 @@ public sealed class OnlineVideoResolver
         string? json,
         string fallbackTitle,
         int maxHeight = 1080,
-        HardwareVideoCapabilities? caps = null)
+        HardwareVideoCapabilities? caps = null,
+        bool forceAudioOnly = false)
     {
         ParsedVideoPackage? package = ParseYtDlpPackage(
             json,
             fallbackTitle,
-            caps ?? HardwareVideoCapabilities.GetEffectiveCurrent());
+            caps ?? HardwareVideoCapabilities.GetEffectiveCurrent(),
+            out _,
+            forceAudioOnly);
         return package?.ToResolution(BackdropCatalog.NormalizeOnlineVideoHeight(maxHeight));
     }
 
@@ -2641,8 +2683,14 @@ public sealed class OnlineVideoResolver
         public bool IsMuxed => !IsVideoOnly;
     }
 
-    private static ParsedVideoPackage? ParseYtDlpPackage(string? json, string fallbackTitle, HardwareVideoCapabilities caps)
+    private static ParsedVideoPackage? ParseYtDlpPackage(
+        string? json,
+        string fallbackTitle,
+        HardwareVideoCapabilities caps,
+        out double durationSeconds,
+        bool forceAudioOnly = false)
     {
+        durationSeconds = 0;
         if (string.IsNullOrWhiteSpace(json))
         {
             return null;
@@ -2685,9 +2733,12 @@ public sealed class OnlineVideoResolver
                 title = string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle;
             }
             string? thumbnailUrl = GetJsonString(root, "thumbnail", normalizeNaNone: true);
-            double durationSeconds = GetJsonDouble(root, "duration");
+            durationSeconds = GetJsonDouble(root, "duration");
             string? duration = GetJsonString(root, "duration_string", normalizeNaNone: true) ?? FormatDuration(durationSeconds);
-            string? channel = SanitizeTextOrNull(GetJsonString(root, "channel", normalizeNaNone: true) ?? GetJsonString(root, "uploader", normalizeNaNone: true));
+            string? channel = SanitizeTextOrNull(
+                (forceAudioOnly ? GetJsonString(root, "artist", normalizeNaNone: true) : null) ??
+                GetJsonString(root, "channel", normalizeNaNone: true) ??
+                GetJsonString(root, "uploader", normalizeNaNone: true));
             bool isLive = GetJsonBool(root, "is_live");
             string? extractor = GetJsonString(root, "extractor", normalizeNaNone: true);
             string? webpageUrl = GetJsonString(root, "webpage_url", normalizeNaNone: true);
@@ -2750,7 +2801,7 @@ public sealed class OnlineVideoResolver
                     ref bestAudioIsPreview);
             }
 
-            if (videoCandidates.Count == 0)
+            if (forceAudioOnly || videoCandidates.Count == 0)
             {
                 if (bestAudioUrl is null)
                 {
@@ -3064,8 +3115,44 @@ public sealed class OnlineVideoResolver
         (extractor is not null && extractor.StartsWith("bandcamp", StringComparison.OrdinalIgnoreCase)) ||
         (url is not null && url.Contains("bandcamp.com", StringComparison.OrdinalIgnoreCase));
 
+    internal static bool IsYouTubeMusicSource(string? url) =>
+        url is not null && url.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsAudioOnlySource(string? extractor, string? url) =>
-        IsSoundCloudSource(extractor, url) || IsBandcampSource(extractor, url);
+        IsSoundCloudSource(extractor, url) || IsBandcampSource(extractor, url) || IsYouTubeMusicSource(url);
+
+    private static async Task<string?> TryFetchItunesArtworkUrlAsync(string title, string? artist, double durationSeconds, CancellationToken ct)
+    {
+        string query = string.IsNullOrWhiteSpace(artist) ? title : $"{artist} {title}";
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SuggestTimeout);
+        try
+        {
+            string url = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(query)}&entity=song&limit=5";
+            return ParseItunesArtworkUrl(await HttpHelper.Client.GetStringAsync(url, timeoutCts.Token).ConfigureAwait(false), durationSeconds);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { Safe.Ignore(ex, "OnlineVideoResolver.TryFetchItunesArtworkUrlAsync"); return null; }
+    }
+
+    internal static string? ParseItunesArtworkUrl(string? json, double? expectedDurationSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("results", out JsonElement results) || results.ValueKind != JsonValueKind.Array) return null;
+
+        foreach (JsonElement item in results.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            if (expectedDurationSeconds is > 0 && Math.Abs((GetJsonDouble(item, "trackTimeMillis") / 1000.0) - expectedDurationSeconds.Value) > 3.0) continue;
+            if (GetJsonString(item, "artworkUrl100") is { } art &&
+                TryParseHttpUri(art.Replace("100x100bb", "600x600bb", StringComparison.OrdinalIgnoreCase), out string validArt, out _))
+            {
+                return validArt;
+            }
+        }
+        return null;
+    }
 
     private static bool IsSupportedProtocol(string protocol) =>
         string.IsNullOrEmpty(protocol) ||
