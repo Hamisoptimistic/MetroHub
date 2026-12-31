@@ -11,6 +11,9 @@ using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 using Xunit;
 
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Tests;
 
 public sealed class OnlineVideoResolverTests : IDisposable
@@ -375,7 +378,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
             Channel: "Creator",
             IsLive: true);
 
-        BackdropManager.SyncOnlineVideoHistoryEntry(settings, "HTTPS://YOUTU.BE/LEGACY", fullResolved);
+        OnlineMediaEngine.SyncOnlineVideoHistoryEntry(settings, "HTTPS://YOUTU.BE/LEGACY", fullResolved);
 
         OnlineVideoHistoryItem populated = Assert.Single(settings.OnlineVideoHistory);
         Assert.Equal("Updated Title", populated.Title);
@@ -390,7 +393,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
             "Updated Title",
             IsDirect: true);
 
-        BackdropManager.SyncOnlineVideoHistoryEntry(settings, "https://youtu.be/legacy", partialResolved);
+        OnlineMediaEngine.SyncOnlineVideoHistoryEntry(settings, "https://youtu.be/legacy", partialResolved);
 
         OnlineVideoHistoryItem preserved = Assert.Single(settings.OnlineVideoHistory);
         Assert.Equal("https://i.ytimg.com/vi/1/hq.jpg", preserved.ThumbnailUrl);
@@ -408,7 +411,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
             Channel: "Second Channel",
             IsLive: false);
 
-        BackdropManager.SyncOnlineVideoHistoryEntry(settings, " https://youtu.be/new ", newResolved);
+        OnlineMediaEngine.SyncOnlineVideoHistoryEntry(settings, " https://youtu.be/new ", newResolved);
 
         Assert.Equal(2, settings.OnlineVideoHistory.Count);
         Assert.Equal("https://youtu.be/new", settings.OnlineVideoHistory[0].Url);
@@ -614,7 +617,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
     [InlineData("http://cdn.example.com/clip.webm?v=2", "mms://cdn.example.com:80/clip.webm?v=2")]
     public void WinInetVideoCacheCleaner_TryBuildWinInetMmsUrl_IgnoresLoopbackUrlsAndNormalizesRemoteHttpUrls(string? input, string? expected)
     {
-        Assert.Equal(expected, MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.TryBuildWinInetMmsUrl(input));
+        Assert.Equal(expected, MetroHub.Presentation.Media.WinInetVideoCacheCleaner.TryBuildWinInetMmsUrl(input));
     }
 
     [Theory]
@@ -625,7 +628,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
     [InlineData(null, false)]
     public void WinInetVideoCacheCleaner_IsStreamingVideoCacheUrl_IdentifiesOnlyStreamingVideoEntries(string? url, bool expected)
     {
-        Assert.Equal(expected, MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.IsStreamingVideoCacheUrl(url));
+        Assert.Equal(expected, MetroHub.Presentation.Media.WinInetVideoCacheCleaner.IsStreamingVideoCacheUrl(url));
     }
 
     [Fact]
@@ -636,9 +639,9 @@ public sealed class OnlineVideoResolverTests : IDisposable
         string videoMmsRedirected = "mms://rr1---sn-b.googlevideo.com:443/videoplayback?expire=100&ei=E1&id=o-ABC&itag=315&lmt=99";
         string audioMmsSameVideo = "mms://rr1---sn-b.googlevideo.com:443/videoplayback?expire=100&ei=E1&id=o-ABC&itag=140&ip=1.2.3.4";
 
-        Assert.True(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsSameHost, videoHttps));
-        Assert.True(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsRedirected, videoHttps));
-        Assert.False(MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.AreSameStreamingVideo(audioMmsSameVideo, videoHttps));
+        Assert.True(MetroHub.Presentation.Media.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsSameHost, videoHttps));
+        Assert.True(MetroHub.Presentation.Media.WinInetVideoCacheCleaner.AreSameStreamingVideo(videoMmsRedirected, videoHttps));
+        Assert.False(MetroHub.Presentation.Media.WinInetVideoCacheCleaner.AreSameStreamingVideo(audioMmsSameVideo, videoHttps));
     }
 
     [Fact]
@@ -676,7 +679,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 Path.GetFullPath(activeReferenced)
             };
 
-            (int count, long bytes) = MetroHub.Presentation.Controllers.WinInetVideoCacheCleaner.DeleteOrphanedVideoFiles(
+            (int count, long bytes) = MetroHub.Presentation.Media.WinInetVideoCacheCleaner.DeleteOrphanedVideoFiles(
                 root,
                 referenced,
                 cutoff);

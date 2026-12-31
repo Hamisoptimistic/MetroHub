@@ -6,6 +6,8 @@ using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub.Presentation.Views.Settings.ViewModels;
 
 /// <summary>

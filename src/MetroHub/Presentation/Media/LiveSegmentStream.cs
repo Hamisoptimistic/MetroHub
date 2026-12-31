@@ -11,7 +11,10 @@ using MetroHub.Core.Services;
 using Windows.Foundation;
 using Windows.Storage.Streams;
 
-namespace MetroHub.Presentation.Controllers;
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Controllers;
+
+namespace MetroHub.Presentation.Media;
 
 /// <summary>
 /// Bounded in-RAM <see cref="IRandomAccessStream"/> fed directly by <see cref="LiveSegmentStitcher"/>.

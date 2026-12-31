@@ -14,7 +14,10 @@ using Windows.Media.Playback;
 using Windows.Media.Streaming.Adaptive;
 using Windows.Storage.Streams;
 
-namespace MetroHub.Presentation.Controllers;
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Controllers;
+
+namespace MetroHub.Presentation.Media;
 
 internal readonly record struct DriftCorrection(double PlaybackRate, bool ShouldSeek, bool UpdateCooldown);
 internal readonly record struct Mp4SidxInfo(int InitEnd, int SidxStart, int SidxEnd, double? DurationSeconds);

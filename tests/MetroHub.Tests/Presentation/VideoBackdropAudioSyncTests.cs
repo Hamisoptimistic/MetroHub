@@ -4,6 +4,10 @@ using MetroHub.Presentation.Controllers;
 using Windows.Media.Playback;
 using Xunit;
 
+using MetroHub.Core.Media;
+
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Tests;
 
 public class VideoBackdropAudioSyncTests

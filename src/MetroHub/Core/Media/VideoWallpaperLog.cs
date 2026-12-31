@@ -5,7 +5,9 @@ using System.Threading;
 using Serilog;
 using Serilog.Core;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 /// <summary>
 /// Dedicated, size-capped Serilog sink for diagnosing local and online video wallpaper lifecycles.

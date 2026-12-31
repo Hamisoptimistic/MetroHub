@@ -9,6 +9,8 @@ using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 using MetroHub.Presentation.Themes;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub;
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Application lifecycle manages disposable fields via OnExit.")]

@@ -11,6 +11,9 @@ using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Presentation.Dialogs;
 
 /// <summary>
@@ -517,7 +520,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         try
         {
-            int maxHeight = BackdropManager.GetEffectiveOnlineVideoHeight(_settingsService.Current, url);
+            int maxHeight = OnlineMediaEngine.GetEffectiveOnlineVideoHeight(_settingsService.Current, url);
 
             OnlineVideoResolution resolved = await _onlineVideoResolver(
                     url,

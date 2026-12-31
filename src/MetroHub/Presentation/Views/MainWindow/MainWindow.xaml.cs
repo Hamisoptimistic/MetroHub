@@ -297,7 +297,7 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
 
         SetupSidebarTimers();
         MediaControlOverlay?.Attach(
-            BackdropManager,
+            BackdropManager.MediaEngine,
             () => Settings,
             () => IsDialogOpen,
             () => MetroHub.Presentation.Dialogs.OnlineVideoDialog.Show(this));

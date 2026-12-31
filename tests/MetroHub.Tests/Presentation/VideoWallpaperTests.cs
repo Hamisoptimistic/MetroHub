@@ -7,6 +7,10 @@ using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
 using Xunit;
 
+using MetroHub.Core.Media;
+
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Tests;
 
 public class VideoWallpaperTests

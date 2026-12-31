@@ -7,7 +7,10 @@ using System.Threading.Tasks;
 using System.Web;
 using MetroHub.Core.Services;
 
-namespace MetroHub.Presentation.Controllers;
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Controllers;
+
+namespace MetroHub.Presentation.Media;
 
 /// <summary>
 /// Evicts WinINet streaming cache entries (<c>mms://</c> / <c>videoplayback</c>) and orphaned

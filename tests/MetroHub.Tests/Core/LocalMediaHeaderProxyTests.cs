@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 using MetroHub.Core.Services;
 using Xunit;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub.Tests;
 
 public sealed class LocalMediaHeaderProxyTests

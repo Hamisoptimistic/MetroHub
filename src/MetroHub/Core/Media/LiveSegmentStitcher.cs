@@ -8,7 +8,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 /// <summary>
 /// Stitches sequential YouTube live WebM (&amp;sq=N video) and fMP4 (&amp;sq=N audio) segments into continuous

@@ -13,7 +13,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 /// <summary>
 /// Loopback HTTP/1.1 streaming proxy that injects upstream request headers (such as Referer,

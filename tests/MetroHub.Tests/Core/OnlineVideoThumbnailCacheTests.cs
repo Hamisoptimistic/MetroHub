@@ -10,6 +10,8 @@ using System.Windows.Media.Imaging;
 using MetroHub.Core.Services;
 using Xunit;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub.Tests;
 
 [Collection("StorageTests")]

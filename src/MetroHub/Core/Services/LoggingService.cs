@@ -5,6 +5,8 @@ using System.Threading;
 using Serilog;
 using Serilog.Events;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub.Core.Services;
 
 /// <summary>

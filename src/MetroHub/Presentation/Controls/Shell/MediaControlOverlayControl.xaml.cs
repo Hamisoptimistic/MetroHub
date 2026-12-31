@@ -11,9 +11,11 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using MetroHub.Core.Media;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
+using MetroHub.Presentation.Media;
 
 namespace MetroHub.Presentation.Controls;
 
@@ -31,7 +33,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         Buffering
     }
 
-    private BackdropManager? _backdropManager;
+    private OnlineMediaEngine? _mediaEngine;
     private Func<AppSettings>? _settingsProvider;
     private Action? _openDialogAction;
 
@@ -78,20 +80,20 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     }
 
     public void Attach(
-        BackdropManager backdropManager,
+        OnlineMediaEngine mediaEngine,
         Func<AppSettings> settingsProvider,
         Action openDialogAction)
     {
-        ArgumentNullException.ThrowIfNull(backdropManager);
+        ArgumentNullException.ThrowIfNull(mediaEngine);
         ArgumentNullException.ThrowIfNull(settingsProvider);
         ArgumentNullException.ThrowIfNull(openDialogAction);
 
         Detach();
         _isDisposed = false;
-        _backdropManager = backdropManager;
+        _mediaEngine = mediaEngine;
         _settingsProvider = settingsProvider;
         _openDialogAction = openDialogAction;
-        _backdropManager.OnlineVideoStateChanged += OnBackdropVideoStateChanged;
+        _mediaEngine.StateChanged += OnBackdropVideoStateChanged;
         RefreshPlaybackState();
     }
 
@@ -204,10 +206,10 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         ClearMenuItems(HistoryMenu, OnHistoryOptionClick);
         _faviconTasks.Clear();
 
-        if (_backdropManager != null)
+        if (_mediaEngine != null)
         {
-            _backdropManager.OnlineVideoStateChanged -= OnBackdropVideoStateChanged;
-            _backdropManager = null;
+            _mediaEngine.StateChanged -= OnBackdropVideoStateChanged;
+            _mediaEngine = null;
         }
 
         _settingsProvider = null;
@@ -249,8 +251,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void RefreshPlaybackState()
     {
-        if (_isDisposed || _backdropManager == null) return;
-        ApplyPlaybackState(_backdropManager.GetOnlineVideoPlaybackState());
+        if (_isDisposed || _mediaEngine == null) return;
+        ApplyPlaybackState(_mediaEngine.GetPlaybackState());
     }
 
     internal void ApplyPlaybackState(OnlineVideoPlaybackState state)
@@ -330,7 +332,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         if (IsControlEnabled())
         {
-            _backdropManager?.JumpToOnlineVideoLive();
+            _mediaEngine?.JumpToLive();
         }
     }
 
@@ -338,7 +340,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         if (IsControlEnabled())
         {
-            _backdropManager?.StepOnlineVideo(-1);
+            _mediaEngine?.StepHistory(-1);
         }
     }
 
@@ -346,7 +348,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         if (IsControlEnabled())
         {
-            _backdropManager?.ToggleOnlineVideoPlayPause();
+            _mediaEngine?.TogglePlayPause();
         }
     }
 
@@ -354,7 +356,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     {
         if (IsControlEnabled())
         {
-            _backdropManager?.StepOnlineVideo(1);
+            _mediaEngine?.StepHistory(1);
         }
     }
 
@@ -381,14 +383,14 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private void CommitSeek(double seconds)
     {
         if (!IsControlEnabled()) return;
-        _backdropManager?.SeekOnlineVideo(TimeSpan.FromSeconds(Math.Max(0.0, seconds)));
+        _mediaEngine?.Seek(TimeSpan.FromSeconds(Math.Max(0.0, seconds)));
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e)
     {
         if (IsControlEnabled())
         {
-            _backdropManager?.ToggleOnlineVideoMute();
+            _mediaEngine?.ToggleMute();
         }
     }
 
@@ -399,7 +401,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         _isAdjustingVolume = false;
         if (IsControlEnabled())
         {
-            _backdropManager?.SetOnlineVideoVolume(VolumeSlider.Value / 100.0, persist: true);
+            _mediaEngine?.SetVolume(VolumeSlider.Value / 100.0, persist: true);
         }
         InteractionCompleted?.Invoke();
     }
@@ -407,7 +409,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
     private void OnVolumeValueChanged(object? sender, double newValue)
     {
         if (_isSyncingUi || !IsControlEnabled()) return;
-        _backdropManager?.SetOnlineVideoVolume(newValue / 100.0, persist: !_isAdjustingVolume);
+        _mediaEngine?.SetVolume(newValue / 100.0, persist: !_isAdjustingVolume);
     }
 
     private void OnOpenDialogClick(object sender, RoutedEventArgs e)
@@ -485,15 +487,15 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
 
     private void RefreshInfoFlyout()
     {
-        if (_backdropManager == null) return;
-        bool isAudioOnly = _backdropManager.GetOnlineVideoPlaybackState().IsAudioOnly;
+        if (_mediaEngine == null) return;
+        bool isAudioOnly = _mediaEngine.GetPlaybackState().IsAudioOnly;
         Visibility videoRowVisibility = isAudioOnly ? Visibility.Collapsed : Visibility.Visible;
         InfoResolutionLabel.Visibility = videoRowVisibility;
         InfoResolutionText.Visibility = videoRowVisibility;
         InfoRangeLabel.Visibility = videoRowVisibility;
         InfoRangeText.Visibility = videoRowVisibility;
 
-        OnlineVideoInfo info = _backdropManager.GetOnlineVideoInfo();
+        OnlineVideoInfo info = _mediaEngine.GetVideoInfo();
         InfoResolutionText.Text = info.Resolution;
         InfoCodecsText.Text = info.Codecs;
         InfoBitrateText.Text = info.Bitrate;
@@ -573,7 +575,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         CloseMenus();
         if (sender is MenuItem { Tag: int height } && IsControlEnabled())
         {
-            _backdropManager?.SelectOnlineVideoQuality(height);
+            _mediaEngine?.SelectQuality(height);
         }
     }
 
@@ -582,7 +584,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         CloseMenus();
         if (sender is MenuItem { Tag: string url } && IsControlEnabled())
         {
-            _backdropManager?.SelectOnlineVideo(url);
+            _mediaEngine?.SelectVideo(url);
         }
     }
 

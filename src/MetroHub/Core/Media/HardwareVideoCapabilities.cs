@@ -4,7 +4,9 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using Windows.Media.Core;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 /// <summary>
 /// Probes local GPU D3D11 decoder profiles and Media Foundation decoder registrations once

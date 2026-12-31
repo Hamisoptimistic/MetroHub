@@ -9,6 +9,10 @@ using MetroHub.Presentation.Controllers;
 using MetroHub.Presentation.Controls;
 using Xunit;
 
+using MetroHub.Core.Media;
+
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Tests;
 
 public class MediaControlOverlayTests
@@ -40,8 +44,8 @@ public class MediaControlOverlayTests
     [Fact]
     public void ResolveAdjacentHistoryUrl_ReturnsNullWhenHistoryHasFewerThanTwoItems()
     {
-        Assert.Null(BackdropManager.ResolveAdjacentHistoryUrl(null, "https://a.test", 1));
-        Assert.Null(BackdropManager.ResolveAdjacentHistoryUrl(
+        Assert.Null(OnlineMediaEngine.ResolveAdjacentHistoryUrl(null, "https://a.test", 1));
+        Assert.Null(OnlineMediaEngine.ResolveAdjacentHistoryUrl(
             [new OnlineVideoHistoryItem("https://a.test", "A")],
             "https://a.test",
             1));
@@ -63,7 +67,7 @@ public class MediaControlOverlayTests
             new("https://c.test", "C")
         ];
 
-        string? actual = BackdropManager.ResolveAdjacentHistoryUrl(history, currentUrl, delta);
+        string? actual = OnlineMediaEngine.ResolveAdjacentHistoryUrl(history, currentUrl, delta);
         Assert.Equal(expectedUrl, actual);
     }
 
@@ -91,27 +95,27 @@ public class MediaControlOverlayTests
                 null, null, null, null, null, null, null, null,
                 (_, _) => { });
 
-            Assert.Equal(0.8, mgr.OnlineVideoVolume, precision: 3);
-            Assert.False(mgr.IsOnlineVideoMuted);
+            Assert.Equal(0.8, mgr.MediaEngine.Volume, precision: 3);
+            Assert.False(mgr.MediaEngine.IsMuted);
 
-            bool paused = mgr.ToggleOnlineVideoPlayPause();
+            bool paused = mgr.MediaEngine.TogglePlayPause();
             Assert.True(paused);
-            Assert.True(mgr.IsOnlineVideoPaused);
+            Assert.True(mgr.MediaEngine.IsPausedByUser);
 
             // Window hide/show cycle must preserve user-initiated pause.
             mgr.PauseVideo();
             mgr.ResumeVideo();
-            Assert.True(mgr.IsOnlineVideoPaused);
+            Assert.True(mgr.MediaEngine.IsPausedByUser);
 
-            mgr.SetOnlineVideoVolume(0.0, persist: false);
-            Assert.True(mgr.IsOnlineVideoMuted);
-            Assert.Equal(0.0, mgr.OnlineVideoVolume, precision: 3);
+            mgr.MediaEngine.SetVolume(0.0, persist: false);
+            Assert.True(mgr.MediaEngine.IsMuted);
+            Assert.Equal(0.0, mgr.MediaEngine.Volume, precision: 3);
 
-            bool mutedAfterToggle = mgr.ToggleOnlineVideoMute();
+            bool mutedAfterToggle = mgr.MediaEngine.ToggleMute();
             Assert.False(mutedAfterToggle);
-            Assert.Equal(0.5, mgr.OnlineVideoVolume, precision: 3);
+            Assert.Equal(0.5, mgr.MediaEngine.Volume, precision: 3);
 
-            OnlineVideoPlaybackState state = mgr.GetOnlineVideoPlaybackState();
+            OnlineVideoPlaybackState state = mgr.MediaEngine.GetPlaybackState();
             Assert.True(state.IsPaused);
             Assert.True(state.CanGoPrevious);
             Assert.True(state.CanGoNext);
@@ -143,13 +147,13 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             using var overlay = new MediaControlOverlayControl();
-            overlay.Attach(mgr, () => settings, () => { });
+            overlay.Attach(mgr.MediaEngine, () => settings, () => { });
 
             overlay.SetActive(true);
             overlay.SetActive(false);
 
             using var host = new MediaControlOverlayHost();
-            host.Attach(mgr, () => settings, () => false, () => { });
+            host.Attach(mgr.MediaEngine, () => settings, () => false, () => { });
             Assert.Equal(Visibility.Visible, host.Visibility);
 
             settings.ShowMediaControlOverlay = false;
@@ -271,19 +275,19 @@ public class MediaControlOverlayTests
                 null, null, null, null, null, null, null, null,
                 (_, _) => { });
 
-            Assert.True(mgr.SelectOnlineVideoQuality(2160));
+            Assert.True(mgr.MediaEngine.SelectQuality(2160));
             Assert.Equal(1080, settings.OnlineVideoMaxHeight);
             Assert.Equal(2160, settings.OnlineVideoHistory[0].PreferredHeight);
-            Assert.Equal(2160, BackdropManager.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
+            Assert.Equal(2160, OnlineMediaEngine.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
 
-            Assert.True(mgr.SelectOnlineVideoQuality(480));
+            Assert.True(mgr.MediaEngine.SelectQuality(480));
             Assert.Equal(1080, settings.OnlineVideoMaxHeight);
             Assert.Equal(1080, settings.OnlineVideoHistory[0].PreferredHeight);
 
             settings.BackdropType = "Mica";
-            Assert.False(mgr.SelectOnlineVideoQuality(1440));
+            Assert.False(mgr.MediaEngine.SelectQuality(1440));
             Assert.Equal(1080, settings.OnlineVideoHistory[0].PreferredHeight);
-            Assert.Equal(1080, BackdropManager.GetEffectiveOnlineVideoHeight(settings, "https://example.com/other"));
+            Assert.Equal(1080, OnlineMediaEngine.GetEffectiveOnlineVideoHeight(settings, "https://example.com/other"));
         });
     }
 
@@ -307,12 +311,12 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             DateTime t0 = new(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
-            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0, 2160));
-            Assert.Equal(OnlineVideoRetryAction.FallbackTo1080p, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddSeconds(1), 2160));
-            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddSeconds(2), 2160));
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=4k", t0, 2160));
+            Assert.Equal(OnlineVideoRetryAction.FallbackTo1080p, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=4k", t0.AddSeconds(1), 2160));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=4k", t0.AddSeconds(2), 2160));
 
             // After 4-hour CDN expiry (well past 20s cooldown), retry is allowed again.
-            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", t0.AddHours(4), 2160));
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=4k", t0.AddHours(4), 2160));
         });
     }
 
@@ -329,10 +333,10 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             DateTime t0 = new(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
-            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=hd", t0, 1080));
-            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=hd", t0.AddSeconds(2), 1080));
-            Assert.Equal(OnlineVideoRetryAction.None, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=other", t0.AddSeconds(5), 1080));
-            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=other", t0.AddSeconds(25), 1080));
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=hd", t0, 1080));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=hd", t0.AddSeconds(2), 1080));
+            Assert.Equal(OnlineVideoRetryAction.None, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=other", t0.AddSeconds(5), 1080));
+            Assert.Equal(OnlineVideoRetryAction.RetrySameHeight, mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=other", t0.AddSeconds(25), 1080));
         });
     }
 
@@ -360,7 +364,7 @@ public class MediaControlOverlayTests
             // First failure consumed same-height retry only; next immediate failure falls back to 1080p.
             Assert.Equal(
                 OnlineVideoRetryAction.FallbackTo1080p,
-                mgr.ResolveOnlineVideoRetry("https://example.com/watch?v=4k", DateTime.UtcNow.AddSeconds(1), 2160));
+                mgr.MediaEngine.ResolveRetry("https://example.com/watch?v=4k", DateTime.UtcNow.AddSeconds(1), 2160));
         });
     }
 
@@ -385,7 +389,7 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             using var overlay = new MediaControlOverlayControl();
-            overlay.Attach(mgr, () => settings, () => { });
+            overlay.Attach(mgr.MediaEngine, () => settings, () => { });
 
             var qualityButton = Assert.IsType<Button>(overlay.FindName("QualityButton"));
             var qualityText = Assert.IsType<TextBlock>(overlay.FindName("QualityButtonText"));
@@ -478,7 +482,7 @@ public class MediaControlOverlayTests
             window.Show();
             try
             {
-                overlay.Attach(mgr, () => settings, () => { });
+                overlay.Attach(mgr.MediaEngine, () => settings, () => { });
                 overlay.SetActive(true);
 
                 IReadOnlyList<ResolvedVideoQuality> variants =
@@ -533,7 +537,7 @@ public class MediaControlOverlayTests
                 Assert.False(qualityMenu.IsOpen);
                 Assert.False(overlay.IsInteracting);
                 Assert.Equal(2160, settings.OnlineVideoMaxHeight);
-                Assert.Equal(1080, BackdropManager.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
+                Assert.Equal(1080, OnlineMediaEngine.GetEffectiveOnlineVideoHeight(settings, settings.OnlineVideoUrl));
             }
             finally
             {
@@ -562,7 +566,7 @@ public class MediaControlOverlayTests
                 (_, _) => { });
 
             using var overlay = new MediaControlOverlayControl();
-            overlay.Attach(mgr, () => settings, () => { });
+            overlay.Attach(mgr.MediaEngine, () => settings, () => { });
 
             var liveBadge = Assert.IsType<Button>(overlay.FindName("LiveBadge"));
             var liveDot = Assert.IsAssignableFrom<UIElement>(overlay.FindName("LiveDot"));
@@ -617,8 +621,8 @@ public class MediaControlOverlayTests
                 null, null, null, null, null, null, null, null,
                 (_, _) => { });
 
-            Assert.False(mgr.JumpToOnlineVideoLive());
-            OnlineVideoPlaybackState state = mgr.GetOnlineVideoPlaybackState();
+            Assert.False(mgr.MediaEngine.JumpToLive());
+            OnlineVideoPlaybackState state = mgr.MediaEngine.GetPlaybackState();
             Assert.False(state.IsBuffering);
             Assert.False(state.IsBehindLive);
         });
@@ -668,7 +672,7 @@ public class MediaControlOverlayTests
             window.Show();
             try
             {
-                overlay.Attach(mgr, () => settings, () => { });
+                overlay.Attach(mgr.MediaEngine, () => settings, () => { });
                 overlay.SetActive(true);
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
 
@@ -793,7 +797,7 @@ public class MediaControlOverlayTests
             window.Show();
             try
             {
-                overlay.Attach(mgr, () => settings, () => { });
+                overlay.Attach(mgr.MediaEngine, () => settings, () => { });
                 overlay.SetActive(true);
                 overlay.ApplyPlaybackState(new OnlineVideoPlaybackState(
                     true, false, false, 1.0, TimeSpan.Zero, TimeSpan.FromMinutes(2),

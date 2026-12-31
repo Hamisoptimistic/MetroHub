@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Controllers;
+using MetroHub.Presentation.Media;
 using MetroHub.Presentation.Shaders;
 
 namespace MetroHub.Presentation.Controls;
@@ -29,7 +30,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
 
     private MediaControlOverlayWindow? _overlayWindow;
     private Window? _ownerWindow;
-    private BackdropManager? _backdropManager;
+    private OnlineMediaEngine? _mediaEngine;
     private Func<AppSettings>? _settingsProvider;
     private Func<bool>? _isDialogOpenProvider;
     private Action? _openDialogAction;
@@ -68,24 +69,24 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
     }
 
     public void Attach(
-        BackdropManager backdropManager,
+        OnlineMediaEngine mediaEngine,
         Func<AppSettings> settingsProvider,
         Func<bool> isDialogOpenProvider,
         Action openDialogAction)
     {
-        ArgumentNullException.ThrowIfNull(backdropManager);
+        ArgumentNullException.ThrowIfNull(mediaEngine);
         ArgumentNullException.ThrowIfNull(settingsProvider);
         ArgumentNullException.ThrowIfNull(isDialogOpenProvider);
         ArgumentNullException.ThrowIfNull(openDialogAction);
 
         Detach();
         _isDisposed = false;
-        _backdropManager = backdropManager;
+        _mediaEngine = mediaEngine;
         _settingsProvider = settingsProvider;
         _isDialogOpenProvider = isDialogOpenProvider;
         _openDialogAction = openDialogAction;
 
-        _barControl.Attach(backdropManager, settingsProvider, () =>
+        _barControl.Attach(mediaEngine, settingsProvider, () =>
         {
             Hide(immediate: true);
             // Defer ShowDialog until after the overlay window finishes hiding so click/capture unwinds cleanly.
@@ -200,7 +201,7 @@ public sealed class MediaControlOverlayHost : UserControl, IShaderInputBlocker, 
 
         _lastPointerScreenPos = null;
 
-        _backdropManager = null;
+        _mediaEngine = null;
         _settingsProvider = null;
         _isDialogOpenProvider = null;
         _openDialogAction = null;

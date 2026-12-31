@@ -8,7 +8,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 /// <summary>
 /// Disk-backed thumbnail fetcher and decoder for online video history cards.

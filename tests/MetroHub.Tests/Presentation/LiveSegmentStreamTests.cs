@@ -8,6 +8,10 @@ using Windows.Storage.Streams;
 using Xunit;
 using WinBuffer = Windows.Storage.Streams.Buffer;
 
+using MetroHub.Core.Media;
+
+using MetroHub.Presentation.Media;
+
 namespace MetroHub.Tests;
 
 public class LiveSegmentStreamTests

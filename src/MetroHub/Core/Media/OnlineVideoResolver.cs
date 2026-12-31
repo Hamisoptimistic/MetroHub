@@ -17,7 +17,9 @@ using System.Threading.Tasks;
 using MetroHub.Core.Models;
 using MetroHub.Presentation.Controllers;
 
-namespace MetroHub.Core.Services;
+using MetroHub.Core.Services;
+
+namespace MetroHub.Core.Media;
 
 public sealed record ResolvedVideoQuality(
     int Height,

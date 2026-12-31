@@ -11,6 +11,8 @@ using MetroHub.Core.Services;
 using MetroHub.Presentation.Dialogs;
 using Xunit;
 
+using MetroHub.Core.Media;
+
 namespace MetroHub.Tests;
 
 [Collection("StorageTests")]

@@ -21,7 +21,10 @@ using WinHttpCacheWriteBehavior = Windows.Web.Http.Filters.HttpCacheWriteBehavio
 using WinHttpClient = Windows.Web.Http.HttpClient;
 using WinHttpCookieUsageBehavior = Windows.Web.Http.Filters.HttpCookieUsageBehavior;
 
-namespace MetroHub.Presentation.Controllers;
+using MetroHub.Core.Media;
+using MetroHub.Presentation.Controllers;
+
+namespace MetroHub.Presentation.Media;
 
 /// <summary>
 /// Hosts hardware-decoded <see cref="MediaPlayer"/> video output in a <see cref="Windows.UI.Composition"/>
