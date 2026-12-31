@@ -452,7 +452,6 @@
                                          HorizontalOffset="4"
                                          VerticalOffset="4"
                                          MinWidth="148"
-                                         Focusable="False"
                                          Opened="OnSourceMenuOpened"
                                          Closed="OnSourceMenuClosed">
                                 <MenuItem x:Name="SourceYouTubeItem"
@@ -554,6 +553,11 @@
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="PickerBorder" Property="Background" Value="#0EFFFFFF" />
+                                        <Setter TargetName="PickerSearchGlyph" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                        <Setter TargetName="PickerChevron" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True">
                                         <Setter TargetName="PickerBorder" Property="Background" Value="#0EFFFFFF" />
                                         <Setter TargetName="PickerSearchGlyph" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                         <Setter TargetName="PickerChevron" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
