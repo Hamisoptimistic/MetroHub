@@ -1280,7 +1280,7 @@ public class OnlineVideoDialogViewModelTests
                         : Task.FromResult<OnlineVideoSearchResult?>(null));
 
             Assert.True(vm.IsYouTubeSource);
-            Assert.Equal("Search YouTube, or paste a link (Twitch, Kick, Bilibili, Rumble…)", vm.SearchPlaceholder);
+            Assert.Equal("Search YouTube, or paste a link from Twitch, Kick, Bilibili, Rumble, SoundCloud, Bandcamp…", vm.SearchPlaceholder);
 
             // Switch to Kick: placeholder changes, autocomplete is skipped, and no auto-search runs.
             vm.SelectSearchSource(OnlineVideoSearchSource.Kick);

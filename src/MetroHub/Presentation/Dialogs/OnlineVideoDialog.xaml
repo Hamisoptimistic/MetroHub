@@ -94,6 +94,19 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <DrawingImage x:Key="BandcampVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,24,24" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF1DA0C3" Geometry="M 0,18 L 7.5,6 L 24,6 L 16.5,18 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
             <DrawingImage.Drawing>
                 <DrawingGroup>
@@ -496,6 +509,23 @@
                                         <Image Source="{StaticResource SoundCloudVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem x:Name="SourceBandcampItem"
+                                          Tag="Bandcamp"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Bandcamp" VerticalAlignment="Center" />
+                                            <TextBlock Text="Audio"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </MenuItem.Header>
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource BandcampVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </ContextMenu>
                         </Button.ContextMenu>
                         <Button.Template>
@@ -531,6 +561,10 @@
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsSoundCloudSource}" Value="True">
                                                                 <Setter Property="Source" Value="{StaticResource SoundCloudVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsBandcampSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource BandcampVectorImage}" />
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -1032,43 +1066,53 @@
                        HorizontalAlignment="Center"
                        Margin="0,14,0,0" />
 
-            <TextBlock Text="Videos and live streams as your wallpaper."
+            <TextBlock Text="Videos, live streams, and audio."
                        FontSize="{DynamicResource TypeBodyFontSize}"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Opacity="0.78"
                        HorizontalAlignment="Center"
                        Margin="0,6,0,0" />
 
-            <StackPanel Orientation="Horizontal"
-                        HorizontalAlignment="Center"
-                        Margin="0,32,0,0">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource YouTubeVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="YouTube" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+            <StackPanel HorizontalAlignment="Center" Margin="0,32,0,0">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource YouTubeVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="YouTube" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource TwitchVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Twitch" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource KickVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Kick" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource BilibiliVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Bilibili" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image Source="{StaticResource RumbleVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Rumble" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource TwitchVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="Twitch" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource KickVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="Kick" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource BilibiliVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="Bilibili" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource RumbleVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="Rumble" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
-                    <Image Source="{StaticResource M3u8VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="M3U8" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Image Source="{StaticResource Mp4VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="MP4" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource SoundCloudVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="SoundCloud" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource BandcampVectorImage}" Width="20" Height="20" Stretch="Uniform" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Bandcamp" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <Image Source="{StaticResource M3u8VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="M3U8" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image Source="{StaticResource Mp4VectorImage}" Width="22" Height="22" Stretch="Uniform" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="MP4" FontSize="{DynamicResource TypeBodyFontSize}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
         </StackPanel>

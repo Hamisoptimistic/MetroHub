@@ -1824,6 +1824,39 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void ParseBandcampApiResultsJson_FiltersNonTracksAndBuildsArtworkUrl()
+    {
+        string json = """
+            {
+              "auto": {
+                "results": [
+                  { "type": "b", "name": "C418", "item_url_root": "https://c418.bandcamp.com" },
+                  { "type": "a", "name": "one", "art_id": 1911559443, "item_url_path": "https://c418.bandcamp.com/album/one" },
+                  { "type": "t", "name": "stranger_think", "band_name": "C418", "art_id": 2851259844, "item_url_path": "https://c418.bandcamp.com/track/stranger-think", "img": "https://f4.bcbits.com/img/2851259844_3.jpg" },
+                  { "type": "t", "name": "stranger_think dup", "band_name": "C418", "art_id": 2851259844, "item_url_path": "https://c418.bandcamp.com/track/stranger-think" },
+                  { "type": "t", "name": "bad url", "band_name": "X", "item_url_path": "not-a-url" },
+                  { "type": "t", "name": "Fallback Art", "band_name": "Indie", "art_id": null, "item_url_path": "https://indie.bandcamp.com/track/fallback", "img": "https://f4.bcbits.com/img/a12345_3.jpg" }
+                ]
+              }
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParseBandcampApiResultsJson(json);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal("https://c418.bandcamp.com/track/stranger-think", results[0].Url);
+        Assert.Equal("stranger_think", results[0].Title);
+        Assert.Equal("C418", results[0].Channel);
+        Assert.Equal("https://f4.bcbits.com/img/a2851259844_2.jpg", results[0].ThumbnailUrl);
+        Assert.True(results[0].IsAudioOnly);
+        Assert.False(results[0].IsLive);
+
+        Assert.Equal("https://indie.bandcamp.com/track/fallback", results[1].Url);
+        Assert.Equal("https://f4.bcbits.com/img/a12345_3.jpg", results[1].ThumbnailUrl);
+        Assert.True(results[1].IsAudioOnly);
+    }
+
+    [Fact]
     public void ParseYtDlpJson_SoundCloud_PicksBestAudioAndDetectsPreview()
     {
         string fullJson = """

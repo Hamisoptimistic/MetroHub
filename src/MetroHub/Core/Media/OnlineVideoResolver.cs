@@ -67,7 +67,8 @@ public enum OnlineVideoSearchSource
     YouTube,
     Twitch,
     Kick,
-    SoundCloud
+    SoundCloud,
+    Bandcamp
 }
 
 public sealed record OnlineVideoSearchResult(
@@ -575,6 +576,19 @@ public sealed class OnlineVideoResolver
             yield break;
         }
 
+        if (source == OnlineVideoSearchSource.Bandcamp)
+        {
+            statusCallback?.Invoke($"Searching {sourceName}…");
+            var bcSw = Stopwatch.StartNew();
+            IReadOnlyList<OnlineVideoSearchResult> tracks = await SearchBandcampApiAsync(trimmedQuery, ct).ConfigureAwait(false);
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  bandcamp api results={tracks.Count}  {bcSw.ElapsedMilliseconds}ms");
+            foreach (OnlineVideoSearchResult track in tracks)
+            {
+                yield return track;
+            }
+            yield break;
+        }
+
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke($"Searching {sourceName}…");
 
@@ -860,7 +874,7 @@ public sealed class OnlineVideoResolver
     }
 
     internal static bool IsKeywordSearchSource(OnlineVideoSearchSource source) =>
-        source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.SoundCloud;
+        source is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp;
 
     internal static bool IsChannelSearchSource(OnlineVideoSearchSource source) =>
         source is OnlineVideoSearchSource.Twitch or OnlineVideoSearchSource.Kick;
@@ -870,6 +884,7 @@ public sealed class OnlineVideoResolver
         OnlineVideoSearchSource.Twitch => "Twitch",
         OnlineVideoSearchSource.Kick => "Kick",
         OnlineVideoSearchSource.SoundCloud => "SoundCloud",
+        OnlineVideoSearchSource.Bandcamp => "Bandcamp",
         _ => "YouTube"
     };
 
@@ -990,6 +1005,113 @@ public sealed class OnlineVideoResolver
         }
 
         throw new InvalidOperationException("Couldn't search SoundCloud right now. Try again.");
+    }
+
+    private static async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchBandcampApiAsync(string query, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SoundCloudApiTimeout);
+
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("search_text", query);
+            writer.WriteString("search_filter", "t");
+            writer.WriteBoolean("full_page", false);
+            writer.WriteNull("fan_id");
+            writer.WriteEndObject();
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic")
+        {
+            Content = new ByteArrayContent(ms.ToArray())
+        };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+
+        using HttpResponseMessage response = await HttpHelper.Client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new InvalidOperationException("Bandcamp is temporarily limiting searches. Try again in a moment.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException("Couldn't search Bandcamp right now. Try again.");
+        }
+
+        string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        return ParseBandcampApiResultsJson(json);
+    }
+
+    internal static IReadOnlyList<OnlineVideoSearchResult> ParseBandcampApiResultsJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("auto", out JsonElement auto) ||
+                auto.ValueKind != JsonValueKind.Object ||
+                !auto.TryGetProperty("results", out JsonElement items) ||
+                items.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<OnlineVideoSearchResult>(items.GetArrayLength());
+            var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (JsonElement item in items.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (!string.Equals(GetJsonString(item, "type"), "t", StringComparison.Ordinal)) continue;
+
+                string? rawUrl = GetJsonString(item, "item_url_path");
+                if (!TryParseHttpUri(rawUrl, out string trackUrl, out _)) continue;
+                if (!seenUrls.Add(trackUrl)) continue;
+
+                string? title = SanitizeTextOrNull(GetJsonString(item, "name"));
+                if (title is null) continue;
+
+                string? channel = SanitizeTextOrNull(GetJsonString(item, "band_name"));
+                long artId = GetJsonLong(item, "art_id");
+                // autocomplete_elastic omits the 'a' prefix on track img URLs (404); rebuild from art_id when present.
+                string? thumbnailUrl = artId > 0
+                    ? $"https://f4.bcbits.com/img/a{artId}_2.jpg"
+                    : (TryParseHttpUri(NormalizeThumbnailUrl(GetJsonString(item, "img")), out string fallbackImg, out _) ? fallbackImg : null);
+
+                results.Add(new OnlineVideoSearchResult(
+                    trackUrl,
+                    title,
+                    thumbnailUrl,
+                    Duration: null,
+                    channel,
+                    IsLive: false,
+                    ViewCount: null,
+                    UploadedAgo: null,
+                    IsAudioOnly: true));
+            }
+
+            return results;
+        }
     }
 
     private static async Task<string?> GetSoundCloudClientIdAsync(bool allowCache, CancellationToken ct)

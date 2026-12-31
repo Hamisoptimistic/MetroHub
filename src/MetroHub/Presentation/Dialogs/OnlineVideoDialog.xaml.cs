@@ -123,6 +123,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         SourceTwitchItem.IsChecked = _viewModel.IsTwitchSource;
         SourceKickItem.IsChecked = _viewModel.IsKickSource;
         SourceSoundCloudItem.IsChecked = _viewModel.IsSoundCloudSource;
+        SourceBandcampItem.IsChecked = _viewModel.IsBandcampSource;
         SourcePickerMenu.PlacementTarget = SourcePickerButton;
         SourcePickerMenu.IsOpen = true;
     }

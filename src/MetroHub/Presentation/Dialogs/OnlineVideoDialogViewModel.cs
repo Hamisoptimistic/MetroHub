@@ -237,6 +237,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(IsTwitchSource))]
     [NotifyPropertyChangedFor(nameof(IsKickSource))]
     [NotifyPropertyChangedFor(nameof(IsSoundCloudSource))]
+    [NotifyPropertyChangedFor(nameof(IsBandcampSource))]
     [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
 
@@ -252,12 +253,14 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsTwitchSource => SearchSource == OnlineVideoSearchSource.Twitch;
     public bool IsKickSource => SearchSource == OnlineVideoSearchSource.Kick;
     public bool IsSoundCloudSource => SearchSource == OnlineVideoSearchSource.SoundCloud;
+    public bool IsBandcampSource => SearchSource == OnlineVideoSearchSource.Bandcamp;
     public string SearchPlaceholder => SearchSource switch
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
         OnlineVideoSearchSource.Kick => "Find a Kick streamer, or paste any link...",
         OnlineVideoSearchSource.SoundCloud => "Search SoundCloud, or paste a link...",
-        _ => "Search YouTube, or paste a link (Twitch, Kick, Bilibili, Rumble…)"
+        OnlineVideoSearchSource.Bandcamp => "Search Bandcamp, or paste a link...",
+        _ => "Search YouTube, or paste a link from Twitch, Kick, Bilibili, Rumble, SoundCloud, Bandcamp…"
     };
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
@@ -749,7 +752,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 ErrorText = activeSource switch
                 {
                     OnlineVideoSearchSource.YouTube => NoResultsError,
-                    OnlineVideoSearchSource.SoundCloud => "No tracks found.",
+                    OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp => "No tracks found.",
                     _ => $"No live stream or videos found for \"{normalizedQuery}\"."
                 };
                 return;
