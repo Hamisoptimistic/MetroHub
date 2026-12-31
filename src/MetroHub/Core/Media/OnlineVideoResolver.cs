@@ -400,12 +400,10 @@ public sealed class OnlineVideoResolver
         return resolved;
     }
 
-    private const int SearchFetchCount = 30;
     private const int SoundCloudApiLimit = 100;
     internal const int SearchStreamFetchCount = 80;
     internal const int MaxSearchResults = 18;
     internal const int MaxSuggestions = 6;
-    private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan SearchStreamTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SoundCloudApiTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ChannelLiveCheckTimeout = TimeSpan.FromSeconds(12);
@@ -511,69 +509,6 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    public async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchYouTubeAsync(
-        string query,
-        Action<string>? statusCallback = null,
-        CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        string trimmedQuery = SanitizeSearchQuery(query);
-        if (trimmedQuery.Length == 0)
-        {
-            return [];
-        }
-
-        int rid = VideoWallpaperLog.NextId();
-        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
-        {
-            VideoWallpaperLog.Warn("Search", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
-            throw new InvalidOperationException(BotBlockMessage);
-        }
-
-        await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
-        statusCallback?.Invoke("Searching YouTube…");
-
-        var sw = Stopwatch.StartNew();
-        ProcessStartInfo psi = BuildSearchStartInfo(trimmedQuery, SearchFetchCount);
-        int exitCode;
-        string stdout;
-        string stderr;
-        try
-        {
-            (exitCode, stdout, stderr) = _processRunner is not null
-                ? await _processRunner(psi, ct).ConfigureAwait(false)
-                : await RunProcessAsync(psi, SearchTimeout, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            VideoWallpaperLog.Info("Search", "Cancel", $"r{rid}  cancelled after {sw.ElapsedMilliseconds}ms");
-            throw;
-        }
-        catch (Exception ex)
-        {
-            VideoWallpaperLog.Error(ex, "OnlineVideoResolver.SearchYouTubeAsync", "Search", "Failed", $"r{rid}  yt-dlp search failed after {sw.ElapsedMilliseconds}ms");
-            throw;
-        }
-
-        if (exitCode != 0)
-        {
-            string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
-            VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchYouTubeAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
-            if (IsBotCheckError(stderr))
-            {
-                Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
-                throw new InvalidOperationException(BotBlockMessage);
-            }
-
-            string detail = FirstNonEmptyLine(stderr);
-            throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? DefaultSearchErrorMessage : detail);
-        }
-
-        IReadOnlyList<OnlineVideoSearchResult> results = ParseSearchResultsJson(stdout, MaxSearchResults);
-        VideoWallpaperLog.Info("Search", "Done", $"r{rid}  results={results.Count}  {sw.ElapsedMilliseconds}ms");
-        return results;
-    }
-
     public async IAsyncEnumerable<OnlineVideoSearchResult> SearchYouTubeStreamAsync(
         string query,
         Action<string>? statusCallback = null,
@@ -590,14 +525,20 @@ public sealed class OnlineVideoResolver
         }
 
         int rid = VideoWallpaperLog.NextId();
-        if (source == OnlineVideoSearchSource.YouTube &&
-            DateTime.UtcNow.Ticks < Interlocked.Read(ref _youTubeCooldownUntilTicks))
-        {
-            VideoWallpaperLog.Warn("Search", "Cooldown", $"r{rid}  YouTube bot-check cooldown active");
-            throw new InvalidOperationException(BotBlockMessage);
-        }
-
         string sourceName = FormatSearchSourceName(source);
+        if (source == OnlineVideoSearchSource.YouTube)
+        {
+            statusCallback?.Invoke($"Searching {sourceName}…");
+            var ytSw = Stopwatch.StartNew();
+            int ytCount = 0;
+            await foreach (OnlineVideoSearchResult video in SearchYouTubeInnerTubeStreamAsync(trimmedQuery, ct).ConfigureAwait(false))
+            {
+                ytCount++;
+                yield return video;
+            }
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  youtube innertube results={ytCount}  {ytSw.ElapsedMilliseconds}ms");
+            yield break;
+        }
         if (source == OnlineVideoSearchSource.SoundCloud)
         {
             statusCallback?.Invoke($"Searching {sourceName}…");
@@ -743,15 +684,7 @@ public sealed class OnlineVideoResolver
                 {
                     string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
                     VideoWallpaperLog.Error(null, "OnlineVideoResolver.SearchYouTubeStreamAsync", "Search", "Failed", $"r{rid}  yt-dlp exit={process.ExitCode}  yielded={yielded}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
-                    if (source == OnlineVideoSearchSource.YouTube && IsBotCheckError(stderr))
-                    {
-                        Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
-                        if (yielded == 0)
-                        {
-                            throw new InvalidOperationException(BotBlockMessage);
-                        }
-                    }
-                    else if (yielded == 0 && !(IsChannelSearchSource(source) && IsChannelMissingOrOfflineError(stderr)))
+                    if (yielded == 0 && !(IsChannelSearchSource(source) && IsChannelMissingOrOfflineError(stderr)))
                     {
                         string detail = FirstNonEmptyLine(stderr);
                         throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? DefaultSearchErrorMessage : detail);
@@ -982,9 +915,9 @@ public sealed class OnlineVideoResolver
 
     internal static ProcessStartInfo BuildSearchStartInfo(
         string query,
-        int fetchCount = SearchFetchCount,
+        int fetchCount,
         bool streamJsonLines = false,
-        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
+        OnlineVideoSearchSource source = OnlineVideoSearchSource.Twitch)
     {
         var psi = CreateBaseYtDlpStartInfo();
         psi.ArgumentList.Add("--encoding");
@@ -992,16 +925,6 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--flat-playlist");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
-        if (source == OnlineVideoSearchSource.YouTube)
-        {
-            psi.ArgumentList.Add("--extractor-args");
-            psi.ArgumentList.Add("youtubetab:approximate_date");
-            psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
-            psi.ArgumentList.Add("--");
-            psi.ArgumentList.Add($"ytsearch{fetchCount}:{SanitizeSearchQuery(query)}");
-            return psi;
-        }
-
         psi.ArgumentList.Add("--playlist-end");
         psi.ArgumentList.Add(fetchCount.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add(streamJsonLines ? "--dump-json" : "--dump-single-json");
@@ -1100,10 +1023,14 @@ public sealed class OnlineVideoResolver
         return ParseBandcampApiResultsJson(json);
     }
 
-    private static async Task<string?> PostYouTubeMusicInnerTubeAsync(
+    private static async Task<string?> PostInnerTubeAsync(
+        string host,
+        string clientName,
+        string clientVersion,
         string endpoint,
         Action<Utf8JsonWriter> writeFields,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? region = null)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(SoundCloudApiTimeout);
@@ -1114,24 +1041,24 @@ public sealed class OnlineVideoResolver
             writer.WriteStartObject();
             writer.WriteStartObject("context");
             writer.WriteStartObject("client");
-            writer.WriteString("clientName", "WEB_REMIX");
-            writer.WriteString("clientVersion", "1.20240925.01.00");
+            writer.WriteString("clientName", clientName);
+            writer.WriteString("clientVersion", clientVersion);
             writer.WriteString("hl", "en");
-            writer.WriteString("gl", "US");
+            if (region is not null) writer.WriteString("gl", region);
             writer.WriteEndObject();
             writer.WriteEndObject();
             writeFields(writer);
             writer.WriteEndObject();
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://music.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/youtubei/v1/{endpoint}?prettyPrint=false")
         {
             Content = new ByteArrayContent(ms.ToArray())
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
-        request.Headers.Referrer = new Uri("https://music.youtube.com/");
-        request.Headers.TryAddWithoutValidation("Origin", "https://music.youtube.com");
+        request.Headers.Referrer = new Uri($"https://{host}/");
+        request.Headers.TryAddWithoutValidation("Origin", $"https://{host}");
 
         using HttpResponseMessage response = await HttpHelper.Client
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -1139,7 +1066,8 @@ public sealed class OnlineVideoResolver
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            throw new InvalidOperationException("YouTube Music is temporarily limiting searches. Try again in a moment.");
+            string label = string.Equals(clientName, "WEB_REMIX", StringComparison.Ordinal) ? "YouTube Music" : "YouTube";
+            throw new InvalidOperationException($"{label} is temporarily limiting searches. Try again in a moment.");
         }
 
         return response.IsSuccessStatusCode
@@ -1147,16 +1075,192 @@ public sealed class OnlineVideoResolver
             : null;
     }
 
+    private static async IAsyncEnumerable<OnlineVideoSearchResult> SearchYouTubeInnerTubeStreamAsync(
+        string query,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        string? continuation = null;
+        int yielded = 0;
+
+        while (yielded < SearchStreamFetchCount)
+        {
+            string? token = continuation;
+            string? json;
+            try
+            {
+                json = await PostInnerTubeAsync(
+                    "www.youtube.com",
+                    "WEB",
+                    "2.20240925.01.00",
+                    "search",
+                    w =>
+                    {
+                        if (token is null) w.WriteString("query", query);
+                        else w.WriteString("continuation", token);
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception) when (yielded > 0)
+            {
+                yield break;
+            }
+
+            if (json is null)
+            {
+                if (yielded == 0) throw new InvalidOperationException(DefaultSearchErrorMessage);
+                yield break;
+            }
+
+            (List<OnlineVideoSearchResult> items, continuation) = ParseYouTubeSearchPageJson(json, seenIds);
+            if (items.Count == 0) yield break;
+
+            foreach (OnlineVideoSearchResult item in items)
+            {
+                yield return item;
+                if (++yielded >= SearchStreamFetchCount) yield break;
+            }
+
+            if (string.IsNullOrWhiteSpace(continuation) || string.Equals(continuation, token, StringComparison.Ordinal)) yield break;
+        }
+    }
+
+    internal static (List<OnlineVideoSearchResult> Items, string? ContinuationToken) ParseYouTubeSearchPageJson(
+        string? json,
+        HashSet<string>? seenIds = null)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return ([], null);
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException) { return ([], null); }
+
+        using (doc)
+        {
+            seenIds ??= new HashSet<string>(StringComparer.Ordinal);
+            var items = new List<OnlineVideoSearchResult>();
+            string? nextToken = null;
+
+            var stack = new Stack<JsonElement>();
+            stack.Push(doc.RootElement);
+            while (stack.Count > 0)
+            {
+                JsonElement current = stack.Pop();
+                if (current.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty prop in current.EnumerateObject())
+                    {
+                        if (prop.NameEquals("videoRenderer") && prop.Value.ValueKind == JsonValueKind.Object)
+                        {
+                            if (TryParseYouTubeVideoRenderer(prop.Value, seenIds, out OnlineVideoSearchResult? item) && item is not null)
+                            {
+                                items.Add(item);
+                            }
+                        }
+                        else if (nextToken is null &&
+                                 prop.NameEquals("continuationItemRenderer") &&
+                                 prop.Value.ValueKind == JsonValueKind.Object &&
+                                 prop.Value.TryGetProperty("continuationEndpoint", out JsonElement ce) && ce.ValueKind == JsonValueKind.Object &&
+                                 ce.TryGetProperty("continuationCommand", out JsonElement cc) && cc.ValueKind == JsonValueKind.Object)
+                        {
+                            nextToken = GetJsonString(cc, "token");
+                        }
+                        else if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        {
+                            stack.Push(prop.Value);
+                        }
+                    }
+                }
+                else if (current.ValueKind == JsonValueKind.Array)
+                {
+                    for (int i = current.GetArrayLength() - 1; i >= 0; i--)
+                    {
+                        JsonElement el = current[i];
+                        if (el.ValueKind is JsonValueKind.Object or JsonValueKind.Array) stack.Push(el);
+                    }
+                }
+            }
+
+            return (items, nextToken);
+        }
+    }
+
+    private static bool TryParseYouTubeVideoRenderer(
+        JsonElement v,
+        HashSet<string> seenIds,
+        out OnlineVideoSearchResult? result)
+    {
+        result = null;
+        if (v.TryGetProperty("upcomingEventData", out JsonElement upcoming) && upcoming.ValueKind == JsonValueKind.Object) return false;
+
+        string? videoId = GetJsonString(v, "videoId");
+        if (!IsSafeVideoId(videoId) || !seenIds.Add(videoId!)) return false;
+
+        string title = SanitizeTitle(v.TryGetProperty("title", out JsonElement t) ? GetInnerTubeText(t) : null);
+        if (string.IsNullOrWhiteSpace(title)) return false;
+
+        bool isLive = false;
+        if (v.TryGetProperty("badges", out JsonElement badges) && badges.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement b in badges.EnumerateArray())
+            {
+                if (b.ValueKind == JsonValueKind.Object &&
+                    b.TryGetProperty("metadataBadgeRenderer", out JsonElement mbr) &&
+                    mbr.ValueKind == JsonValueKind.Object &&
+                    string.Equals(GetJsonString(mbr, "style"), "BADGE_STYLE_TYPE_LIVE_NOW", StringComparison.Ordinal))
+                {
+                    isLive = true;
+                    break;
+                }
+            }
+        }
+
+        string? duration = !isLive && v.TryGetProperty("lengthText", out JsonElement len)
+            ? SanitizeTextOrNull(GetInnerTubeText(len))
+            : null;
+        string? channel = v.TryGetProperty("ownerText", out JsonElement owner)
+            ? SanitizeTextOrNull(GetInnerTubeText(owner))
+            : null;
+        string? viewCount = v.TryGetProperty("shortViewCountText", out JsonElement views)
+            ? SanitizeTextOrNull(GetInnerTubeText(views))
+            : null;
+        string? uploadedAgo = !isLive && v.TryGetProperty("publishedTimeText", out JsonElement age)
+            ? SanitizeTextOrNull(GetInnerTubeText(age))
+            : null;
+        string? thumbnailUrl = v.TryGetProperty("thumbnail", out JsonElement thumbObj) && thumbObj.ValueKind == JsonValueKind.Object
+            ? SelectSearchThumbnailUrl(thumbObj, videoId, OnlineVideoSearchSource.YouTube)
+            : $"https://i.ytimg.com/vi/{videoId}/mqdefault.jpg";
+
+        result = new OnlineVideoSearchResult(
+            $"https://www.youtube.com/watch?v={videoId}",
+            title,
+            thumbnailUrl,
+            duration,
+            channel,
+            isLive,
+            viewCount,
+            uploadedAgo,
+            IsAudioOnly: false);
+        return true;
+    }
+
     private static async Task<IReadOnlyList<OnlineVideoSearchResult>> SearchYouTubeMusicApiAsync(string query, CancellationToken ct)
     {
-        string? json = await PostYouTubeMusicInnerTubeAsync(
+        string? json = await PostInnerTubeAsync(
+            "music.youtube.com",
+            "WEB_REMIX",
+            "1.20240925.01.00",
             "search",
             w =>
             {
                 w.WriteString("query", query);
                 w.WriteString("params", YouTubeMusicSongsParams);
             },
-            ct).ConfigureAwait(false);
+            ct,
+            region: "US").ConfigureAwait(false);
 
         return json is null
             ? throw new InvalidOperationException("Couldn't search YouTube Music right now. Try again.")
@@ -1222,7 +1326,7 @@ public sealed class OnlineVideoResolver
     {
         try
         {
-            string? json = await PostYouTubeMusicInnerTubeAsync("next", w => w.WriteString("videoId", videoId), ct).ConfigureAwait(false);
+            string? json = await PostInnerTubeAsync("music.youtube.com", "WEB_REMIX", "1.20240925.01.00", "next", w => w.WriteString("videoId", videoId), ct, region: "US").ConfigureAwait(false);
             return ParseYouTubeMusicNextArtworkUrl(json, videoId);
         }
         catch (OperationCanceledException) { return null; }
@@ -1282,15 +1386,21 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    private static string? GetFlexColumnText(JsonElement col)
+    private static string? GetFlexColumnText(JsonElement col) =>
+        col.ValueKind == JsonValueKind.Object &&
+        col.TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out JsonElement ren) && ren.ValueKind == JsonValueKind.Object &&
+        ren.TryGetProperty("text", out JsonElement text)
+            ? GetInnerTubeText(text)
+            : null;
+
+    private static string? GetInnerTubeText(JsonElement obj)
     {
-        if (col.ValueKind != JsonValueKind.Object ||
-            !col.TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out JsonElement ren) || ren.ValueKind != JsonValueKind.Object ||
-            !ren.TryGetProperty("text", out JsonElement text) || text.ValueKind != JsonValueKind.Object ||
-            !text.TryGetProperty("runs", out JsonElement runs) || runs.ValueKind != JsonValueKind.Array)
+        if (obj.ValueKind != JsonValueKind.Object) return null;
+        if (obj.TryGetProperty("simpleText", out JsonElement simple) && simple.ValueKind == JsonValueKind.String)
         {
-            return null;
+            return simple.GetString();
         }
+        if (!obj.TryGetProperty("runs", out JsonElement runs) || runs.ValueKind != JsonValueKind.Array) return null;
 
         var sb = new StringBuilder();
         foreach (JsonElement run in runs.EnumerateArray())
@@ -1645,57 +1755,11 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    internal static IReadOnlyList<OnlineVideoSearchResult> ParseSearchResultsJson(string? json, int maxResults = MaxSearchResults)
-    {
-        if (string.IsNullOrWhiteSpace(json) || maxResults <= 0)
-        {
-            return [];
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        using (doc)
-        {
-            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("entries", out JsonElement entries) ||
-                entries.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var results = new List<OnlineVideoSearchResult>(Math.Min(maxResults, entries.GetArrayLength()));
-            var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (JsonElement entry in entries.EnumerateArray())
-            {
-                if (results.Count >= maxResults)
-                {
-                    break;
-                }
-
-                if (TryParseSearchEntry(entry, seenUrls, out OnlineVideoSearchResult? result) && result is not null)
-                {
-                    results.Add(result);
-                }
-            }
-
-            return results;
-        }
-    }
-
     private static bool TryParseSearchEntry(
         JsonElement entry,
         HashSet<string> seenUrls,
         out OnlineVideoSearchResult? result,
-        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
+        OnlineVideoSearchSource source)
     {
         result = null;
         if (entry.ValueKind != JsonValueKind.Object)
@@ -1776,47 +1840,23 @@ public sealed class OnlineVideoResolver
     private static string? ResolveSearchEntryUrl(
         JsonElement entry,
         out string? videoId,
-        OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
+        OnlineVideoSearchSource source)
     {
         videoId = null;
-        bool isYouTubeSearch = source == OnlineVideoSearchSource.YouTube;
-        string? webpageUrl = GetJsonString(entry, "webpage_url", normalizeNaNone: true);
-        if (isYouTubeSearch && IsDisallowedSearchUrl(webpageUrl))
-        {
-            return null;
-        }
-
         string? rawUrl = GetJsonString(entry, "url", normalizeNaNone: true);
-        if (isYouTubeSearch && IsDisallowedSearchUrl(rawUrl))
-        {
-            return null;
-        }
-
         string? rawId = GetJsonString(entry, "id", normalizeNaNone: true);
-        if (!string.IsNullOrWhiteSpace(rawId) && rawId.IndexOfAny([' ', '/', '?', '&', '#']) < 0)
+        if (IsSafeVideoId(rawId))
         {
             videoId = rawId;
         }
 
-        if (TryParseHttpUri(rawUrl, out string validUrl, out _))
-        {
-            return source == OnlineVideoSearchSource.Kick ? StripSmuggleFragment(validUrl) : validUrl;
-        }
-
-        string? id = videoId ?? rawUrl;
-        if (string.IsNullOrWhiteSpace(id) || id.IndexOfAny([' ', '/', '?', '&', '#']) >= 0)
-        {
-            return null;
-        }
-
-        videoId = id;
-        return source == OnlineVideoSearchSource.YouTube ? $"https://www.youtube.com/watch?v={id}" : null;
+        return TryParseHttpUri(rawUrl, out string validUrl, out _)
+            ? (source == OnlineVideoSearchSource.Kick ? StripSmuggleFragment(validUrl) : validUrl)
+            : null;
     }
 
     private static bool IsAllowedSearchExtractor(string ieKey, OnlineVideoSearchSource source) => source switch
     {
-        OnlineVideoSearchSource.YouTube =>
-            string.Equals(ieKey, "Youtube", StringComparison.OrdinalIgnoreCase),
         OnlineVideoSearchSource.Twitch =>
             string.Equals(ieKey, "TwitchVod", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ieKey, "TwitchStream", StringComparison.OrdinalIgnoreCase),
@@ -1830,27 +1870,6 @@ public sealed class OnlineVideoResolver
     {
         int idx = url.IndexOf("#__youtubedl_smuggle=", StringComparison.OrdinalIgnoreCase);
         return idx >= 0 ? url[..idx] : url;
-    }
-
-    private static bool IsDisallowedSearchUrl(string? candidate)
-    {
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            return false;
-        }
-
-        if (candidate.Contains("/shorts/", StringComparison.OrdinalIgnoreCase) ||
-            candidate.Contains("/channel/", StringComparison.OrdinalIgnoreCase) ||
-            candidate.Contains("/c/", StringComparison.OrdinalIgnoreCase) ||
-            candidate.Contains("/user/", StringComparison.OrdinalIgnoreCase) ||
-            candidate.Contains("/@", StringComparison.Ordinal) ||
-            candidate.Contains("/playlist", StringComparison.OrdinalIgnoreCase) ||
-            candidate.Contains("list=", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private static string? SelectSearchThumbnailUrl(
