@@ -33,6 +33,7 @@ public class MediaControlOverlayTests
     [InlineData("https://youtu.be/mKCieTImjvU", "https://www.youtube.com/")]
     [InlineData("https://www.twitch.tv/shroud", "https://www.twitch.tv/")]
     [InlineData("https://api.soundcloud.com/tracks/498963372", "https://soundcloud.com/")]
+    [InlineData("https://c418.bandcamp.com/track/sweden", "https://bandcamp.com/")]
     [InlineData("https://www.bilibili.com/video/BV1xx411c7mD", "https://www.bilibili.com/")]
     [InlineData(@"C:\Videos\local.mp4", null)]
     [InlineData("", null)]

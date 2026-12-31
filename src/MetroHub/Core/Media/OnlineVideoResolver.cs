@@ -163,7 +163,8 @@ public sealed class OnlineVideoResolver
 
         return DefaultResolveErrorMessage;
     }
-    private static readonly string[] DirectExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
+    private static readonly string[] DirectVideoExtensions = [".mp4", ".m3u8", ".webm", ".mkv", ".mov"];
+    private static readonly string[] DirectAudioExtensions = [".mp3", ".m4a", ".aac", ".ogg", ".wav"];
     private static readonly HashSet<string> NonMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         "mhtml", "mpd", "html", "htm", "xhtml", "php", "aspx", "json", "txt",
@@ -249,10 +250,18 @@ public sealed class OnlineVideoResolver
             throw new ArgumentException("Enter a valid HTTP or HTTPS video URL.", nameof(url));
         }
 
-        if (IsDirectMediaUrl(trimmedUrl))
+        if (TryGetDirectMedia(trimmedUrl, out string directExt, out bool isDirectAudio))
         {
             VideoWallpaperLog.Info("Resolve", "Direct", $"r{rid}  stream={VideoWallpaperLog.SummarizeUrl(trimmedUrl)}");
-            return new OnlineVideoResolution(trimmedUrl, DeriveDirectTitle(trimmedUrl), IsDirect: true, Qualities: []);
+            string ext = directExt.TrimStart('.');
+            return new OnlineVideoResolution(
+                trimmedUrl,
+                DeriveDirectTitle(trimmedUrl),
+                IsDirect: true,
+                Qualities: [],
+                FileExtension: ext,
+                AudioCodec: isDirectAudio ? ext : null,
+                IsAudioOnly: isDirectAudio);
         }
 
         trimmedUrl = CanonicalizeInputUrl(trimmedUrl);
@@ -2086,7 +2095,15 @@ public sealed class OnlineVideoResolver
         };
         psi.ArgumentList.Add("--encoding");
         psi.ArgumentList.Add("utf-8");
-        psi.ArgumentList.Add("--no-playlist");
+        if (ShouldFetchFirstPlaylistItem(url))
+        {
+            psi.ArgumentList.Add("--playlist-items");
+            psi.ArgumentList.Add("1");
+        }
+        else
+        {
+            psi.ArgumentList.Add("--no-playlist");
+        }
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--ignore-config");
         if (IsYouTubeUrl(url))
@@ -2261,18 +2278,37 @@ public sealed class OnlineVideoResolver
         }
     }
 
-    internal static bool IsDirectMediaUrl(string? url)
+    private static bool ShouldFetchFirstPlaylistItem(string url) =>
+        (IsBandcampSource(null, url) && !url.Contains("/track/", StringComparison.OrdinalIgnoreCase)) ||
+        (IsSoundCloudSource(null, url) && url.Contains("/sets/", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsDirectMediaUrl(string? url) => TryGetDirectMedia(url, out _, out _);
+
+    private static bool TryGetDirectMedia(string? url, out string extension, out bool isAudioOnly)
     {
+        extension = string.Empty;
+        isAudioOnly = false;
         if (!TryParseHttpUri(url, out _, out Uri? uri))
         {
             return false;
         }
 
         string path = uri!.AbsolutePath;
-        foreach (string ext in DirectExtensions)
+        foreach (string ext in DirectVideoExtensions)
         {
             if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
             {
+                extension = ext;
+                return true;
+            }
+        }
+
+        foreach (string ext in DirectAudioExtensions)
+        {
+            if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            {
+                extension = ext;
+                isAudioOnly = true;
                 return true;
             }
         }
@@ -2508,6 +2544,17 @@ public sealed class OnlineVideoResolver
                 return null;
             }
 
+            int unwrapDepth = 0;
+            while (unwrapDepth++ < 4 &&
+                   string.Equals(GetJsonString(root, "_type"), "playlist", StringComparison.OrdinalIgnoreCase) &&
+                   root.TryGetProperty("entries", out JsonElement entries) &&
+                   entries.ValueKind == JsonValueKind.Array &&
+                   entries.GetArrayLength() > 0 &&
+                   entries[0].ValueKind == JsonValueKind.Object)
+            {
+                root = entries[0];
+            }
+
             string rawTitle = GetJsonString(root, "title", normalizeNaNone: true)
                 ?? (string.IsNullOrWhiteSpace(fallbackTitle) ? "Online Video" : fallbackTitle);
             string title = SanitizeTitle(rawTitle);
@@ -2583,13 +2630,13 @@ public sealed class OnlineVideoResolver
 
             if (videoCandidates.Count == 0)
             {
-                if (!isSoundCloud || bestAudioUrl is null)
+                if (bestAudioUrl is null)
                 {
                     return null;
                 }
 
                 string? audioMeta = FormatSplitAudioMeta(bestAudioExt, bestAudioCodec, bestAudioBitrate);
-                bool isPreview = bestAudioIsPreview || durationSeconds is > 0 and <= 30.5;
+                bool isPreview = bestAudioIsPreview || (isSoundCloud && durationSeconds is > 0 and <= 30.5);
                 return new ParsedVideoPackage(
                     title,
                     thumbnailUrl,
@@ -2890,6 +2937,13 @@ public sealed class OnlineVideoResolver
     internal static bool IsSoundCloudSource(string? extractor, string? url) =>
         (extractor is not null && extractor.StartsWith("soundcloud", StringComparison.OrdinalIgnoreCase)) ||
         (url is not null && url.Contains("soundcloud.com", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsBandcampSource(string? extractor, string? url) =>
+        (extractor is not null && extractor.StartsWith("bandcamp", StringComparison.OrdinalIgnoreCase)) ||
+        (url is not null && url.Contains("bandcamp.com", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsAudioOnlySource(string? extractor, string? url) =>
+        IsSoundCloudSource(extractor, url) || IsBandcampSource(extractor, url);
 
     private static bool IsSupportedProtocol(string protocol) =>
         string.IsNullOrEmpty(protocol) ||

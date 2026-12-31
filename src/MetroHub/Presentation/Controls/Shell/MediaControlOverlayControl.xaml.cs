@@ -596,6 +596,8 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
             return null;
         if (OnlineVideoResolver.IsSoundCloudSource(null, uri.Host))
             return "https://soundcloud.com/";
+        if (OnlineVideoResolver.IsBandcampSource(null, uri.Host))
+            return "https://bandcamp.com/";
         if (string.Equals(uri.Host, "youtu.be", StringComparison.OrdinalIgnoreCase))
             return "https://www.youtube.com/";
         return uri.GetLeftPart(UriPartial.Authority) + "/";

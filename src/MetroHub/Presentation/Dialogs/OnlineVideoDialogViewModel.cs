@@ -55,7 +55,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         IsSearchResult = isSearchResult;
         MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
-        IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com");
+        IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com") || IsHostMatch(SourceHost, "bandcamp.com");
         IsPreview = isPreview;
         QualityOptions = qualityOptions ?? [];
         _selectedQualityOption = selectedQualityOption;
@@ -504,7 +504,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         int sid = VideoWallpaperLog.NextId();
         int callerThreadId = Environment.CurrentManagedThreadId;
         SynchronizationContext? callerSyncContext = SynchronizationContext.Current;
-        bool isAudioOnly = highlightSearchCard?.IsAudioOnly == true || OnlineVideoResolver.IsSoundCloudSource(null, url);
+        bool isAudioOnly = highlightSearchCard?.IsAudioOnly == true || OnlineVideoResolver.IsAudioOnlySource(null, url);
         string defaultStatus = FormatFetchingStatus(OnlineVideoCardItem.TryGetSourceHost(url), isAudioOnly);
         ResolveStatus = defaultStatus;
         ResolvingSourceIcon = null;
@@ -1415,7 +1415,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         string rootUrl = OnlineVideoResolver.IsSoundCloudSource(null, uri.Host)
             ? "https://soundcloud.com/"
-            : uri.GetLeftPart(UriPartial.Authority) + "/";
+            : (OnlineVideoResolver.IsBandcampSource(null, uri.Host)
+                ? "https://bandcamp.com/"
+                : uri.GetLeftPart(UriPartial.Authority) + "/");
         WebFaviconResult result = await WebFaviconService.GetFaviconPathAsync(rootUrl, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.IconPath) || !File.Exists(result.IconPath))
         {
@@ -1509,6 +1511,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         if (OnlineVideoResolver.IsSoundCloudSource(null, host))
         {
             return "Fetching audio info from SoundCloud…";
+        }
+
+        if (OnlineVideoResolver.IsBandcampSource(null, host))
+        {
+            return "Fetching audio info from Bandcamp…";
         }
 
         return isAudioOnly

@@ -1867,6 +1867,104 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void ParseYtDlpJson_Bandcamp_ResolvesAudioOnlyAndSkipsShortTrackPreviewFlag()
+    {
+        string json = """
+            {
+              "extractor": "Bandcamp",
+              "webpage_url": "https://c418.bandcamp.com/track/intro",
+              "title": "Intro",
+              "uploader": "C418",
+              "duration": 25.0,
+              "thumbnail": "https://f4.bcbits.com/img/a3390257927_5.jpg",
+              "formats": [
+                { "format_id": "mp3-128", "url": "https://t4.bcbits.com/stream/abc/mp3-128/1", "vcodec": "none", "acodec": "mp3", "ext": "mp3", "protocol": "https", "abr": 128 }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(json, "fallback");
+        Assert.NotNull(resolved);
+        Assert.True(resolved.IsAudioOnly);
+        Assert.False(resolved.IsPreview);
+        Assert.Equal("mp3", resolved.AudioCodec);
+        Assert.Equal(128, resolved.AudioBitrateKbps);
+        Assert.Equal("https://f4.bcbits.com/img/a3390257927_5.jpg", resolved.ThumbnailUrl);
+        Assert.Empty(resolved.Qualities ?? []);
+
+        string albumJson = """
+            {
+              "_type": "playlist",
+              "title": "Thought Texture",
+              "entries": [
+                {
+                  "extractor": "Bandcamp",
+                  "webpage_url": "https://ctatsu.bandcamp.com/track/breathing-again",
+                  "title": "Opaline - Breathing Again",
+                  "uploader": "Opaline",
+                  "duration": 230.1,
+                  "thumbnail": "https://f4.bcbits.com/img/a2422764825_5.jpg",
+                  "formats": [
+                    { "format_id": "mp3-128", "url": "https://t4.bcbits.com/stream/xyz/mp3-128/1", "vcodec": "none", "acodec": "mp3", "ext": "mp3", "protocol": "https", "abr": 128 }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? albumTrack = OnlineVideoResolver.ParseYtDlpJson(albumJson, "fallback");
+        Assert.NotNull(albumTrack);
+        Assert.True(albumTrack.IsAudioOnly);
+        Assert.Equal("Opaline - Breathing Again", albumTrack.Title);
+        Assert.Equal("https://t4.bcbits.com/stream/xyz/mp3-128/1", albumTrack.StreamUrl);
+    }
+
+    [Fact]
+    public void ParseYtDlpJson_GenericAudioOnlyAndNestedPlaylist_ResolvesFirstTrack()
+    {
+        string nestedMixcloudJson = """
+            {
+              "_type": "playlist",
+              "entries": [
+                {
+                  "_type": "playlist",
+                  "entries": [
+                    {
+                      "extractor": "mixcloud",
+                      "webpage_url": "https://www.mixcloud.com/dj/chill-set/",
+                      "title": "Chill Set",
+                      "uploader": "DJ Example",
+                      "duration": 3600,
+                      "formats": [
+                        { "format_id": "audio-aac", "url": "https://stream.mixcloud.com/chill.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "protocol": "https", "abr": 128 }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        OnlineVideoResolution? resolved = OnlineVideoResolver.ParseYtDlpJson(nestedMixcloudJson, "fallback");
+        Assert.NotNull(resolved);
+        Assert.True(resolved.IsAudioOnly);
+        Assert.False(resolved.IsPreview);
+        Assert.Equal("Chill Set", resolved.Title);
+        Assert.Equal("https://stream.mixcloud.com/chill.m4a", resolved.StreamUrl);
+    }
+
+    [Theory]
+    [InlineData("https://cdn.example.com/song.mp3", true)]
+    [InlineData("https://cdn.example.com/track.m4a?token=1", true)]
+    [InlineData("https://cdn.example.com/clip.ogg", true)]
+    [InlineData("https://cdn.example.com/video.mp4", true)]
+    [InlineData("https://cdn.example.com/page.html", false)]
+    public void IsDirectMediaUrl_AcceptsDirectAudioAndVideo(string url, bool expected)
+    {
+        Assert.Equal(expected, OnlineVideoResolver.IsDirectMediaUrl(url));
+    }
+
+    [Fact]
     public void FormatOnlineVideoInfo_AudioOnly_ReturnsAudioFields()
     {
         var resolution = new OnlineVideoResolution(
