@@ -1000,10 +1000,10 @@ public sealed class OnlineMediaEngine : IDisposable
         return candidates.Count == 0 ? null : candidates[rng.Next(candidates.Count)];
     }
 
-    internal static void SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
+    internal static OnlineVideoResolution SyncOnlineVideoHistoryEntry(AppSettings settings, string rawUrl, OnlineVideoResolution resolved)
     {
         string trimmedUrl = rawUrl.Trim();
-        if (string.IsNullOrEmpty(trimmedUrl) || string.IsNullOrWhiteSpace(resolved.Title)) return;
+        if (string.IsNullOrEmpty(trimmedUrl) || string.IsNullOrWhiteSpace(resolved.Title)) return resolved;
 
         string? resolvedThumb = string.IsNullOrWhiteSpace(resolved.ThumbnailUrl) ? null : resolved.ThumbnailUrl.Trim();
         string? resolvedDuration = string.IsNullOrWhiteSpace(resolved.Duration) ? null : resolved.Duration.Trim();
@@ -1014,21 +1014,32 @@ public sealed class OnlineMediaEngine : IDisposable
         if (existingIdx >= 0)
         {
             OnlineVideoHistoryItem item = settings.OnlineVideoHistory[existingIdx];
+            OnlineVideoResolution effective = resolved.IsDirect
+                ? resolved with
+                {
+                    Title = string.IsNullOrWhiteSpace(item.Title) ? resolved.Title : item.Title,
+                    ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
+                    Duration = resolvedDuration ?? item.Duration,
+                    Channel = resolvedChannel ?? item.Channel,
+                    IsAudioOnly = resolved.IsAudioOnly || item.IsAudioOnly
+                }
+                : resolved;
+
             OnlineVideoHistoryItem updated = item with
             {
-                Title = resolved.Title,
+                Title = effective.Title,
                 ThumbnailUrl = resolvedThumb ?? item.ThumbnailUrl,
                 Duration = resolvedDuration ?? item.Duration,
                 Channel = resolvedChannel ?? item.Channel,
-                IsLive = resolved.IsLive || (item.IsLive && resolvedDuration is null),
-                IsAudioOnly = resolved.IsAudioOnly || item.IsAudioOnly
+                IsLive = effective.IsLive || (item.IsLive && resolvedDuration is null),
+                IsAudioOnly = effective.IsAudioOnly || item.IsAudioOnly
             };
             if (!Equals(item, updated))
             {
                 settings.OnlineVideoHistory[existingIdx] = updated;
                 SettingsService.Instance.Save();
             }
-            return;
+            return effective;
         }
 
         settings.OnlineVideoHistory.Insert(0, new OnlineVideoHistoryItem(
@@ -1040,6 +1051,7 @@ public sealed class OnlineMediaEngine : IDisposable
             resolved.IsLive,
             resolved.IsAudioOnly));
         SettingsService.Instance.Save();
+        return resolved;
     }
 
     internal static int ResolveActiveQualityHeight(OnlineVideoResolution resolved)

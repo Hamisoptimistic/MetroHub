@@ -1494,6 +1494,203 @@ public class OnlineVideoDialogViewModelTests
         Assert.Equal(expected, OnlineVideoDialogViewModel.FormatFetchingStatus(host, isAudioOnly));
     }
 
+    [Fact]
+    public async Task PodcastsSource_SkipsSuggestionsAndPreservesCardMetadataOnDirectPreview()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSource = current.OnlineVideoSearchSource;
+        try
+        {
+            int suggestCalls = 0;
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(
+                    url,
+                    "ep42.mp3",
+                    IsDirect: true,
+                    FileExtension: "mp3",
+                    AudioCodec: "mp3",
+                    IsAudioOnly: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                youtubeSearcher: (_, _, _) => Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                [
+                    new OnlineVideoSearchResult(
+                        "https://cdn.example.com/audio/ep42.mp3",
+                        "Ep 42 - Deep Dive",
+                        "https://is5-ssl.mzstatic.com/art/600x600bb.jpg",
+                        "42:10",
+                        "Tech Talk Show",
+                        IsAudioOnly: true)
+                ]),
+                searchThumbnailLoader: (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) =>
+                {
+                    suggestCalls++;
+                    return Task.FromResult<IReadOnlyList<string>>(["should not run"]);
+                },
+                suggestDebounce: TimeSpan.Zero);
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Podcasts);
+            Assert.True(vm.IsPodcastsSource);
+            Assert.Contains("podcast", vm.SearchPlaceholder, StringComparison.OrdinalIgnoreCase);
+
+            vm.InputUrl = "tech talk";
+            await Task.Delay(30);
+            Assert.Equal(0, suggestCalls);
+
+            await vm.SearchAsync();
+            Assert.Single(vm.SearchResults);
+
+            var previewReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(vm.Preview) && vm.Preview is not null) previewReady.TrySetResult();
+            };
+
+            vm.SelectCard(vm.SearchResults[0]);
+            await previewReady.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.NotNull(vm.Preview);
+            Assert.Equal("Ep 42 - Deep Dive", vm.Preview!.Title);
+            Assert.Equal("Tech Talk Show", vm.Preview.Channel);
+            Assert.Equal("https://is5-ssl.mzstatic.com/art/600x600bb.jpg", vm.Preview.ThumbnailUrl);
+            Assert.Equal("42:10", vm.Preview.Duration);
+            Assert.True(vm.Preview.IsAudioOnly);
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task OpenPodcastShowAsync_LoadsEpisodesAndGoBackRestoresSearchResults()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSource = current.OnlineVideoSearchSource;
+        try
+        {
+            long lookedUpId = 0;
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "direct", IsDirect: true, IsAudioOnly: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                youtubeSearcher: (_, _, _) => Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                [
+                    new OnlineVideoSearchResult(
+                        "https://cdn.example.com/hannibal-3.mp3",
+                        "Hannibal: The Invasion of Italy (Part 3)",
+                        "https://is5-ssl.mzstatic.com/art/600x600bb.jpg",
+                        "56:28",
+                        "The Rest Is History",
+                        IsAudioOnly: true,
+                        PodcastCollectionId: 1537788786)
+                ]),
+                searchThumbnailLoader: (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                suggestDebounce: TimeSpan.Zero,
+                podcastShowLookup: (id, _) =>
+                {
+                    lookedUpId = id;
+                    return Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                    [
+                        new OnlineVideoSearchResult("https://cdn.example.com/ep1.mp3", "Dickens (Part 4)", Channel: "The Rest Is History", IsAudioOnly: true, PodcastCollectionId: 1537788786),
+                        new OnlineVideoSearchResult("https://cdn.example.com/ep2.mp3", "Cuba and JFK", Channel: "The Rest Is History", IsAudioOnly: true, PodcastCollectionId: 1537788786)
+                    ]);
+                });
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Podcasts);
+            vm.InputUrl = "hannibal";
+            await vm.SearchAsync();
+
+            OnlineVideoCardItem initial = Assert.Single(vm.SearchResults);
+            Assert.True(initial.HasPodcastShowLink);
+            Assert.False(vm.CanGoBackFromShow);
+
+            await vm.OpenPodcastShowAsync(initial);
+
+            Assert.Equal(1537788786, lookedUpId);
+            Assert.True(vm.CanGoBackFromShow);
+            Assert.Equal("The Rest Is History", vm.GridHeading);
+            Assert.Equal(2, vm.SearchResults.Count);
+            Assert.Equal("Dickens (Part 4)", vm.SearchResults[0].Title);
+            Assert.False(vm.SearchResults[0].HasPodcastShowLink);
+
+            vm.GoBackFromPodcastShow();
+
+            Assert.False(vm.CanGoBackFromShow);
+            Assert.Equal("Results", vm.GridHeading);
+            OnlineVideoCardItem restored = Assert.Single(vm.SearchResults);
+            Assert.Equal("Hannibal: The Invasion of Italy (Part 3)", restored.Title);
+            Assert.True(restored.HasPodcastShowLink);
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SearchAsync_ApplePodcastLinks_LoadsShowOpensEpisodeAndReportsUnavailable()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSource = current.OnlineVideoSearchSource;
+        try
+        {
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "ep.mp3", IsDirect: true, FileExtension: "mp3", AudioCodec: "mp3", IsAudioOnly: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                searchThumbnailLoader: (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                suggestDebounce: TimeSpan.Zero,
+                podcastShowLookup: (id, _) => Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                    id == 6785840595
+                        ? []
+                        : [
+                            new OnlineVideoSearchResult("https://cdn.example.com/ep1.mp3", "Episode 1", "https://is5-ssl.mzstatic.com/art/600x600bb.jpg", "40:00", "The Rest Is History", IsAudioOnly: true, PodcastCollectionId: id, PodcastEpisodeId: 1001),
+                            new OnlineVideoSearchResult("https://cdn.example.com/ep2.mp3", "Episode 2", "https://is5-ssl.mzstatic.com/art/600x600bb.jpg", "50:00", "The Rest Is History", IsAudioOnly: true, PodcastCollectionId: id, PodcastEpisodeId: 1002)
+                        ]));
+
+            // Works even when source dropdown is still YouTube.
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTube);
+
+            // Show link loads all episodes into the grid without a Back button.
+            vm.InputUrl = "https://podcasts.apple.com/in/podcast/the-rest-is-history/id1537788786";
+            await vm.SearchAsync();
+            Assert.True(vm.IsShowingSearchResults);
+            Assert.False(vm.CanGoBackFromShow);
+            Assert.Equal("The Rest Is History", vm.GridHeading);
+            Assert.Equal(2, vm.SearchResults.Count);
+
+            // Single episode link jumps straight to audio-art preview with episode metadata.
+            vm.InputUrl = "https://podcasts.apple.com/in/podcast/the-rest-is-history/id1537788786?i=1002";
+            await vm.SearchAsync();
+            Assert.NotNull(vm.Preview);
+            Assert.Equal("Episode 2", vm.Preview!.Title);
+            Assert.Equal("The Rest Is History", vm.Preview.Channel);
+            Assert.Equal("50:00", vm.Preview.Duration);
+            Assert.True(vm.Preview.IsAudioOnly);
+
+            // Locked / subscriber-only link shows clear error message.
+            vm.InputUrl = "https://podcasts.apple.com/in/podcast/hannibal/id6785840595";
+            await vm.SearchAsync();
+            Assert.Null(vm.Preview);
+            Assert.False(vm.IsShowingSearchResults);
+            Assert.Equal("This Apple Podcasts link is unavailable or subscriber-only.", vm.ErrorText);
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };

@@ -917,7 +917,7 @@ public sealed class BackdropManager : IDisposable
                         return;
                     }
 
-                    OnlineMediaEngine.SyncOnlineVideoHistoryEntry(settings, settings.OnlineVideoUrl, resolved);
+                    resolved = OnlineMediaEngine.SyncOnlineVideoHistoryEntry(settings, settings.OnlineVideoUrl, resolved);
                     OnlineVideoResolver.Instance.TryScheduleSelfUpdateIfDue(settings, SaveSettingsFromBackground);
                     _mediaEngine.SetResolvedState(resolved, settings.OnlineVideoUrl, resolveElapsedMs);
                     videoSource = resolved.StreamUrl;

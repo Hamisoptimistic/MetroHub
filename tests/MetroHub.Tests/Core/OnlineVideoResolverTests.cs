@@ -423,6 +423,57 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void SyncOnlineVideoHistoryEntry_RestoresDirectAudioMetadataWithoutOverwritingNonDirect()
+    {
+        var settings = new AppSettings
+        {
+            OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem(
+                    "https://cdn.example.com/audio/ep42.mp3?token=1",
+                    "Ep 42 - Deep Dive",
+                    "https://is5-ssl.mzstatic.com/art/600x600bb.jpg",
+                    "42:10",
+                    "Tech Talk Show",
+                    IsAudioOnly: true)
+            ]
+        };
+
+        var directResolved = new OnlineVideoResolution(
+            "https://cdn.example.com/audio/ep42.mp3?token=1",
+            "ep42.mp3",
+            IsDirect: true,
+            FileExtension: "mp3",
+            AudioCodec: "mp3",
+            IsAudioOnly: true);
+
+        OnlineVideoResolution enriched = OnlineMediaEngine.SyncOnlineVideoHistoryEntry(
+            settings,
+            "https://cdn.example.com/audio/ep42.mp3?token=1",
+            directResolved);
+
+        Assert.Equal("Ep 42 - Deep Dive", enriched.Title);
+        Assert.Equal("https://is5-ssl.mzstatic.com/art/600x600bb.jpg", enriched.ThumbnailUrl);
+        Assert.Equal("42:10", enriched.Duration);
+        Assert.Equal("Tech Talk Show", enriched.Channel);
+        Assert.True(enriched.IsAudioOnly);
+        Assert.Equal("Ep 42 - Deep Dive", settings.OnlineVideoHistory[0].Title);
+
+        // Non-direct resolutions must remain untouched.
+        var nonDirect = new OnlineVideoResolution(
+            "https://stream.example.com/1.m3u8",
+            "Fresh Title",
+            IsDirect: false,
+            ThumbnailUrl: "https://img.example.com/fresh.jpg");
+        Assert.Equal(
+            nonDirect,
+            OnlineMediaEngine.SyncOnlineVideoHistoryEntry(
+                settings,
+                "https://cdn.example.com/audio/ep42.mp3?token=1",
+                nonDirect));
+    }
+
+    [Fact]
     public async Task ResolveAsync_DirectMediaUrl_BypassesHelperAndProcess()
     {
         var resolver = new OnlineVideoResolver(
@@ -1878,6 +1929,100 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("https://indie.bandcamp.com/track/fallback", results[1].Url);
         Assert.Equal("https://f4.bcbits.com/img/a12345_3.jpg", results[1].ThumbnailUrl);
         Assert.True(results[1].IsAudioOnly);
+    }
+
+    [Fact]
+    public void ParsePodcastsSearchJson_ParsesEpisodesAndFiltersInvalidItems()
+    {
+        string json = """
+            {
+              "resultCount": 5,
+              "results": [
+                {
+                  "wrapperType": "podcastEpisode",
+                  "collectionId": 1537788786,
+                  "trackName": "275 - Example Episode",
+                  "collectionName": "Example Show",
+                  "artistName": "Fallback Host",
+                  "episodeUrl": "https://cdn.example.com/audio/ep275.mp3?token=abc",
+                  "artworkUrl600": "https://is5-ssl.mzstatic.com/art/600x600bb.jpg",
+                  "artworkUrl100": "https://is5-ssl.mzstatic.com/art/100x100bb.jpg",
+                  "trackTimeMillis": 3017000,
+                  "releaseDate": "2026-12-01T12:00:00Z"
+                },
+                {
+                  "wrapperType": "podcastEpisode",
+                  "trackName": "Duplicate Episode",
+                  "episodeUrl": "https://cdn.example.com/audio/ep275.mp3?token=abc"
+                },
+                {
+                  "wrapperType": "track",
+                  "collectionName": "Show Without Episode URL"
+                },
+                {
+                  "wrapperType": "podcastEpisode",
+                  "trackName": "Bad URL",
+                  "episodeUrl": "ftp://cdn.example.com/ep.mp3"
+                },
+                {
+                  "wrapperType": "podcastEpisode",
+                  "trackName": "Long Episode",
+                  "artistName": "Indie Host",
+                  "episodeUrl": "https://cdn.example.com/audio/ep276.m4a",
+                  "artworkUrl100": "https://is5-ssl.mzstatic.com/art/100x100bb.jpg",
+                  "trackTimeMillis": 3723000
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> results = OnlineVideoResolver.ParsePodcastsSearchJson(json);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal("https://cdn.example.com/audio/ep275.mp3?token=abc", results[0].Url);
+        Assert.Equal("275 - Example Episode", results[0].Title);
+        Assert.Equal("Example Show", results[0].Channel);
+        Assert.Equal("https://is5-ssl.mzstatic.com/art/600x600bb.jpg", results[0].ThumbnailUrl);
+        Assert.Equal("50:17", results[0].Duration);
+        Assert.NotNull(results[0].UploadedAgo);
+        Assert.True(results[0].IsAudioOnly);
+        Assert.False(results[0].IsLive);
+        Assert.Equal(1537788786, results[0].PodcastCollectionId);
+
+        Assert.Equal("https://cdn.example.com/audio/ep276.m4a", results[1].Url);
+        Assert.Equal("Indie Host", results[1].Channel);
+        Assert.Equal("https://is5-ssl.mzstatic.com/art/100x100bb.jpg", results[1].ThumbnailUrl);
+        Assert.Equal("1:02:03", results[1].Duration);
+        Assert.True(results[1].IsAudioOnly);
+        Assert.Null(results[1].PodcastCollectionId);
+
+        Assert.Empty(OnlineVideoResolver.ParsePodcastsSearchJson("{bad json"));
+    }
+
+    [Fact]
+    public async Task GetSuggestionsAsync_Podcasts_ReturnsEmpty()
+    {
+        IReadOnlyList<string> suggestions = await OnlineVideoResolver.GetSuggestionsAsync("huberman", OnlineVideoSearchSource.Podcasts);
+        Assert.Empty(suggestions);
+    }
+
+    [Theory]
+    [InlineData("https://podcasts.apple.com/in/podcast/the-rest-is-history/id1537788786", true, 1537788786L, null)]
+    [InlineData("https://podcasts.apple.com/us/podcast/show/id1537788786?uo=4&i=1000600017070", true, 1537788786L, 1000600017070L)]
+    [InlineData("https://www.podcasts.apple.com/us/podcast/id1537788786", true, 1537788786L, null)]
+    [InlineData("podcasts.apple.com/in/podcast/show/id6785840595", true, 6785840595L, null)]
+    [InlineData("https://podcasts.apple.com/in/artist/someone/id123456", false, 0L, null)]
+    [InlineData("https://podcasts.apple.com/in/channel/some-channel/id123456", false, 0L, null)]
+    [InlineData("https://example.com/podcast/id1537788786", false, 0L, null)]
+    [InlineData("https://podcasts.apple.com/us/browse", false, 0L, null)]
+    public void TryParseApplePodcastsUrl_ParsesShowAndEpisodeIds(string input, bool expectedValid, long expectedShowId, long? expectedEpisodeId)
+    {
+        bool normalized = OnlineVideoResolver.TryNormalizeInputUrl(input, out string url);
+        Assert.True(normalized);
+        bool ok = OnlineVideoResolver.TryParseApplePodcastsUrl(url, out long showId, out long? episodeId);
+        Assert.Equal(expectedValid, ok);
+        Assert.Equal(expectedShowId, showId);
+        Assert.Equal(expectedEpisodeId, episodeId);
     }
 
     [Fact]

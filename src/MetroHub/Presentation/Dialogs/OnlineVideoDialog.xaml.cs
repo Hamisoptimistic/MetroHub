@@ -126,6 +126,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         SourceSoundCloudItem.IsChecked = _viewModel.IsSoundCloudSource;
         SourceBandcampItem.IsChecked = _viewModel.IsBandcampSource;
         SourceYouTubeMusicItem.IsChecked = _viewModel.IsYouTubeMusicSource;
+        SourcePodcastsItem.IsChecked = _viewModel.IsPodcastsSource;
         SourcePickerMenu.PlacementTarget = SourcePickerButton;
         SourcePickerMenu.IsOpen = true;
     }
@@ -184,6 +185,22 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         _viewModel.ClearSearchResults();
     }
 
+    private void OnBackFromShowClick(object sender, RoutedEventArgs e)
+    {
+        GridScrollViewer.ScrollToTop();
+        _viewModel.GoBackFromPodcastShow();
+    }
+
+    private void OnPodcastShowClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: OnlineVideoCardItem { HasPodcastShowLink: true } card })
+        {
+            e.Handled = true;
+            GridScrollViewer.ScrollToTop();
+            _viewModel.OpenPodcastShowAsync(card).FireAndForget("OnlineVideoDialog.OpenPodcastShow");
+        }
+    }
+
     private void OnGridScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (e.VerticalChange <= 0 || e.ExtentHeight <= e.ViewportHeight)
@@ -199,6 +216,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private void OnHistoryCardClick(object sender, MouseButtonEventArgs e)
     {
+        if (e.Handled) return;
         if (sender is FrameworkElement { DataContext: OnlineVideoCardItem card })
         {
             _viewModel.SelectCard(card);

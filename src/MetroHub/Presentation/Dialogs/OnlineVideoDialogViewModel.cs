@@ -41,7 +41,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         bool isAudioOnly = false,
         bool isPreview = false,
         IReadOnlyList<PreviewQualityOption>? qualityOptions = null,
-        PreviewQualityOption? selectedQualityOption = null)
+        PreviewQualityOption? selectedQualityOption = null,
+        long? podcastCollectionId = null)
     {
         Url = url;
         Title = title;
@@ -59,6 +60,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         IsPreview = isPreview;
         QualityOptions = qualityOptions ?? [];
         _selectedQualityOption = selectedQualityOption;
+        PodcastCollectionId = podcastCollectionId;
     }
 
     public string Url { get; }
@@ -71,6 +73,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public string? MetaLine { get; }
     public bool IsAudioOnly { get; }
     public bool IsPreview { get; }
+    public long? PodcastCollectionId { get; }
+    public bool HasPodcastShowLink => IsSearchResult && PodcastCollectionId is > 0 && HasChannel;
     public IReadOnlyList<PreviewQualityOption> QualityOptions { get; }
     public bool HasQualityPicker => QualityOptions.Count > 1;
     public bool ShowStaticQuality => !HasQualityPicker && HasQuality;
@@ -174,9 +178,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>> _channelLiveChecker;
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
     private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<IReadOnlyList<string>>> _suggester;
+    private readonly Func<long, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>> _podcastShowLookup;
     private readonly TimeSpan _suggestDebounce;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly List<OnlineVideoSearchResult> _pendingSearchResults = [];
+    private sealed record PodcastSearchSnapshot(List<OnlineVideoCardItem> Items, List<OnlineVideoSearchResult> Pending, string? Heading);
+    private PodcastSearchSnapshot? _previousSearchSnapshot;
 
     private CancellationTokenSource? _resolveCts;
     private CancellationTokenSource? _previewThumbCts;
@@ -199,6 +206,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowGridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
+    [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isSearching;
@@ -207,6 +215,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(GridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowGridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
+    [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
     [NotifyPropertyChangedFor(nameof(ActiveItems))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
@@ -240,6 +249,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(IsSoundCloudSource))]
     [NotifyPropertyChangedFor(nameof(IsBandcampSource))]
     [NotifyPropertyChangedFor(nameof(IsYouTubeMusicSource))]
+    [NotifyPropertyChangedFor(nameof(IsPodcastsSource))]
     [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     private OnlineVideoSearchSource _searchSource = OnlineVideoSearchSource.YouTube;
 
@@ -258,6 +268,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool IsSoundCloudSource => SearchSource == OnlineVideoSearchSource.SoundCloud;
     public bool IsBandcampSource => SearchSource == OnlineVideoSearchSource.Bandcamp;
     public bool IsYouTubeMusicSource => SearchSource == OnlineVideoSearchSource.YouTubeMusic;
+    public bool IsPodcastsSource => SearchSource == OnlineVideoSearchSource.Podcasts;
     public string SearchPlaceholder => SearchSource switch
     {
         OnlineVideoSearchSource.Twitch => "Find a Twitch streamer, or paste any link...",
@@ -266,6 +277,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         OnlineVideoSearchSource.SoundCloud => "Search SoundCloud, or paste a link...",
         OnlineVideoSearchSource.Bandcamp => "Search Bandcamp, or paste a link...",
         OnlineVideoSearchSource.YouTubeMusic => "Search YouTube Music, or paste a link...",
+        OnlineVideoSearchSource.Podcasts => "Search podcasts, or paste an audio link...",
         _ => "Search YouTube, or paste a link from Twitch, Kick, Bilibili, Rumble, SoundCloud, Bandcamp…"
     };
 
@@ -285,6 +297,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool ShowGridHeading => IsShowingSearchResults || HistoryItems.Count > 0;
     public bool ShowEmptyState => !ShowGridHeading && !IsSearching && !ShowPreviewCard;
     public bool ShowClearResultsButton => IsShowingSearchResults && !IsSearching;
+    public bool CanGoBackFromShow => IsShowingSearchResults && !IsSearching && _previousSearchSnapshot is not null;
     public bool ShowGridItems => !IsSearching;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
@@ -302,7 +315,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Func<string, OnlineVideoSearchSource, CancellationToken, Task<IReadOnlyList<string>>>? suggester = null,
         TimeSpan? suggestDebounce = null,
         Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? streamSearcher = null,
-        Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>>? channelLiveChecker = null)
+        Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>>? channelLiveChecker = null,
+        Func<long, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? podcastShowLookup = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
@@ -315,6 +329,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _channelLiveChecker = channelLiveChecker ?? OnlineVideoResolver.Instance.CheckChannelLiveAsync;
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _suggester = suggester ?? ((q, source, ct) => OnlineVideoResolver.GetSuggestionsAsync(q, source, ct));
+        _podcastShowLookup = podcastShowLookup ?? OnlineVideoResolver.Instance.LookupPodcastEpisodesAsync;
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
         HistoryItems.CollectionChanged += (_, _) =>
@@ -356,7 +371,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ClearSearchResults();
         }
 
-        if (_suppressSuggestions || SearchSource == OnlineVideoSearchSource.Bandcamp)
+        if (_suppressSuggestions || SearchSource is OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.Podcasts)
         {
             return;
         }
@@ -496,6 +511,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         if (OnlineVideoResolver.TryNormalizeInputUrl(trimmed, out string normalizedUrl))
         {
+            if (OnlineVideoResolver.TryParseApplePodcastsUrl(normalizedUrl, out long showId, out long? episodeId))
+            {
+                return LoadPodcastShowAsync(showId, initialHeading: null, saveBackStack: false, targetEpisodeId: episodeId);
+            }
+
             ClearSearchResults();
             return ResolvePreviewAsync(normalizedUrl, highlightSearchCard: null);
         }
@@ -550,18 +570,23 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 return;
             }
 
-            string effectiveTitle = string.IsNullOrWhiteSpace(resolved.Title) ? url : resolved.Title.Trim();
+            string effectiveTitle = resolved.IsDirect && highlightSearchCard is not null && !string.IsNullOrWhiteSpace(highlightSearchCard.Title)
+                ? highlightSearchCard.Title
+                : (string.IsNullOrWhiteSpace(resolved.Title) ? url : resolved.Title.Trim());
+            string? effectiveThumbnail = resolved.ThumbnailUrl ?? (resolved.IsDirect ? highlightSearchCard?.ThumbnailUrl : null);
+            string? effectiveDuration = resolved.Duration ?? (resolved.IsDirect ? highlightSearchCard?.Duration : null);
+            string? effectiveChannel = resolved.Channel ?? (resolved.IsDirect ? highlightSearchCard?.Channel : null);
             var (qualityOptions, selectedQuality) = BuildPreviewQualityOptions(resolved, maxHeight);
             var previewCard = new OnlineVideoCardItem(
                 url,
                 effectiveTitle,
-                resolved.ThumbnailUrl,
-                resolved.Duration,
-                resolved.Channel,
+                effectiveThumbnail,
+                effectiveDuration,
+                effectiveChannel,
                 resolved.IsLive,
                 qualityLabel: selectedQuality?.Label ?? FormatQualityBadge(resolved, maxHeight),
                 codecLabel: selectedQuality?.CodecLabel ?? FormatCodecBadge(resolved),
-                isAudioOnly: resolved.IsAudioOnly,
+                isAudioOnly: resolved.IsAudioOnly || (resolved.IsDirect && highlightSearchCard?.IsAudioOnly == true),
                 isPreview: resolved.IsPreview,
                 qualityOptions: qualityOptions,
                 selectedQualityOption: selectedQuality)
@@ -646,6 +671,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         IsResolving = false;
         ClearSearchCardItems();
         _pendingSearchResults.Clear();
+        ResetPodcastShowBackStack();
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         CancellationToken ct = cts.Token;
@@ -766,6 +792,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 {
                     OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili => NoResultsError,
                     OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.YouTubeMusic => "No tracks found.",
+                    OnlineVideoSearchSource.Podcasts => "No podcast episodes found.",
                     _ => $"No live stream or videos found for \"{normalizedQuery}\"."
                 };
                 return;
@@ -873,7 +900,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
     }
 
-    private static OnlineVideoCardItem CreateSearchCard(OnlineVideoSearchResult r) =>
+    private static OnlineVideoCardItem CreateSearchCard(OnlineVideoSearchResult r, bool allowShowLink = true) =>
         new(
             r.Url,
             string.IsNullOrWhiteSpace(r.Title) ? r.Url : r.Title,
@@ -883,7 +910,206 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             r.IsLive,
             isSearchResult: true,
             metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo),
-            isAudioOnly: r.IsAudioOnly);
+            isAudioOnly: r.IsAudioOnly,
+            podcastCollectionId: allowShowLink ? r.PodcastCollectionId : null);
+
+    public Task OpenPodcastShowAsync(OnlineVideoCardItem? card) =>
+        _disposed || card?.PodcastCollectionId is not > 0
+            ? Task.CompletedTask
+            : LoadPodcastShowAsync(card.PodcastCollectionId.Value, card.Channel, saveBackStack: true, targetEpisodeId: null);
+
+    private async Task LoadPodcastShowAsync(long showId, string? initialHeading, bool saveBackStack, long? targetEpisodeId)
+    {
+        CancelCts(ref _resolveCts);
+        CancelCts(ref _previewThumbCts);
+        CancelCts(ref _searchThumbCts);
+        ResolvingSourceIcon = null;
+        ClearPreview();
+        ErrorText = string.Empty;
+
+        if (saveBackStack)
+        {
+            _previousSearchSnapshot ??= new([.. SearchResults], [.. _pendingSearchResults], ChannelHeading);
+            SearchResults.Clear();
+        }
+        else
+        {
+            ResetPodcastShowBackStack();
+            ClearSearchCardItems();
+        }
+
+        _pendingSearchResults.Clear();
+        Interlocked.Increment(ref _searchSessionId);
+
+        if (targetEpisodeId.HasValue)
+        {
+            IsShowingSearchResults = false;
+            IsSearching = false;
+            ChannelHeading = null;
+            ResolveStatus = "Fetching episode info…";
+            IsResolving = true;
+        }
+        else
+        {
+            IsResolving = false;
+            ChannelHeading = string.IsNullOrWhiteSpace(initialHeading) ? "Podcast" : initialHeading;
+            IsShowingSearchResults = true;
+            IsSearching = true;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _resolveCts = cts;
+        bool stateFinalized = false;
+        OnlineVideoSearchResult? matchedEpisode = null;
+
+        void RestoreOrClear()
+        {
+            if (saveBackStack)
+            {
+                GoBackFromPodcastShow();
+            }
+            else
+            {
+                IsSearching = false;
+                IsShowingSearchResults = false;
+                IsResolving = false;
+                ChannelHeading = null;
+            }
+            stateFinalized = true;
+        }
+
+        try
+        {
+            IReadOnlyList<OnlineVideoSearchResult> episodes = await _podcastShowLookup(showId, cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed) return;
+
+            if (episodes.Count == 0)
+            {
+                RestoreOrClear();
+                ErrorText = saveBackStack
+                    ? "Couldn't load episodes for this show."
+                    : "This Apple Podcasts link is unavailable or subscriber-only.";
+                return;
+            }
+
+            if (targetEpisodeId.HasValue)
+            {
+                matchedEpisode = episodes.FirstOrDefault(e => e.PodcastEpisodeId == targetEpisodeId.Value && !string.IsNullOrWhiteSpace(e.Url));
+            }
+
+            if (matchedEpisode is not null)
+            {
+                stateFinalized = true;
+                _resolveCts = null;
+            }
+            else
+            {
+                IsResolving = false;
+                ChannelHeading = string.IsNullOrWhiteSpace(initialHeading)
+                    ? (episodes.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Channel))?.Channel ?? "Podcast")
+                    : initialHeading;
+                IsShowingSearchResults = true;
+                IsSearching = true;
+
+                var firstBatch = new List<OnlineVideoCardItem>(Math.Min(SearchPageSize, episodes.Count));
+                foreach (OnlineVideoSearchResult ep in episodes)
+                {
+                    if (string.IsNullOrWhiteSpace(ep.Url)) continue;
+                    if (firstBatch.Count < SearchPageSize)
+                    {
+                        OnlineVideoCardItem epCard = CreateSearchCard(ep, allowShowLink: false);
+                        SearchResults.Add(epCard);
+                        firstBatch.Add(epCard);
+                    }
+                    else
+                    {
+                        _pendingSearchResults.Add(ep);
+                    }
+                }
+
+                if (targetEpisodeId.HasValue)
+                {
+                    ErrorText = "That episode wasn't in the latest 200 episodes. Showing the latest ones.";
+                }
+
+                var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+                _searchThumbCts = thumbCts;
+                LoadSearchThumbnailsAsync(firstBatch, thumbCts.Token)
+                    .FireAndForget("OnlineVideoDialogViewModel.LoadPodcastShowThumbnails");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested && ReferenceEquals(_resolveCts, cts) && !_disposed)
+            {
+                RestoreOrClear();
+                ErrorText = FormatResolveError(ex);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _resolveCts, null, cts), cts) && !stateFinalized)
+            {
+                IsSearching = false;
+                IsResolving = false;
+            }
+            cts.Dispose();
+        }
+
+        if (matchedEpisode is not null && !_disposed)
+        {
+            await ResolvePreviewAsync(matchedEpisode.Url, CreateSearchCard(matchedEpisode, allowShowLink: false)).ConfigureAwait(true);
+        }
+    }
+
+    public void GoBackFromPodcastShow()
+    {
+        if (_disposed || _previousSearchSnapshot is not { } snapshot) return;
+
+        CancelCts(ref _resolveCts);
+        CancelCts(ref _searchThumbCts);
+        Interlocked.Increment(ref _searchSessionId);
+        _previousSearchSnapshot = null;
+
+        ClearSearchCardItems();
+        _pendingSearchResults.Clear();
+        foreach (OnlineVideoCardItem item in snapshot.Items) SearchResults.Add(item);
+        _pendingSearchResults.AddRange(snapshot.Pending);
+        ChannelHeading = snapshot.Heading;
+        ErrorText = string.Empty;
+
+        bool wasSearching = IsSearching;
+        bool wasShowing = IsShowingSearchResults;
+        IsSearching = false;
+        IsShowingSearchResults = true;
+        if (!wasSearching && wasShowing)
+        {
+            OnPropertyChanged(nameof(CanGoBackFromShow));
+        }
+
+        var missingThumbs = snapshot.Items.Where(c => c.Thumbnail is null && !string.IsNullOrWhiteSpace(c.ThumbnailUrl)).ToList();
+        if (missingThumbs.Count > 0)
+        {
+            var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+            _searchThumbCts = thumbCts;
+            LoadSearchThumbnailsAsync(missingThumbs, thumbCts.Token)
+                .FireAndForget("OnlineVideoDialogViewModel.ReloadSearchThumbnails");
+        }
+    }
+
+    private void ResetPodcastShowBackStack()
+    {
+        if (_previousSearchSnapshot is not { } snapshot) return;
+        _previousSearchSnapshot = null;
+        foreach (OnlineVideoCardItem card in snapshot.Items)
+        {
+            if (!SearchResults.Contains(card)) ClearCardThumbnail(card);
+        }
+        OnPropertyChanged(nameof(CanGoBackFromShow));
+    }
 
     public void AddPreview()
     {
@@ -968,6 +1194,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Interlocked.Increment(ref _searchSessionId);
         CancelCts(ref _searchThumbCts);
         _pendingSearchResults.Clear();
+        ResetPodcastShowBackStack();
         ClearSearchCardItems();
         ChannelHeading = null;
         IsShowingSearchResults = false;
@@ -1055,6 +1282,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         ResolvingSourceIcon = null;
         ClearPreview();
         _pendingSearchResults.Clear();
+        ResetPodcastShowBackStack();
         ClearSearchCardItems();
         SearchSuggestions.Clear();
 

@@ -128,6 +128,29 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <DrawingImage x:Key="PodcastsVectorImage" po:Freeze="True">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,24,24" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Geometry="M 5.3,17.2 A 8.8,8.8 0 1 1 18.7,17.2 M 7.9,15 A 5.4,5.4 0 1 1 16.1,15">
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#FF9B59B6" Thickness="1.9" StartLineCap="Round" EndLineCap="Round" />
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF9B59B6">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="12,11.5" RadiusX="2.2" RadiusY="2.2" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#FF9B59B6" Geometry="M 10.4,14.8 L 13.6,14.8 L 12.8,20.5 A 0.8,0.8 0 0 1 11.2,20.5 Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
             <DrawingImage.Drawing>
                 <DrawingGroup>
@@ -572,6 +595,23 @@
                                         <Image Source="{StaticResource YouTubeMusicVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem x:Name="SourcePodcastsItem"
+                                          Tag="Podcasts"
+                                          Click="OnSourceOptionClick">
+                                    <MenuItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Podcasts" VerticalAlignment="Center" />
+                                            <TextBlock Text="Audio"
+                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </MenuItem.Header>
+                                    <MenuItem.Icon>
+                                        <Image Source="{StaticResource PodcastsVectorImage}" Width="16" Height="16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </ContextMenu>
                         </Button.ContextMenu>
                         <Button.Template>
@@ -619,6 +659,10 @@
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsYouTubeMusicSource}" Value="True">
                                                                 <Setter Property="Source" Value="{StaticResource YouTubeMusicVectorImage}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsPodcastsSource}" Value="True">
+                                                                <Setter Property="Source" Value="{StaticResource PodcastsVectorImage}" />
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -1077,12 +1121,33 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0"
-                           Text="{Binding GridHeading}"
-                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           VerticalAlignment="Center" />
+                <Grid Grid.Column="0" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            FontFamily="{DynamicResource AppIconFontFamily}"
+                            Content="&#xE72B;"
+                            FontSize="12"
+                            Foreground="{DynamicResource TextSecondaryBrush}"
+                            Padding="6,3"
+                            Margin="0,0,6,0"
+                            MinHeight="0"
+                            Cursor="Hand"
+                            ToolTip="Back to search results"
+                            Click="OnBackFromShowClick"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding CanGoBackFromShow, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding GridHeading}"
+                               FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </Grid>
 
                 <Button Grid.Column="1"
                         Content="Clear"
@@ -1434,11 +1499,32 @@
                                                        TextTrimming="CharacterEllipsis"
                                                        MaxHeight="36" />
                                             <TextBlock Text="{Binding Channel}"
+                                                       HorizontalAlignment="Left"
                                                        FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
                                                        TextTrimming="CharacterEllipsis"
                                                        Margin="0,2,0,0"
-                                                       Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
+                                                       MouseLeftButtonUp="OnPodcastShowClick"
+                                                       Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasPodcastShowLink}" Value="True">
+                                                                <Setter Property="Cursor" Value="Hand" />
+                                                                <Setter Property="ToolTip" Value="View episodes from this show" />
+                                                            </DataTrigger>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding HasPodcastShowLink}" Value="True" />
+                                                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Foreground" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                                <Setter Property="TextDecorations" Value="Underline" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                             <TextBlock Text="{Binding MetaLine}"
                                                        FontSize="11.5"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"

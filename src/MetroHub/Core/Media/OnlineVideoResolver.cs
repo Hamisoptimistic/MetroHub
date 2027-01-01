@@ -70,7 +70,8 @@ public enum OnlineVideoSearchSource
     Bilibili,
     SoundCloud,
     Bandcamp,
-    YouTubeMusic
+    YouTubeMusic,
+    Podcasts
 }
 
 public sealed record OnlineVideoSearchResult(
@@ -82,7 +83,9 @@ public sealed record OnlineVideoSearchResult(
     bool IsLive = false,
     string? ViewCount = null,
     string? UploadedAgo = null,
-    bool IsAudioOnly = false);
+    bool IsAudioOnly = false,
+    long? PodcastCollectionId = null,
+    long? PodcastEpisodeId = null);
 
 public readonly record struct OnlineVideoInfo(
     string Resolution,
@@ -442,7 +445,13 @@ public sealed class OnlineVideoResolver
     private static readonly TimeSpan ChannelLiveCheckTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan SuggestTimeout = TimeSpan.FromSeconds(3);
     private const string YouTubeMusicSongsParams = "EgWKAQIIAWoKEAkQChADEAQQBQ%3D%3D";
+    private const int PodcastSearchLimit = 32;
+    private const int PodcastShowLookupLimit = 200;
+    private static readonly TimeSpan PodcastSearchCacheTtl = TimeSpan.FromMinutes(15);
+    private const int PodcastSearchCacheMaxEntries = 32;
+    private static readonly ConcurrentDictionary<string, (IReadOnlyList<OnlineVideoSearchResult> Results, DateTime ExpiresAtUtc)> _podcastSearchCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex GoogleThumbSizeRegex = new(@"=w\d+-h\d+", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
+    private static readonly Regex ApplePodcastIdRegex = new(@"/podcast/(?:[^/]+/)?id(?<id>\d+)(?:/|$)", RegexOptions.Compiled | RegexOptions.ExplicitCapture | RegexOptions.IgnoreCase);
     private static readonly Regex DurationTextRegex = new(@"^\d{1,2}:\d{2}(?::\d{2})?$", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
     private static readonly Regex SoundCloudAssetRegex = new(@"https://a-v2\.sndcdn\.com/assets/[^""'\s]+\.js", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
     private static readonly Regex SoundCloudClientIdRegex = new(@"client_id\s*:\s*""(?<id>[a-zA-Z0-9]{32})""", RegexOptions.Compiled | RegexOptions.ExplicitCapture);
@@ -458,7 +467,7 @@ public sealed class OnlineVideoResolver
         OnlineVideoSearchSource source,
         CancellationToken ct = default)
     {
-        if (source == OnlineVideoSearchSource.Bandcamp)
+        if (source is OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.Podcasts)
         {
             return [];
         }
@@ -727,6 +736,19 @@ public sealed class OnlineVideoResolver
             yield break;
         }
 
+        if (source == OnlineVideoSearchSource.Podcasts)
+        {
+            statusCallback?.Invoke($"Searching {sourceName}…");
+            var podSw = Stopwatch.StartNew();
+            IReadOnlyList<OnlineVideoSearchResult> episodes = await SearchPodcastsApiAsync(trimmedQuery, ct).ConfigureAwait(false);
+            VideoWallpaperLog.Info("Search", "Done", $"r{rid}  podcasts api results={episodes.Count}  {podSw.ElapsedMilliseconds}ms");
+            foreach (OnlineVideoSearchResult episode in episodes)
+            {
+                yield return episode;
+            }
+            yield break;
+        }
+
         await (_ensureHelper is not null ? _ensureHelper(statusCallback, ct) : EnsureHelperAsync(statusCallback, ct)).ConfigureAwait(false);
         statusCallback?.Invoke($"Searching {sourceName}…");
 
@@ -908,6 +930,7 @@ public sealed class OnlineVideoResolver
             trimmed.StartsWith("twitch.tv/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("bilibili.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("vimeo.com/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("podcasts.apple.com/", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("www.", StringComparison.OrdinalIgnoreCase);
 
         if (isBareWebUrl && TryParseHttpUri("https://" + trimmed, out normalizedUrl, out _))
@@ -917,6 +940,44 @@ public sealed class OnlineVideoResolver
 
         normalizedUrl = string.Empty;
         return false;
+    }
+
+    internal static bool TryParseApplePodcastsUrl(string? url, out long showId, out long? episodeId)
+    {
+        showId = 0;
+        episodeId = null;
+        if (!TryParseHttpUri(url, out _, out Uri? uri) ||
+            (!string.Equals(uri!.Host, "podcasts.apple.com", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(uri.Host, "www.podcasts.apple.com", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        Match idMatch = ApplePodcastIdRegex.Match(uri.AbsolutePath);
+        if (!idMatch.Success ||
+            !long.TryParse(idMatch.Groups["id"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out showId) ||
+            showId <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> query = uri.Query.AsSpan().TrimStart('?');
+        while (!query.IsEmpty)
+        {
+            int amp = query.IndexOf('&');
+            ReadOnlySpan<char> part = amp >= 0 ? query[..amp] : query;
+            query = amp >= 0 ? query[(amp + 1)..] : default;
+
+            if (part.StartsWith("i=", StringComparison.OrdinalIgnoreCase) &&
+                long.TryParse(part[2..], NumberStyles.None, CultureInfo.InvariantCulture, out long parsedEpId) &&
+                parsedEpId > 0)
+            {
+                episodeId = parsedEpId;
+                break;
+            }
+        }
+
+        return true;
     }
 
     public async Task<OnlineVideoSearchResult?> CheckChannelLiveAsync(
@@ -1008,7 +1069,8 @@ public sealed class OnlineVideoResolver
             or OnlineVideoSearchSource.Bilibili
             or OnlineVideoSearchSource.SoundCloud
             or OnlineVideoSearchSource.Bandcamp
-            or OnlineVideoSearchSource.YouTubeMusic;
+            or OnlineVideoSearchSource.YouTubeMusic
+            or OnlineVideoSearchSource.Podcasts;
 
     internal static bool IsChannelSearchSource(OnlineVideoSearchSource source) =>
         source is OnlineVideoSearchSource.Twitch or OnlineVideoSearchSource.Kick;
@@ -1021,6 +1083,7 @@ public sealed class OnlineVideoResolver
         OnlineVideoSearchSource.SoundCloud => "SoundCloud",
         OnlineVideoSearchSource.Bandcamp => "Bandcamp",
         OnlineVideoSearchSource.YouTubeMusic => "YouTube Music",
+        OnlineVideoSearchSource.Podcasts => "Podcasts",
         _ => "YouTube"
     };
 
@@ -1179,6 +1242,89 @@ public sealed class OnlineVideoResolver
 
         string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         return ParseBandcampApiResultsJson(json);
+    }
+
+    private static Task<IReadOnlyList<OnlineVideoSearchResult>> SearchPodcastsApiAsync(string query, CancellationToken ct) =>
+        FetchPodcastsJsonAsync(
+            $"https://itunes.apple.com/search?media=podcast&entity=podcastEpisode&term={Uri.EscapeDataString(query)}&limit={PodcastSearchLimit}",
+            query,
+            "Couldn't search podcasts right now. Try again.",
+            ct);
+
+    public Task<IReadOnlyList<OnlineVideoSearchResult>> LookupPodcastEpisodesAsync(long collectionId, CancellationToken ct = default) =>
+        collectionId <= 0
+            ? Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>([])
+            : FetchPodcastsJsonAsync(
+                $"https://itunes.apple.com/lookup?id={collectionId.ToString(CultureInfo.InvariantCulture)}&entity=podcastEpisode&limit={PodcastShowLookupLimit}",
+                $"lookup:{collectionId.ToString(CultureInfo.InvariantCulture)}",
+                "Couldn't load episodes for this show right now. Try again.",
+                ct);
+
+    private static async Task<IReadOnlyList<OnlineVideoSearchResult>> FetchPodcastsJsonAsync(
+        string url,
+        string cacheKey,
+        string errorMessage,
+        CancellationToken ct)
+    {
+        DateTime now = DateTime.UtcNow;
+        if (_podcastSearchCache.TryGetValue(cacheKey, out var cached) && now < cached.ExpiresAtUtc)
+        {
+            return cached.Results;
+        }
+
+        _podcastSearchCache.TryRemove(cacheKey, out _);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(SoundCloudApiTimeout);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd(DefaultUserAgent);
+
+        using HttpResponseMessage response = await HttpHelper.Client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new InvalidOperationException("Apple Podcasts is temporarily limiting searches. Try again in a moment.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException(errorMessage);
+        }
+
+        string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        IReadOnlyList<OnlineVideoSearchResult> results = ParsePodcastsSearchJson(json);
+        if (results.Count > 0)
+        {
+            if (_podcastSearchCache.Count >= PodcastSearchCacheMaxEntries)
+            {
+                string? oldestKey = null;
+                DateTime oldestExpiry = DateTime.MaxValue;
+                foreach (var entry in _podcastSearchCache)
+                {
+                    if (now >= entry.Value.ExpiresAtUtc)
+                    {
+                        _podcastSearchCache.TryRemove(entry.Key, out _);
+                    }
+                    else if (entry.Value.ExpiresAtUtc < oldestExpiry)
+                    {
+                        oldestExpiry = entry.Value.ExpiresAtUtc;
+                        oldestKey = entry.Key;
+                    }
+                }
+
+                if (_podcastSearchCache.Count >= PodcastSearchCacheMaxEntries && oldestKey is not null)
+                {
+                    _podcastSearchCache.TryRemove(oldestKey, out _);
+                }
+            }
+
+            _podcastSearchCache[cacheKey] = (results, now.Add(PodcastSearchCacheTtl));
+        }
+
+        return results;
     }
 
     private static async Task<string?> PostInnerTubeAsync(
@@ -1865,6 +2011,82 @@ public sealed class OnlineVideoResolver
                     viewCount,
                     uploadedAgo,
                     IsAudioOnly: true));
+            }
+
+            return results;
+        }
+    }
+
+    internal static IReadOnlyList<OnlineVideoSearchResult> ParsePodcastsSearchJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("results", out JsonElement items) ||
+                items.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<OnlineVideoSearchResult>(items.GetArrayLength());
+            var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (JsonElement item in items.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (!TryParseHttpUri(GetJsonString(item, "episodeUrl"), out string episodeUrl, out _)) continue;
+                if (!seenUrls.Add(episodeUrl)) continue;
+
+                string? title = SanitizeTextOrNull(GetJsonString(item, "trackName"));
+                if (title is null) continue;
+
+                string? channel = SanitizeTextOrNull(GetJsonString(item, "collectionName"))
+                    ?? SanitizeTextOrNull(GetJsonString(item, "artistName"));
+                string? rawThumb = GetJsonString(item, "artworkUrl600") ?? GetJsonString(item, "artworkUrl100");
+                string? thumbnailUrl = TryParseHttpUri(NormalizeThumbnailUrl(rawThumb), out string validThumb, out _)
+                    ? validThumb
+                    : null;
+
+                long durationMs = GetJsonLong(item, "trackTimeMillis");
+                string? duration = durationMs > 0 ? FormatDuration(durationMs / 1000.0) : null;
+
+                string? uploadedAgo = DateTimeOffset.TryParse(
+                    GetJsonString(item, "releaseDate"),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out DateTimeOffset releasedAt)
+                    ? FormatRelativeAge(releasedAt.ToUnixTimeSeconds())
+                    : null;
+
+                long collectionId = GetJsonLong(item, "collectionId");
+                long trackId = GetJsonLong(item, "trackId");
+                results.Add(new OnlineVideoSearchResult(
+                    episodeUrl,
+                    title,
+                    thumbnailUrl,
+                    duration,
+                    channel,
+                    IsLive: false,
+                    ViewCount: null,
+                    uploadedAgo,
+                    IsAudioOnly: true,
+                    PodcastCollectionId: collectionId > 0 ? collectionId : null,
+                    PodcastEpisodeId: trackId > 0 ? trackId : null));
             }
 
             return results;
