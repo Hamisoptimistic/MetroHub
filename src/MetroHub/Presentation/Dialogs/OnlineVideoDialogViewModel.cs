@@ -764,7 +764,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 ClearSearchResults();
                 ErrorText = activeSource switch
                 {
-                    OnlineVideoSearchSource.YouTube => NoResultsError,
+                    OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili => NoResultsError,
                     OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.YouTubeMusic => "No tracks found.",
                     _ => $"No live stream or videos found for \"{normalizedQuery}\"."
                 };

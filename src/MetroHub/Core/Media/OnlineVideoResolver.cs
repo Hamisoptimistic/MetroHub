@@ -403,7 +403,6 @@ public sealed class OnlineVideoResolver
 
     private const int SoundCloudApiLimit = 100;
     internal const int SearchStreamFetchCount = 80;
-    internal const int MaxSearchResults = 18;
     internal const int MaxSuggestions = 6;
     private static readonly TimeSpan SearchStreamTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SoundCloudApiTimeout = TimeSpan.FromSeconds(10);
@@ -804,7 +803,7 @@ public sealed class OnlineVideoResolver
                     if (yielded == 0 && !(IsChannelSearchSource(source) && IsChannelMissingOrOfflineError(stderr)))
                     {
                         string detail = FirstNonEmptyLine(stderr);
-                        throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? DefaultSearchErrorMessage : detail);
+                        throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? $"Couldn't search {sourceName} right now. Try again." : detail);
                     }
                 }
             }
