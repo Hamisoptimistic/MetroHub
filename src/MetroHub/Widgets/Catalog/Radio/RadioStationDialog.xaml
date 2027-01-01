@@ -366,17 +366,20 @@
                 Padding="14,12"
                 Visibility="Collapsed">
             <StackPanel>
-                <!-- Top Row: Preview Play Button + Editable Display Name + Original Metadata -->
+                <!-- Row 1: Play | Name | Category | Add | Dismiss (locked to one 32px centerline) -->
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <Button x:Name="RadioSelectedStationPreviewButton"
                             Grid.Column="0"
-                            Width="40"
-                            Height="40"
+                            Width="32"
+                            Height="32"
                             Padding="0"
                             Style="{DynamicResource SubtleButtonStyle}"
                             Background="{DynamicResource SurfaceGlassSubtleBrush}"
@@ -387,25 +390,25 @@
                             ToolTip="Preview station"
                             VerticalAlignment="Center">
                         <Button.Resources>
-                            <CornerRadius x:Key="ControlCornerRadius">20</CornerRadius>
+                            <CornerRadius x:Key="ControlCornerRadius">16</CornerRadius>
                         </Button.Resources>
                         <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                             <ui:SymbolIcon x:Name="RadioSelectedStationPlayIcon"
                                            Symbol="Play24"
-                                           FontSize="17"
+                                           FontSize="14"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             <ui:ProgressRing x:Name="RadioSelectedStationBufferingRing"
-                                             Width="17"
-                                             Height="17"
+                                             Width="14"
+                                             Height="14"
                                              IsIndeterminate="True"
                                              HorizontalAlignment="Center"
                                              VerticalAlignment="Center"
                                              Visibility="Collapsed" />
                             <ui:SymbolIcon x:Name="RadioSelectedStationPauseIcon"
                                            Symbol="Pause24"
-                                           FontSize="17"
+                                           FontSize="14"
                                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
@@ -413,90 +416,83 @@
                         </Grid>
                     </Button>
 
-                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBox x:Name="RadioSearchNameInput"
-                                 Height="34"
-                                 Style="{DynamicResource MetroInputStyle}"
-                                 controls:InputHelper.Placeholder="Station display name..."
-                                 TextChanged="OnRadioSearchNameInputTextChanged"
-                                 PreviewKeyDown="OnRadioSearchNameInputKeyDown" />
+                    <TextBox x:Name="RadioSearchNameInput"
+                             Grid.Column="1"
+                             Height="32"
+                             Margin="10,0,0,0"
+                             FontWeight="SemiBold"
+                             Style="{DynamicResource MetroInputStyle}"
+                             controls:InputHelper.Placeholder="Station display name..."
+                             TextChanged="OnRadioSearchNameInputTextChanged"
+                             PreviewKeyDown="OnRadioSearchNameInputKeyDown"
+                             VerticalAlignment="Center" />
 
-                        <StackPanel Orientation="Horizontal" Margin="2,5,0,0">
-                            <TextBlock x:Name="RadioSelectedStationOriginalName"
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                       FontWeight="SemiBold"
+                    <ComboBox x:Name="RadioCategoryComboBox"
+                              Grid.Column="2"
+                              Height="32"
+                              MinWidth="112"
+                              Margin="10,0,0,0"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Id"
+                              FocusVisualStyle="{x:Null}"
+                              VerticalAlignment="Center" />
+
+                    <Button x:Name="PrimaryActionButton"
+                            Grid.Column="3"
+                            Height="32"
+                            Margin="8,0,0,0"
+                            Style="{DynamicResource AccentButtonStyle}"
+                            Content="Add Station"
+                            IsDefault="True"
+                            VerticalAlignment="Center"
+                            Click="OnPrimaryActionButtonClick" />
+
+                    <Button x:Name="PreviewCancelButton"
+                            Grid.Column="4"
+                            Width="30"
+                            Height="30"
+                            Margin="6,0,0,0"
+                            Padding="0"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            ToolTip="Clear selection (Esc)"
+                            VerticalAlignment="Center"
+                            Click="OnChangeSelectedStationClick">
+                        <ui:SymbolIcon Symbol="Dismiss24"
+                                       FontSize="13"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
-                                       TextTrimming="CharacterEllipsis"
-                                       MaxWidth="260" />
-                            <TextBlock Text=" · "
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBlock x:Name="RadioSelectedStationStreamUrl"
-                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       TextTrimming="CharacterEllipsis"
-                                       MaxWidth="320" />
-                        </StackPanel>
-                    </StackPanel>
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                    </Button>
                 </Grid>
 
-                <!-- Inline Validation Error directly beneath name editor -->
+                <!-- Row 2: Country + Quality aligned under the name input -->
+                <StackPanel Orientation="Horizontal" Margin="42,6,0,0">
+                    <TextBlock x:Name="RadioSelectedStationCountryText"
+                               Text="Global"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                    <Rectangle Width="1"
+                               Height="11"
+                               Fill="{DynamicResource SurfaceBorderBrush}"
+                               Margin="8,0"
+                               VerticalAlignment="Center"
+                               SnapsToDevicePixels="True" />
+                    <TextBlock x:Name="RadioSelectedStationFormatText"
+                               Text="Audio Stream"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Inline Validation / Preview Error directly beneath metadata -->
                 <TextBlock x:Name="RadioSearchEditorStatusMessage"
                            FontSize="{DynamicResource TypeCaptionFontSize}"
                            Foreground="{DynamicResource StatusErrorBrush}"
-                           Margin="52,6,0,0"
+                           Margin="42,6,0,0"
                            TextWrapping="Wrap"
                            Visibility="Collapsed" />
-
-                <!-- Bottom Row: Country / Format on Left, Category + Cancel + Add on Right -->
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="RadioSelectedStationCountryText"
-                                   Text="Global"
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   VerticalAlignment="Center" />
-                        <Rectangle Width="1"
-                                   Height="11"
-                                   Fill="{DynamicResource SurfaceBorderBrush}"
-                                   Margin="9,0"
-                                   VerticalAlignment="Center"
-                                   SnapsToDevicePixels="True" />
-                        <TextBlock x:Name="RadioSelectedStationFormatText"
-                                   Text="Audio Stream"
-                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <ComboBox x:Name="RadioCategoryComboBox"
-                                  Height="32"
-                                  MinWidth="112"
-                                  DisplayMemberPath="DisplayName"
-                                  SelectedValuePath="Id"
-                                  FocusVisualStyle="{x:Null}"
-                                  VerticalAlignment="Center"
-                                  Margin="0,0,8,0" />
-                        <Button x:Name="PreviewCancelButton"
-                                Style="{DynamicResource DefaultButtonStyle}"
-                                Content="Cancel"
-                                MinWidth="76"
-                                Margin="0,0,8,0"
-                                Click="OnChangeSelectedStationClick" />
-                        <Button x:Name="PrimaryActionButton"
-                                Style="{DynamicResource AccentButtonStyle}"
-                                Content="Add Station"
-                                IsDefault="True"
-                                Click="OnPrimaryActionButtonClick" />
-                    </StackPanel>
-                </Grid>
             </StackPanel>
         </Border>
 

@@ -632,9 +632,6 @@ public sealed partial class RadioStationDialog : MetroDialog
         UpdatePreviewCardPlaybackState();
 
         RadioSearchSelectionPanel.Visibility = Visibility.Visible;
-        RadioSelectedStationOriginalName.Text = item.Name;
-        RadioSelectedStationStreamUrl.Text = item.ResolvedStreamUrl;
-        RadioSelectedStationStreamUrl.ToolTip = item.ResolvedStreamUrl;
 
         RadioSelectedStationCountryText.Text = !string.IsNullOrWhiteSpace(item.CountryCode)
             ? (item.CountryCode.Length <= 3 ? item.CountryCode.ToUpperInvariant() : item.CountryCode)

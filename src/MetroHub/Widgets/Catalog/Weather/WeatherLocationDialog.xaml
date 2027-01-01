@@ -5,25 +5,70 @@
                      xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
                      xmlns:dialogs="clr-namespace:MetroHub.Presentation.Dialogs"
                      Title="Change Location"
-                     Width="620"
+                     Width="660"
                      Height="420">
 
-    <dialogs:MetroDialog.SidebarContent>
-        <Image Source="/Assets/Weather/Glassmorphic/cloudy-and-rainny.png"
-               Width="72"
-               Height="72"
-               Stretch="Uniform"
-               HorizontalAlignment="Center"
-               VerticalAlignment="Center"
-               RenderOptions.BitmapScalingMode="HighQuality" />
-    </dialogs:MetroDialog.SidebarContent>
+    <dialogs:MetroDialog.Template>
+        <ControlTemplate TargetType="{x:Type dialogs:MetroDialog}">
+            <Border Background="Transparent"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource DialogCornerRadius}"
+                    SnapsToDevicePixels="True">
+                <Grid RenderOptions.ClearTypeHint="Enabled">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="155" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0" Background="Transparent">
+                        <ContentPresenter Content="{TemplateBinding SidebarContent}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource DialogPanelBackground}"
+                            CornerRadius="{DynamicResource DialogCornerRadius}"
+                            RenderOptions.ClearTypeHint="Enabled">
+                        <ContentPresenter />
+                    </Border>
+
+                    <!-- Flush 48x48 Close Button aligned to the 48px command bar (matches RadioStationDialog) -->
+                    <Button x:Name="PART_CloseButton"
+                            Grid.Column="1"
+                            Style="{DynamicResource WindowCloseButtonStyle}"
+                            Width="48"
+                            Height="48"
+                            Panel.ZIndex="100"
+                            ToolTip="Close (Esc)" />
+                </Grid>
+            </Border>
+        </ControlTemplate>
+    </dialogs:MetroDialog.Template>
 
     <Window.Resources>
+        <controls:GeoCoordinatesConverter x:Key="GeoCoordinatesConverter" />
+
+        <Style x:Key="CommandBarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="48" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource TypeCaptionFontSize}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Style.Resources>
+                <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+            </Style.Resources>
+        </Style>
+
         <Style x:Key="SuggestionListBoxItemStyle" TargetType="ListBoxItem">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="OnSuggestionItemClick" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
@@ -45,72 +90,216 @@
             </Setter>
         </Style>
 
+        <!-- Direct-pick 4-part location row (pin | 1px divider | city + region | coords / Set -> on hover) -->
         <DataTemplate x:Key="SuggestionItemTemplate">
-            <Border BorderThickness="0,0,0,1"
+            <Border x:Name="RowBorder"
+                    BorderThickness="0,0,0,1"
                     BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                    Background="Transparent"
-                    Padding="12,10">
+                    Background="Transparent">
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="42" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding Name}"
-                               FontSize="{DynamicResource TypeBodyFontSize}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding DisplaySubtitle}"
-                               FontSize="{DynamicResource TypeCaptionFontSize}"
-                               FontWeight="Normal"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               MaxWidth="260"
-                               Margin="12,0,0,0"
-                               TextTrimming="CharacterEllipsis" />
+
+                    <ui:SymbolIcon x:Name="PinIcon"
+                                   Grid.Column="0"
+                                   Symbol="Location24"
+                                   FontSize="15"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+
+                    <Rectangle Grid.Column="1"
+                               Width="1"
+                               Fill="{DynamicResource SurfaceBorderSubtleBrush}"
+                               SnapsToDevicePixels="True" />
+
+                    <StackPanel Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Margin="12,7,10,7">
+                        <TextBlock Text="{Binding Name}"
+                                   FontSize="{DynamicResource TypeBodyFontSize}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding DisplaySubtitle}"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,2,0,0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <Grid Grid.Column="3"
+                          VerticalAlignment="Center"
+                          Margin="0,7,12,7">
+                        <TextBlock x:Name="CoordsText"
+                                   Text="{Binding Converter={StaticResource GeoCoordinatesConverter}}"
+                                   FontFamily="{DynamicResource AppMonoFontFamily}"
+                                   FontSize="{DynamicResource TypeCaptionFontSize}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" />
+                        <StackPanel x:Name="SetHint"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    HorizontalAlignment="Right"
+                                    Visibility="Hidden">
+                            <TextBlock Text="Set"
+                                       FontSize="{DynamicResource TypeCaptionFontSize}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,4,0" />
+                            <ui:SymbolIcon Symbol="ArrowRight20"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="PinIcon" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter TargetName="CoordsText" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="SetHint" Property="Visibility" Value="Visible" />
+                </Trigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
-    <!-- Dark Obsidian Form Content Slot -->
+    <!-- Frosted Acrylic Left Sidebar Content -->
+    <dialogs:MetroDialog.SidebarContent>
+        <Image Source="/Assets/Weather/Glassmorphic/cloudy-and-rainny.png"
+               Width="72"
+               Height="72"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality" />
+    </dialogs:MetroDialog.SidebarContent>
+
+    <!-- Dark Obsidian Content Panel -->
     <Grid>
         <Grid.RowDefinitions>
+            <!-- Row 0: Seamless 48px Command Bar -->
             <RowDefinition Height="Auto" />
+            <!-- Row 1: Inline Status / Error Line (zero shift) -->
+            <RowDefinition Height="Auto" />
+            <!-- Row 2: Body (Results List or Open Empty State) -->
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Search Input Box with Built-In Placeholder & Spinner -->
-        <Grid Grid.Row="0">
-            <TextBox x:Name="WeatherCityInput"
-                     controls:InputHelper.Icon="Search24"
-                     controls:InputHelper.Placeholder="City, region, or country"
-                     Padding="0,0,28,0"
-                     PreviewKeyDown="OnWeatherInputPreviewKeyDown"
-                     TextChanged="OnWeatherInputTextChanged" />
-            <ui:ProgressRing x:Name="WeatherActionSpinner"
-                             Width="14"
-                             Height="14"
-                             IsIndeterminate="True"
-                             HorizontalAlignment="Right"
-                             VerticalAlignment="Center"
-                             Margin="0,0,10,0"
-                             Visibility="Collapsed" />
+        <!-- ROW 0: Seamless 48px Command Bar -->
+        <Grid Grid.Row="0" Height="48" Panel.ZIndex="10">
+            <Grid Margin="0,0,48,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ui:SymbolIcon Grid.Column="0"
+                               Symbol="Search24"
+                               FontSize="17"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="20,0,10,0"
+                               VerticalAlignment="Center" />
+
+                <TextBox x:Name="WeatherCityInput"
+                         Grid.Column="1"
+                         Height="48"
+                         FontSize="15"
+                         controls:InputHelper.IsBorderless="True"
+                         controls:InputHelper.Placeholder="Search city, region, or country..."
+                         PreviewKeyDown="OnWeatherInputPreviewKeyDown"
+                         TextChanged="OnWeatherInputTextChanged"
+                         VerticalAlignment="Stretch" />
+
+                <Button x:Name="UseCurrentLocationButton"
+                        Grid.Column="2"
+                        Style="{StaticResource CommandBarIconButtonStyle}"
+                        ToolTip="Use current location"
+                        Click="OnWeatherAutoLocationClick">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="MyLocation24"
+                                       FontSize="14"
+                                       Margin="0,0,6,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Text="Use current"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Bottom Hairline Divider + Zero-Shift Indeterminate Progress Overlay -->
+            <Border VerticalAlignment="Bottom"
+                    Style="{StaticResource WidgetHairlineDividerStyle}" />
+            <ProgressBar x:Name="WeatherActionSpinner"
+                         Style="{StaticResource MetroProgressBarStyle}"
+                         IsIndeterminate="True"
+                         Height="2"
+                         VerticalAlignment="Bottom"
+                         Visibility="Collapsed" />
         </Grid>
 
-        <!-- Inline Embedded Results List -->
-        <Border Grid.Row="1"
-                Background="{DynamicResource WidgetDividerBrush}"
-                BorderBrush="{DynamicResource SurfaceBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="{DynamicResource ControlCornerRadius}"
-                ClipToBounds="True"
-                Margin="0,12,0,0">
-            <Grid>
+        <!-- ROW 1: Inline Status / Error Message directly under Command Bar -->
+        <TextBlock x:Name="WeatherStatusMessage"
+                   Grid.Row="1"
+                   FontSize="{DynamicResource TypeBodyFontSize}"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Margin="20,10,20,0"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed" />
+
+        <!-- ROW 2: Results List or Open Empty State -->
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Results Heading + Right-Aligned Clear -->
+            <Grid x:Name="ResultsHeadingRow"
+                  Grid.Row="0"
+                  Margin="20,14,20,8"
+                  Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0"
+                           Text="Results"
+                           FontSize="{DynamicResource TypeBodyStrongFontSize}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+
+                <Button Grid.Column="1"
+                        Content="Clear"
+                        Style="{DynamicResource SubtleButtonStyle}"
+                        FontSize="{DynamicResource TypeCaptionFontSize}"
+                        Foreground="{DynamicResource TextSecondaryBrush}"
+                        Padding="8,2"
+                        MinHeight="0"
+                        Click="OnClearSearchClick"
+                        VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Embedded Results List -->
+            <Border x:Name="WeatherResultsBorder"
+                    Grid.Row="1"
+                    Background="{DynamicResource WidgetDividerBrush}"
+                    BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                    ClipToBounds="True"
+                    Margin="20,0,20,18"
+                    Visibility="Collapsed">
                 <ListBox x:Name="WeatherSuggestionsList"
                          Background="Transparent"
                          BorderThickness="0"
@@ -121,67 +310,55 @@
                          controls:SmoothPhysicsScrollBehavior.IsEnabled="True"
                          ItemContainerStyle="{StaticResource SuggestionListBoxItemStyle}"
                          ItemTemplate="{StaticResource SuggestionItemTemplate}"
-                         SelectionChanged="OnSuggestionsSelectionChanged"
-                         MouseDoubleClick="OnSuggestionListDoubleClick"
                          PreviewKeyDown="OnSuggestionsListPreviewKeyDown" />
+            </Border>
 
-                <TextBlock x:Name="WeatherPlaceholderText"
-                           Text=""
-                           FontSize="{DynamicResource TypeBodyFontSize}"
-                           FontWeight="Normal"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           TextTrimming="CharacterEllipsis"
-                           Margin="24,16"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           IsHitTestVisible="False"
-                           Visibility="Visible" />
-            </Grid>
-        </Border>
-
-        <!-- Inline Status / Validation Message -->
-        <TextBlock x:Name="WeatherStatusMessage"
-                   Grid.Row="2"
-                   FontSize="{DynamicResource TypeBodyFontSize}"
-                   FontWeight="Normal"
-                   Foreground="{DynamicResource StatusErrorBrush}"
-                   Margin="0,6,0,0"
-                   TextWrapping="Wrap"
-                   Visibility="Collapsed" />
-
-        <!-- Fixed Action Footer -->
-        <Grid Grid.Row="3" Margin="0,14,0,0" MinHeight="34">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <Button x:Name="UseCurrentLocationButton"
-                    Grid.Column="0"
-                    Style="{DynamicResource TextLinkButtonStyle}"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Center"
-                    Margin="-8,0,0,0"
-                    Click="OnWeatherAutoLocationClick">
-                <StackPanel Orientation="Horizontal">
-                    <ui:SymbolIcon Symbol="MyLocation24"
-                                   FontSize="14"
-                                   Margin="0,0,6,0"
+            <!-- Open Empty / Status State (no empty box border) -->
+            <Grid x:Name="WeatherEmptyStatePanel"
+                  Grid.Row="0"
+                  Grid.RowSpan="2"
+                  Margin="24,-8,24,0"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  IsHitTestVisible="False">
+                <StackPanel x:Name="CurrentLocationRow"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                    <ui:SymbolIcon Symbol="Location24"
+                                   FontSize="15"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,8,0"
                                    VerticalAlignment="Center" />
-                    <TextBlock Text="Use current location"
+                    <TextBlock Text="Current:"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,0,5,0"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="CurrentLocationCityText"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="CurrentLocationSubtitleText"
+                               FontSize="{DynamicResource TypeBodyFontSize}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="280"
                                VerticalAlignment="Center" />
                 </StackPanel>
-            </Button>
 
-            <Button x:Name="SaveLocationButton"
-                    Grid.Column="1"
-                    Content="Save Location"
-                    Style="{DynamicResource AccentButtonStyle}"
-                    IsDefault="True"
-                    VerticalAlignment="Center"
-                    Click="OnSaveLocationClick" />
+                <TextBlock x:Name="WeatherPlaceholderText"
+                           Text="No location selected"
+                           FontSize="{DynamicResource TypeBodyFontSize}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           MaxWidth="420"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+            </Grid>
         </Grid>
     </Grid>
 </dialogs:MetroDialog>

@@ -131,8 +131,6 @@ public class RadioStationDialogTests
             dlg.SelectRadioSearchResult(itemWithBoth);
 
             Assert.Equal(System.Windows.Visibility.Visible, dlg.RadioSearchSelectionPanel.Visibility);
-            Assert.Equal("SomaFM - Groove Salad [128k MP3]", dlg.RadioSelectedStationOriginalName.Text);
-            Assert.Equal("https://ice1.somafm.com/groovesalad-128-mp3", dlg.RadioSelectedStationStreamUrl.Text);
             Assert.Equal("US", dlg.RadioSelectedStationCountryText.Text);
             Assert.Equal("128 kbps / MP3", dlg.RadioSelectedStationFormatText.Text);
             Assert.Equal("SomaFM - Groove Salad", dlg.RadioSearchNameInput.Text);
