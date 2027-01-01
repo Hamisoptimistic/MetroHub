@@ -110,8 +110,8 @@ public sealed class OnlineVideoResolver
     private static readonly TimeSpan SelfUpdateInterval = TimeSpan.FromDays(2);
     private static readonly TimeSpan DefaultResolveDebounce = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan BotBlockCooldown = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan VisionOsFallbackTtl = TimeSpan.FromHours(2);
-    internal const string BotBlockMessage = "YouTube temporarily blocked this connection. Wait a few minutes or change your network.";
+    private static readonly TimeSpan DefaultClientFallbackTtl = TimeSpan.FromHours(2);
+    internal const string BotBlockMessage = "YouTube temporarily blocked these requests. Try again in 2 mins.";
     private const string DefaultResolveErrorMessage = "Couldn't play that link. Check the URL and try again.";
     private const string NetworkErrorMessage = "No internet connection. Check your network and try again.";
 
@@ -203,7 +203,7 @@ public sealed class OnlineVideoResolver
 
     private static readonly SemaphoreSlim _helperGate = new(1, 1);
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, DateTime> _preferVisionOsUntilUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _preferDefaultClientUntilUtc = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _cacheFileLock = new();
     private readonly string? _cacheFilePath;
     private readonly TimeSpan _resolveDebounce;
@@ -316,7 +316,8 @@ public sealed class OnlineVideoResolver
         statusCallback?.Invoke("Loading...");
 
         var sw = Stopwatch.StartNew();
-        ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl);
+        bool useDefaultClient = isYouTube && ShouldUseDefaultClient(trimmedUrl);
+        bool fellBackToDefault = false;
         bool isYouTubeMusic = IsYouTubeMusicSource(uri!.Host);
         CancellationTokenSource? artCts = null;
         Task<string?>? ytmArtTask = null;
@@ -326,50 +327,82 @@ public sealed class OnlineVideoResolver
             ytmArtTask = TryFetchYouTubeMusicArtworkUrlAsync(ytmVideoId, artCts.Token);
         }
 
-        int exitCode;
-        string stdout;
-        string stderr;
-        ParsedVideoPackage? package;
+        ParsedVideoPackage? package = null;
         try
         {
-            try
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                (exitCode, stdout, stderr) = _processRunner is not null
-                    ? await _processRunner(psi, ct).ConfigureAwait(false)
-                    : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                VideoWallpaperLog.Info("Resolve", "Cancel", $"r{rid}  cancelled after {sw.ElapsedMilliseconds}ms");
-                throw;
-            }
-            catch (Exception ex)
-            {
-                VideoWallpaperLog.Error(ex, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp execution failed after {sw.ElapsedMilliseconds}ms");
-                throw;
-            }
-
-            if (exitCode != 0)
-            {
-                string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
-                VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
-                if (isYouTube && IsBotCheckError(stderr))
+                ProcessStartInfo psi = BuildResolveStartInfo(trimmedUrl, useDefaultClient);
+                int exitCode;
+                string stdout;
+                string stderr;
+                try
                 {
-                    Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
-                    throw new InvalidOperationException(BotBlockMessage);
+                    (exitCode, stdout, stderr) = _processRunner is not null
+                        ? await _processRunner(psi, ct).ConfigureAwait(false)
+                        : await RunProcessAsync(psi, ResolveTimeout, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    VideoWallpaperLog.Info("Resolve", "Cancel", $"r{rid}  cancelled after {sw.ElapsedMilliseconds}ms");
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    VideoWallpaperLog.Error(ex, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp execution failed after {sw.ElapsedMilliseconds}ms");
+                    throw;
                 }
 
-                string detail = FirstNonEmptyLine(stderr);
-                throw new InvalidOperationException(string.IsNullOrEmpty(detail)
-                    ? $"Video resolution failed (exit code {exitCode.ToString(CultureInfo.InvariantCulture)})."
-                    : detail);
+                bool canFallback = isYouTube && !useDefaultClient;
+                if (exitCode != 0)
+                {
+                    string stderrSummary = string.IsNullOrWhiteSpace(stderr) ? "(empty)" : stderr.Trim();
+                    if (isYouTube && IsBotCheckError(stderr))
+                    {
+                        VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
+                        Interlocked.Exchange(ref _youTubeCooldownUntilTicks, DateTime.UtcNow.Add(BotBlockCooldown).Ticks);
+                        throw new InvalidOperationException(BotBlockMessage);
+                    }
+
+                    if (canFallback && ShouldRetryWithDefaultClient(stderr))
+                    {
+                        VideoWallpaperLog.Warn("Resolve", "Fallback", $"r{rid}  visionos exit={exitCode} ({sw.ElapsedMilliseconds}ms); retrying with default client + JS runtime");
+                        useDefaultClient = fellBackToDefault = true;
+                        continue;
+                    }
+
+                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  yt-dlp exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stderr={stderrSummary}");
+                    string detail = FirstNonEmptyLine(stderr);
+                    throw new InvalidOperationException(string.IsNullOrEmpty(detail)
+                        ? $"Video resolution failed (exit code {exitCode.ToString(CultureInfo.InvariantCulture)})."
+                        : detail);
+                }
+
+                HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
+                package = ParseYtDlpPackage(stdout, uri.Host, caps, forceAudioOnly: isYouTubeMusic);
+                if (package is null)
+                {
+                    if (canFallback)
+                    {
+                        VideoWallpaperLog.Warn("Resolve", "Fallback", $"r{rid}  visionos returned no playable stream; retrying with default client");
+                        useDefaultClient = fellBackToDefault = true;
+                        continue;
+                    }
+
+                    VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  parse failed  exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stdout={stdout.Trim()}", $"stderr={stderr.Trim()}");
+                    throw new InvalidOperationException("No playable video stream was found for this URL.");
+                }
+
+                if (fellBackToDefault)
+                {
+                    PreferDefaultClientFallback(trimmedUrl);
+                }
+
+                break;
             }
 
-            HardwareVideoCapabilities caps = HardwareVideoCapabilities.GetEffectiveCurrent();
-            package = ParseYtDlpPackage(stdout, uri.Host, caps, forceAudioOnly: isYouTubeMusic);
             if (package is null)
             {
-                VideoWallpaperLog.Error(null, "OnlineVideoResolver.ResolveAsync", "Resolve", "Failed", $"r{rid}  parse failed  exit={exitCode}  {sw.ElapsedMilliseconds}ms", $"stdout={stdout.Trim()}", $"stderr={stderr.Trim()}");
                 throw new InvalidOperationException("No playable video stream was found for this URL.");
             }
 
@@ -2233,7 +2266,20 @@ public sealed class OnlineVideoResolver
         (stderr.Contains("not a bot", StringComparison.OrdinalIgnoreCase) ||
          stderr.Contains("Sign in to confirm you", StringComparison.OrdinalIgnoreCase));
 
-    public void PreferVisionOsFallback(string? url)
+    private static bool ShouldRetryWithDefaultClient(string? stderr) =>
+        !IsBotCheckError(stderr) &&
+        (string.IsNullOrWhiteSpace(stderr) ||
+         string.Equals(FormatResolveError(stderr), DefaultResolveErrorMessage, StringComparison.Ordinal));
+
+    private bool ShouldUseDefaultClient(string canonicalUrl)
+    {
+        if (!_preferDefaultClientUntilUtc.TryGetValue(canonicalUrl, out DateTime until)) return false;
+        if (DateTime.UtcNow < until) return true;
+        _preferDefaultClientUntilUtc.TryRemove(canonicalUrl, out _);
+        return false;
+    }
+
+    public void PreferDefaultClientFallback(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -2246,7 +2292,7 @@ public sealed class OnlineVideoResolver
             return;
         }
 
-        _preferVisionOsUntilUtc[canonical] = DateTime.UtcNow.Add(VisionOsFallbackTtl);
+        _preferDefaultClientUntilUtc[canonical] = DateTime.UtcNow.Add(DefaultClientFallbackTtl);
     }
 
     public void Invalidate(string? url = null)
@@ -2679,7 +2725,7 @@ public sealed class OnlineVideoResolver
         ("LOCALAPPDATA", "nvm", "node.exe")
     ];
 
-    private ProcessStartInfo BuildResolveStartInfo(string url)
+    private ProcessStartInfo BuildResolveStartInfo(string url, bool useDefaultClient = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -2707,31 +2753,32 @@ public sealed class OnlineVideoResolver
         psi.ArgumentList.Add("--ignore-config");
         if (IsYouTubeUrl(url))
         {
-            bool preferVisionOs = _preferVisionOsUntilUtc.TryGetValue(url, out DateTime until) && DateTime.UtcNow < until;
-            if (!preferVisionOs && until != default)
-            {
-                _preferVisionOsUntilUtc.TryRemove(url, out _);
-            }
-
             psi.ArgumentList.Add("--extractor-arg");
-            psi.ArgumentList.Add(preferVisionOs
-                ? "youtube:player_client=visionos;formats=incomplete"
-                : "youtube:formats=incomplete");
-            string? nodePath = ResolveNodePath();
-            bool hasQjs = HasQuickJsBinary();
-            if (nodePath is not null || hasQjs)
+            psi.ArgumentList.Add(useDefaultClient
+                ? "youtube:formats=incomplete"
+                : "youtube:player_client=visionos;formats=incomplete");
+            if (useDefaultClient)
+            {
+                string? nodePath = ResolveNodePath();
+                bool hasQjs = HasQuickJsBinary();
+                if (nodePath is not null || hasQjs)
+                {
+                    psi.ArgumentList.Add("--no-js-runtimes");
+                    if (nodePath is not null)
+                    {
+                        psi.ArgumentList.Add("--js-runtimes");
+                        psi.ArgumentList.Add($"node:{nodePath}");
+                    }
+                    if (hasQjs)
+                    {
+                        psi.ArgumentList.Add("--js-runtimes");
+                        psi.ArgumentList.Add($"quickjs:{AppPaths.QuickJsExePath}");
+                    }
+                }
+            }
+            else
             {
                 psi.ArgumentList.Add("--no-js-runtimes");
-                if (nodePath is not null)
-                {
-                    psi.ArgumentList.Add("--js-runtimes");
-                    psi.ArgumentList.Add($"node:{nodePath}");
-                }
-                if (hasQjs)
-                {
-                    psi.ArgumentList.Add("--js-runtimes");
-                    psi.ArgumentList.Add($"quickjs:{AppPaths.QuickJsExePath}");
-                }
             }
         }
         psi.ArgumentList.Add("--dump-single-json");

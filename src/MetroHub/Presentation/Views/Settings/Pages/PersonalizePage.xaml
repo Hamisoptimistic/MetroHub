@@ -236,7 +236,7 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Online Video"
+                                <TextBlock Text="MetroTube"
                                            FontSize="{DynamicResource TypeBodyFontSize}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />

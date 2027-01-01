@@ -26,7 +26,7 @@ public static class BackdropCatalog
         new("SpotlightDaily", "Windows Spotlight"),
         new("Wallpaper", "Custom Picture / Video"),
         new("Slideshow", "Slideshow"),
-        new("OnlineVideo", "Online Video"),
+        new("OnlineVideo", "MetroTube"),
         new("LiveShader", "Live Shader")
     ];
 

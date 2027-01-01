@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,9 +14,37 @@ namespace MetroHub.Presentation.Views.Settings.Pages;
 /// </summary>
 public sealed partial class PersonalizePage : UserControl
 {
+    private PersonalizeSettingsViewModel? _subscribedVm;
+
     public PersonalizePage()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.OnlineVideoPickerRequested -= OnOnlineVideoPickerRequested;
+        }
+
+        _subscribedVm = e.NewValue as PersonalizeSettingsViewModel;
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.OnlineVideoPickerRequested += OnOnlineVideoPickerRequested;
+        }
+    }
+
+    private void OnOnlineVideoPickerRequested()
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_subscribedVm is not { } vm || !IsLoaded) return;
+            OnlineVideoDialog.Show(Window.GetWindow(this));
+            vm.RefreshOnlineVideoSummary();
+            vm.SyncBackdropModeFromSettings();
+        });
     }
 
     private void OnBrowseWallpaperClick(object sender, RoutedEventArgs e)

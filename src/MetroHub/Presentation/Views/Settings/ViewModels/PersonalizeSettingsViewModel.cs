@@ -291,9 +291,16 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
         _settingsService.NotifyChanged(nameof(AppSettings.SlideshowCurrentPath));
     }
 
+    public event Action? OnlineVideoPickerRequested;
+
     public void RefreshOnlineVideoSummary()
     {
         ActiveOnlineVideoTitle = FormatActiveOnlineVideoTitle(_settingsService.Current);
+    }
+
+    public void SyncBackdropModeFromSettings()
+    {
+        SelectBackdropModeSilently(_settingsService.Current.BackdropType);
     }
 
     private static string FormatActiveOnlineVideoTitle(AppSettings settings)
@@ -409,6 +416,13 @@ public sealed partial class PersonalizeSettingsViewModel : ObservableObject
     {
         if (_isInitializing || value is null) return;
         if (string.Equals(_settingsService.Current.BackdropType, value.BackdropType, StringComparison.OrdinalIgnoreCase)) return;
+
+        if (string.Equals(value.BackdropType, "OnlineVideo", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(_settingsService.Current.OnlineVideoUrl))
+        {
+            OnlineVideoPickerRequested?.Invoke();
+            return;
+        }
 
         if (string.Equals(value.BackdropType, "LiveShader", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(_settingsService.Current.WallpaperEffect, "None", StringComparison.OrdinalIgnoreCase))

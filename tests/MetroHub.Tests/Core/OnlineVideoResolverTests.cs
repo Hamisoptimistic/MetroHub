@@ -499,7 +499,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
     [Fact]
     public void BackdropCatalog_OnlineVideoQualitiesAndModes_MatchExpectedValues()
     {
-        Assert.Contains(BackdropCatalog.Modes, m => m.BackdropType == "OnlineVideo" && m.Label == "Online Video");
+        Assert.Contains(BackdropCatalog.Modes, m => m.BackdropType == "OnlineVideo" && m.Label == "MetroTube");
 
         Assert.Equal(4, BackdropCatalog.OnlineVideoQualities.Count);
         Assert.Equal(new OnlineVideoQualityOption(720, "720p"), BackdropCatalog.OnlineVideoQualities[0]);
@@ -944,6 +944,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 (_, _) => Task.CompletedTask,
                 () => null);
 
+            resolver.PreferDefaultClientFallback("https://www.youtube.com/watch?v=live4ktest");
             await resolver.ResolveAsync("https://www.youtube.com/watch?v=live4ktest");
 
             Assert.NotNull(capturedPsi);
@@ -1000,6 +1001,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
                 (_, _) => Task.CompletedTask,
                 () => fakeNodePath);
 
+            resolver.PreferDefaultClientFallback("https://www.youtube.com/watch?v=live4ktest");
             await resolver.ResolveAsync("https://www.youtube.com/watch?v=live4ktest");
 
             Assert.NotNull(capturedPsi);
@@ -1388,7 +1390,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
-    public async Task PreferVisionOsFallback_AppliesOnlyToMarkedYouTubeUrl_AndSurvivesInvalidate()
+    public async Task VisionOsPreferred_FallbackToDefaultClient_AppliesOnlyToMarkedYouTubeUrl_AndSurvivesInvalidate()
     {
         const string json = """
             {
@@ -1408,19 +1410,61 @@ public sealed class OnlineVideoResolverTests : IDisposable
             },
             ensureHelper: (_, _) => Task.CompletedTask);
 
-        const string vodUrl = "https://www.youtube.com/watch?v=_9F3Z-EBCJA";
-        const string liveUrl = "https://www.youtube.com/watch?v=wEJoxBDrTUY";
+        const string markedUrl = "https://www.youtube.com/watch?v=_9F3Z-EBCJA";
+        const string normalUrl = "https://www.youtube.com/watch?v=wEJoxBDrTUY";
 
-        resolver.PreferVisionOsFallback(vodUrl);
-        resolver.Invalidate(vodUrl);
+        resolver.PreferDefaultClientFallback(markedUrl);
+        resolver.Invalidate(markedUrl);
 
-        await resolver.ResolveAsync(vodUrl);
-        await resolver.ResolveAsync(liveUrl);
+        await resolver.ResolveAsync(markedUrl);
+        await resolver.ResolveAsync(normalUrl);
 
+        Assert.Equal(2, capturedArgs.Count);
+        Assert.Contains("youtube:formats=incomplete", capturedArgs[0]);
+        Assert.DoesNotContain("visionos", capturedArgs[0]);
+        Assert.Contains("youtube:player_client=visionos;formats=incomplete", capturedArgs[1]);
+        Assert.Contains("--no-js-runtimes", capturedArgs[1]);
+        Assert.DoesNotContain("--js-runtimes", capturedArgs[1]);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_VisionOsEmptyFormats_RetriesOnceWithDefaultClientAndRemembersUrl()
+    {
+        const string validJson = """
+            {
+              "title": "Fallback Test",
+              "formats": [
+                { "url": "https://cdn.example.com/1080.mp4", "vcodec": "avc1.64002a", "acodec": "mp4a.40.2", "width": 1920, "height": 1080, "protocol": "https", "ext": "mp4" }
+              ]
+            }
+            """;
+
+        var capturedArgs = new List<string>();
+        int call = 0;
+        var resolver = new OnlineVideoResolver(
+            processRunner: (psi, _) =>
+            {
+                capturedArgs.Add(string.Join(" ", psi.ArgumentList));
+                call++;
+                return Task.FromResult(call == 1
+                    ? (0, """{"title":"No Formats","formats":[]}""", string.Empty)
+                    : (0, validJson, string.Empty));
+            },
+            ensureHelper: (_, _) => Task.CompletedTask);
+
+        const string url = "https://www.youtube.com/watch?v=fallback123";
+        var result = await resolver.ResolveAsync(url);
+
+        Assert.Equal("Fallback Test", result.Title);
         Assert.Equal(2, capturedArgs.Count);
         Assert.Contains("youtube:player_client=visionos;formats=incomplete", capturedArgs[0]);
         Assert.Contains("youtube:formats=incomplete", capturedArgs[1]);
         Assert.DoesNotContain("visionos", capturedArgs[1]);
+
+        resolver.Invalidate(url);
+        await resolver.ResolveAsync(url);
+        Assert.Equal(3, capturedArgs.Count);
+        Assert.DoesNotContain("visionos", capturedArgs[2]);
     }
 
     [Theory]

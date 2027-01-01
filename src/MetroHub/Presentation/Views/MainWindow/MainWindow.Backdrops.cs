@@ -64,14 +64,10 @@ public sealed partial class MainWindow
 
     private void OnBackdropOnlineVideoClick(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(Settings.OnlineVideoUrl))
-        {
-            SetBackdropType("OnlineVideo");
-            return;
-        }
-
+        RunBackdropPickerDialog(
+            () => MetroHub.Presentation.Dialogs.OnlineVideoDialog.Show(this),
+            "MainWindow.SelectOnlineVideo");
         UpdateBackdropMenuChecks();
-        OpenSettingsWindow("Personalize");
     }
 
     private void SetBackdropType(string backdropType)

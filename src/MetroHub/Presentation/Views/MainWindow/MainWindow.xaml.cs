@@ -768,8 +768,6 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         if (BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType))
         {
             BackdropManager.PrepareDeferredOnlineVideoBackdrop();
-            ContentRendered -= OnInitialContentRenderedForOnlineVideo;
-            ContentRendered += OnInitialContentRenderedForOnlineVideo;
         }
         else
         {
@@ -807,15 +805,6 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
         catch (Exception ex)
         {
             Safe.Log(ex, "MainWindow.SHChangeNotifyRegister");
-        }
-    }
-
-    private void OnInitialContentRenderedForOnlineVideo(object? sender, EventArgs e)
-    {
-        ContentRendered -= OnInitialContentRenderedForOnlineVideo;
-        if (BackdropManager.IsOnlineVideoBackdrop(Settings.BackdropType))
-        {
-            ApplyConfiguredBackdrop(force: true);
         }
     }
 

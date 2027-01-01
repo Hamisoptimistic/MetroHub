@@ -264,7 +264,7 @@ public sealed partial class MediaControlOverlayControl : UserControl, IDisposabl
         {
             PrevButton.IsEnabled = state.CanGoPrevious;
             NextButton.IsEnabled = state.CanGoNext;
-            PlayPauseButton.IsEnabled = state.IsActive;
+            PlayPauseButton.IsEnabled = state.IsActive || state.IsDeferredStartup;
 
             PlayPauseIcon.Text = state.IsPaused ? "\uE768" : "\uE769";
             AutomationProperties.SetName(PlayPauseButton, state.IsPaused ? "Play Video" : "Pause Video");

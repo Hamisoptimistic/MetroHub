@@ -29,7 +29,8 @@ public readonly record struct OnlineVideoPlaybackState(
     bool IsBuffering = false,
     bool IsBehindLive = false,
     bool IsAudioOnly = false,
-    bool IsShuffleEnabled = false)
+    bool IsShuffleEnabled = false,
+    bool IsDeferredStartup = false)
 {
     public OnlineVideoPlaybackState(
         bool isActive,
@@ -116,6 +117,7 @@ public sealed class OnlineMediaEngine : IDisposable
     private bool _isAudioOnly;
     private bool _isPaused;
     private bool _isPausedByUser;
+    private bool _isDeferredStartup;
     private bool _isDriftHeartbeatSubscribed;
     private bool _isDisposed;
 
@@ -233,6 +235,14 @@ public sealed class OnlineMediaEngine : IDisposable
         if (!_isActiveMode()) return false;
 
         _isPausedByUser = !_isPausedByUser;
+        if (!_isPausedByUser && _isDeferredStartup)
+        {
+            _isDeferredStartup = false;
+            _triggerRetryReload();
+            StateChanged?.Invoke();
+            return false;
+        }
+
         if (_isPausedByUser)
         {
             if (_isLive)
@@ -417,7 +427,8 @@ public sealed class OnlineMediaEngine : IDisposable
             isBuffering,
             isLive && (_isLiveBehind || _isPausedByUser),
             _isAudioOnly,
-            _isShuffleEnabled);
+            _isShuffleEnabled,
+            _isDeferredStartup);
     }
 
     public OnlineVideoInfo GetVideoInfo()
@@ -440,8 +451,23 @@ public sealed class OnlineMediaEngine : IDisposable
             _isLive || _isLiveResyncing);
     }
 
+    internal void EnterDeferredStartup(bool isAudioOnly, bool isLive)
+    {
+        _isDeferredStartup = true;
+        _isAudioOnly = isAudioOnly;
+        _isLive = isLive;
+        _isPaused = true;
+        _isPausedByUser = true;
+        StateChanged?.Invoke();
+    }
+
     internal void SetResolvedState(OnlineVideoResolution resolved, string sourceUrl, long resolveElapsedMs)
     {
+        if (_isDeferredStartup)
+        {
+            _isDeferredStartup = false;
+            _isPausedByUser = false;
+        }
         _qualities = resolved.Qualities ?? [];
         _activeQualityHeight = ResolveActiveQualityHeight(resolved);
         _currentResolution = resolved;
@@ -529,6 +555,7 @@ public sealed class OnlineMediaEngine : IDisposable
         _isLiveBehind = false;
         _isPaused = false;
         _isPausedByUser = false;
+        _isDeferredStartup = false;
         ClearPendingRestore();
         ClearQualityState();
         _syncLoopTracking();

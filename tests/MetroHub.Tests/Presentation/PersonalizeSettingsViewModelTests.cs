@@ -562,6 +562,40 @@ public class PersonalizeSettingsViewModelTests
     }
 
     [Fact]
+    public void PersonalizeSettingsViewModel_SelectOnlineVideo_RequestsPickerOnlyWhenUrlMissing()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        int pickerRequests = 0;
+
+        try
+        {
+            current.BackdropType = "Mica";
+            current.OnlineVideoUrl = null;
+            var vm = new PersonalizeSettingsViewModel();
+            vm.OnlineVideoPickerRequested += () => pickerRequests++;
+
+            vm.SelectedBackdropMode = new MetroHub.Presentation.Controllers.BackdropModeOption("OnlineVideo", "MetroTube");
+            Assert.Equal(1, pickerRequests);
+            Assert.Equal("Mica", current.BackdropType);
+
+            vm.SyncBackdropModeFromSettings();
+            Assert.Equal("Mica", vm.SelectedBackdropMode.BackdropType);
+
+            current.OnlineVideoUrl = "https://www.youtube.com/watch?v=abc123";
+            vm.SelectedBackdropMode = new MetroHub.Presentation.Controllers.BackdropModeOption("OnlineVideo", "MetroTube");
+            Assert.Equal(1, pickerRequests);
+            Assert.Equal("OnlineVideo", current.BackdropType);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+        }
+    }
+
+    [Fact]
     public void PersonalizePage_InitializesOnlineVideoControlsWithoutMissingResources()
     {
         var current = SettingsService.Instance.Current;

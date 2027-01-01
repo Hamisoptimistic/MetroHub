@@ -342,6 +342,13 @@ public sealed class BackdropManager : IDisposable
         }
         _updateMenuChecksAction?.Invoke();
         _isBackdropConfigured = true;
+
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.OnlineVideoUrl)) return;
+
+        int historyIdx = OnlineMediaEngine.FindHistoryItemIndex(settings.OnlineVideoHistory, settings.OnlineVideoUrl);
+        OnlineVideoHistoryItem? history = historyIdx >= 0 ? settings.OnlineVideoHistory[historyIdx] : null;
+        _mediaEngine.EnterDeferredStartup(history?.IsAudioOnly == true, history?.IsLive == true);
     }
 
     private void PrepareTransparentWindowSurface(IntPtr hwnd)
@@ -2048,6 +2055,7 @@ public sealed class BackdropManager : IDisposable
             _customWallpaperHost.Visibility = Visibility.Visible;
         }
         UpdateWallpaperParallax();
+        AttachWallpaperLayerCache();
         FadeOutVideoLoadingShader();
     }
 
@@ -2284,7 +2292,7 @@ public sealed class BackdropManager : IDisposable
                 {
                     if (errorMessage.Contains("0xC00D2EE7", StringComparison.OrdinalIgnoreCase))
                     {
-                        OnlineVideoResolver.Instance.PreferVisionOsFallback(activeUrl);
+                        OnlineVideoResolver.Instance.PreferDefaultClientFallback(activeUrl);
                     }
                     OnlineVideoResolver.Instance.Invalidate(activeUrl);
                 }
@@ -2294,7 +2302,7 @@ public sealed class BackdropManager : IDisposable
             {
                 if (!string.IsNullOrEmpty(activeUrl))
                 {
-                    OnlineVideoResolver.Instance.PreferVisionOsFallback(activeUrl);
+                    OnlineVideoResolver.Instance.PreferDefaultClientFallback(activeUrl);
                     OnlineVideoResolver.Instance.Invalidate(activeUrl);
                 }
                 if (_mediaEngine.TrySkipDeadShuffleLink())
