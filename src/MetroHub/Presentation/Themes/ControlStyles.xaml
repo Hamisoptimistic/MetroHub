@@ -1056,10 +1056,7 @@
                     <Grid x:Name="PART_HostGrid" Background="Transparent" SnapsToDevicePixels="True" UseLayoutRounding="True">
                         <ItemsPresenter SnapsToDevicePixels="True" UseLayoutRounding="True" />
 
-                        <!-- Hairline bottom divider -->
-                        <Border Height="1" VerticalAlignment="Bottom" Background="{DynamicResource WidgetDividerBrush}" SnapsToDevicePixels="True" />
-
-                        <!-- Sliding indicator -->
+                        <!-- Sliding indicator (outer container owns the single hairline divider) -->
                         <Border x:Name="PART_SlidingIndicator"
                                 Height="{TemplateBinding IndicatorHeight}"
                                 VerticalAlignment="Bottom"
@@ -1086,7 +1083,7 @@
                     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                     <Setter Property="Background" Value="Transparent" />
                     <Setter Property="BorderThickness" Value="0" />
-                    <Setter Property="Padding" Value="14,6,14,10" />
+                    <Setter Property="Padding" Value="12,0" />
                     <Setter Property="FontSize" Value="{DynamicResource TypeBodyFontSize}" />
                     <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
                     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />

@@ -42,7 +42,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         bool isPreview = false,
         IReadOnlyList<PreviewQualityOption>? qualityOptions = null,
         PreviewQualityOption? selectedQualityOption = null,
-        long? podcastCollectionId = null)
+        long? podcastCollectionId = null,
+        bool isContainer = false)
     {
         Url = url;
         Title = title;
@@ -61,6 +62,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         QualityOptions = qualityOptions ?? [];
         _selectedQualityOption = selectedQualityOption;
         PodcastCollectionId = podcastCollectionId;
+        IsContainer = isContainer;
     }
 
     public string Url { get; }
@@ -74,6 +76,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public bool IsAudioOnly { get; }
     public bool IsPreview { get; }
     public long? PodcastCollectionId { get; }
+    public bool IsContainer { get; }
     public bool IsPodcastShowCard => IsSearchResult && PodcastCollectionId is > 0 && Url.StartsWith("https://podcasts.apple.com/podcast/id", StringComparison.OrdinalIgnoreCase);
     public bool HasPodcastShowLink => IsSearchResult && PodcastCollectionId is > 0 && HasChannel && !IsPodcastShowCard;
     public IReadOnlyList<PreviewQualityOption> QualityOptions { get; }
@@ -182,11 +185,15 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly Func<string?, CancellationToken, Task<BitmapImage?>> _searchThumbnailLoader;
     private readonly Func<string, OnlineVideoSearchSource, CancellationToken, Task<IReadOnlyList<string>>> _suggester;
     private readonly Func<long, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>> _podcastShowLookup;
+    private readonly Func<string, CancellationToken, Task<PagedSearchResults>> _browseLookup;
+    private readonly Func<string, OnlineVideoSearchSource, OnlineVideoSearchFilter, CancellationToken, Task<PagedSearchResults>>? _pageSearcher;
     private readonly TimeSpan _suggestDebounce;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly List<OnlineVideoSearchResult> _pendingSearchResults = [];
-    private sealed record PodcastSearchSnapshot(List<OnlineVideoCardItem> Items, List<OnlineVideoSearchResult> Pending, string? Heading);
+    private sealed record PodcastSearchSnapshot(List<OnlineVideoCardItem> Items, List<OnlineVideoSearchResult> Pending, string? Heading, Func<CancellationToken, Task<PagedSearchResults>>? LoadMore);
     private PodcastSearchSnapshot? _previousSearchSnapshot;
+    private Func<CancellationToken, Task<PagedSearchResults>>? _loadMorePage;
+    private bool _isFetchingNextPage;
     private string? _lastSearchQuery;
     private OnlineVideoSearchFilter _activeFilter = OnlineVideoSearchFilter.Default;
     private bool _suppressFilterSearch;
@@ -332,7 +339,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         TimeSpan? suggestDebounce = null,
         Func<string, OnlineVideoSearchSource, CancellationToken, IAsyncEnumerable<OnlineVideoSearchResult>>? streamSearcher = null,
         Func<string, OnlineVideoSearchSource, CancellationToken, Task<OnlineVideoSearchResult?>>? channelLiveChecker = null,
-        Func<long, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? podcastShowLookup = null)
+        Func<long, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? podcastShowLookup = null,
+        Func<string, CancellationToken, Task<IReadOnlyList<OnlineVideoSearchResult>>>? browseLookup = null)
     {
         _settingsService = settingsService ?? SettingsService.Instance;
         _onlineVideoResolver = onlineVideoResolver ?? OnlineVideoResolver.Instance.ResolveAsync;
@@ -346,6 +354,12 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _suggester = suggester ?? ((q, source, ct) => OnlineVideoResolver.GetSuggestionsAsync(q, source, ct));
         _podcastShowLookup = podcastShowLookup ?? OnlineVideoResolver.Instance.LookupPodcastEpisodesAsync;
+        _browseLookup = browseLookup is not null
+            ? async (url, ct) => new PagedSearchResults(await browseLookup(url, ct).ConfigureAwait(false))
+            : OnlineVideoResolver.Instance.LookupBrowsePageAsync;
+        _pageSearcher = streamSearcher is null && youtubeSearcher is null
+            ? OnlineVideoResolver.Instance.SearchInnerTubePageAsync
+            : null;
         _suggestDebounce = suggestDebounce ?? DefaultSuggestDebounce;
 
         HistoryItems.CollectionChanged += (_, _) =>
@@ -365,6 +379,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     partial void OnSearchSourceChanged(OnlineVideoSearchSource value)
     {
         IsSourceMenuOpen = false;
+        ErrorText = string.Empty;
         RebuildFilterTabs();
         if (value != OnlineVideoSearchSource.YouTube)
         {
@@ -376,6 +391,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (_suppressFilterSearch || value is null || value.Filter == _activeFilter) return;
         _activeFilter = value.Filter;
+        ErrorText = string.Empty;
         if (IsShowingSearchResults && !CanGoBackFromShow && !string.IsNullOrWhiteSpace(_lastSearchQuery))
         {
             SearchQueryAsync(_lastSearchQuery).FireAndForget("OnlineVideoDialogViewModel.SwitchSearchFilter");
@@ -414,6 +430,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     partial void OnInputUrlChanged(string value)
     {
         if (_disposed) return;
+
+        if (!_suppressSuggestions)
+        {
+            ErrorText = string.Empty;
+        }
 
         if (string.IsNullOrWhiteSpace(value) && (IsShowingSearchResults || IsSearching))
         {
@@ -722,6 +743,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         IsResolving = false;
         ClearSearchCardItems();
         _pendingSearchResults.Clear();
+        _loadMorePage = null;
+        _isFetchingNextPage = false;
         ResetPodcastShowBackStack();
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
@@ -781,14 +804,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         try
         {
-            await foreach (OnlineVideoSearchResult r in _streamSearcher(normalizedQuery, activeSource, ct).ConfigureAwait(true))
+            void AddResult(OnlineVideoSearchResult r)
             {
-                if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed)
-                {
-                    return;
-                }
-
-                if (string.IsNullOrWhiteSpace(r.Url)) continue;
+                if (string.IsNullOrWhiteSpace(r.Url)) return;
                 if (isChannelSource &&
                     string.Equals(displayChannelName, normalizedQuery, StringComparison.Ordinal) &&
                     !string.IsNullOrWhiteSpace(r.Channel))
@@ -802,10 +820,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                     }
                 }
 
-                if (SearchResults.Any(c => string.Equals(c.Url, r.Url, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
+                if (SearchResults.Any(c => string.Equals(c.Url, r.Url, StringComparison.OrdinalIgnoreCase))) return;
 
                 if (!firstBatchShown)
                 {
@@ -824,6 +839,22 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 else
                 {
                     _pendingSearchResults.Add(r);
+                }
+            }
+
+            if (_pageSearcher is not null && activeSource is OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.YouTubeMusic)
+            {
+                PagedSearchResults page = await _pageSearcher(normalizedQuery, activeSource, activeFilter, ct).ConfigureAwait(true);
+                if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed) return;
+                _loadMorePage = page.LoadMore;
+                foreach (OnlineVideoSearchResult r in page.Items) AddResult(r);
+            }
+            else
+            {
+                await foreach (OnlineVideoSearchResult r in _streamSearcher(normalizedQuery, activeSource, ct).ConfigureAwait(true))
+                {
+                    if (ct.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed) return;
+                    AddResult(r);
                 }
             }
 
@@ -850,7 +881,16 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
                 ErrorText = activeSource switch
                 {
                     OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili when activeFilter == OnlineVideoSearchFilter.Live => "No live streams found.",
+                    OnlineVideoSearchSource.YouTube when activeFilter == OnlineVideoSearchFilter.Playlists => "No playlists found.",
+                    OnlineVideoSearchSource.YouTube when activeFilter == OnlineVideoSearchFilter.Channels => "No channels found.",
                     OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili => NoResultsError,
+                    OnlineVideoSearchSource.YouTubeMusic when activeFilter == OnlineVideoSearchFilter.Albums => "No albums found.",
+                    OnlineVideoSearchSource.YouTubeMusic when activeFilter == OnlineVideoSearchFilter.Playlists => "No playlists found.",
+                    OnlineVideoSearchSource.YouTubeMusic when activeFilter == OnlineVideoSearchFilter.Shows => "No podcasts found.",
+                    OnlineVideoSearchSource.SoundCloud when activeFilter == OnlineVideoSearchFilter.Albums => "No albums found.",
+                    OnlineVideoSearchSource.SoundCloud when activeFilter == OnlineVideoSearchFilter.Playlists => "No playlists found.",
+                    OnlineVideoSearchSource.Bandcamp when activeFilter == OnlineVideoSearchFilter.Albums => "No albums found.",
+                    OnlineVideoSearchSource.Bandcamp when activeFilter == OnlineVideoSearchFilter.Artists => "No artists found.",
                     OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.YouTubeMusic => "No tracks found.",
                     OnlineVideoSearchSource.Podcasts => activeFilter == OnlineVideoSearchFilter.Shows ? "No podcast shows found." : "No podcast episodes found.",
                     OnlineVideoSearchSource.Kick when activeFilter == OnlineVideoSearchFilter.Clips => "No clips found.",
@@ -927,7 +967,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     public int LoadMoreSearchResults()
     {
-        if (_disposed || !IsShowingSearchResults || IsSearching || _isLoadingMore || _pendingSearchResults.Count == 0)
+        if (_disposed || !IsShowingSearchResults || IsSearching || _isLoadingMore)
         {
             return 0;
         }
@@ -938,26 +978,79 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             return 0;
         }
 
-        _isLoadingMore = true;
+        int added = 0;
+        if (_pendingSearchResults.Count > 0)
+        {
+            _isLoadingMore = true;
+            try
+            {
+                int count = Math.Min(SearchPageSize, _pendingSearchResults.Count);
+                var batch = new List<OnlineVideoCardItem>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    OnlineVideoCardItem card = CreateSearchCard(_pendingSearchResults[i]);
+                    SearchResults.Add(card);
+                    batch.Add(card);
+                }
+                _pendingSearchResults.RemoveRange(0, count);
+                added = count;
+
+                LoadSearchThumbnailsAsync(batch, thumbCts.Token)
+                    .FireAndForget("OnlineVideoDialogViewModel.LoadMoreSearchThumbnails");
+            }
+            finally
+            {
+                _isLoadingMore = false;
+            }
+        }
+
+        if (_pendingSearchResults.Count < SearchPageSize && _loadMorePage is not null && !_isFetchingNextPage)
+        {
+            FetchNextPageAsync(thumbCts).FireAndForget("OnlineVideoDialogViewModel.FetchNextPage");
+        }
+        return added;
+    }
+
+    private async Task FetchNextPageAsync(CancellationTokenSource thumbCts)
+    {
+        Func<CancellationToken, Task<PagedSearchResults>>? loadMore = _loadMorePage;
+        if (loadMore is null || _isFetchingNextPage || _disposed) return;
+
+        int session = Volatile.Read(ref _searchSessionId);
+        bool revealImmediately = _pendingSearchResults.Count == 0;
+        _isFetchingNextPage = true;
         try
         {
-            int count = Math.Min(SearchPageSize, _pendingSearchResults.Count);
-            var batch = new List<OnlineVideoCardItem>(count);
-            for (int i = 0; i < count; i++)
-            {
-                OnlineVideoCardItem card = CreateSearchCard(_pendingSearchResults[i]);
-                SearchResults.Add(card);
-                batch.Add(card);
-            }
-            _pendingSearchResults.RemoveRange(0, count);
+            PagedSearchResults next = await loadMore(thumbCts.Token).ConfigureAwait(true);
+            if (_disposed || thumbCts.IsCancellationRequested || session != Volatile.Read(ref _searchSessionId)) return;
 
-            LoadSearchThumbnailsAsync(batch, thumbCts.Token)
-                .FireAndForget("OnlineVideoDialogViewModel.LoadMoreSearchThumbnails");
-            return count;
+            int newItems = 0;
+            foreach (OnlineVideoSearchResult r in next.Items)
+            {
+                if (string.IsNullOrWhiteSpace(r.Url)) continue;
+                if (SearchResults.Any(c => string.Equals(c.Url, r.Url, StringComparison.OrdinalIgnoreCase)) ||
+                    _pendingSearchResults.Any(p => string.Equals(p.Url, r.Url, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                _pendingSearchResults.Add(r);
+                newItems++;
+            }
+            _loadMorePage = newItems > 0 ? next.LoadMore : null;
+            if (revealImmediately && newItems > 0)
+            {
+                LoadMoreSearchResults();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Safe.Ignore(ex, "OnlineVideoDialogViewModel.FetchNextPage");
+            if (session == Volatile.Read(ref _searchSessionId)) _loadMorePage = null;
         }
         finally
         {
-            _isLoadingMore = false;
+            if (session == Volatile.Read(ref _searchSessionId)) _isFetchingNextPage = false;
         }
     }
 
@@ -972,14 +1065,43 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             isSearchResult: true,
             metaLine: FormatMetaLine(r.ViewCount, r.UploadedAgo),
             isAudioOnly: r.IsAudioOnly,
-            podcastCollectionId: allowShowLink ? r.PodcastCollectionId : null);
+            podcastCollectionId: allowShowLink ? r.PodcastCollectionId : null,
+            isContainer: r.IsContainer);
 
     public Task OpenPodcastShowAsync(OnlineVideoCardItem? card) =>
         _disposed || card?.PodcastCollectionId is not > 0
             ? Task.CompletedTask
             : LoadPodcastShowAsync(card.PodcastCollectionId.Value, card.Channel, saveBackStack: true, targetEpisodeId: null);
 
-    private async Task LoadPodcastShowAsync(long showId, string? initialHeading, bool saveBackStack, long? targetEpisodeId)
+    public Task OpenContainerAsync(OnlineVideoCardItem? card) =>
+        _disposed || card is null || !card.IsContainer || string.IsNullOrWhiteSpace(card.Url)
+            ? Task.CompletedTask
+            : LoadContainerAsync(
+                card.Title,
+                "Collection",
+                ct => _browseLookup(card.Url, ct),
+                "Couldn't load items for this collection.",
+                saveBackStack: true,
+                targetEpisodeId: null);
+
+    private Task LoadPodcastShowAsync(long showId, string? initialHeading, bool saveBackStack, long? targetEpisodeId) =>
+        LoadContainerAsync(
+            initialHeading,
+            "Podcast",
+            async ct => new PagedSearchResults(await _podcastShowLookup(showId, ct).ConfigureAwait(false)),
+            saveBackStack
+                ? "Couldn't load episodes for this show."
+                : "This Apple Podcasts link is unavailable or subscriber-only.",
+            saveBackStack,
+            targetEpisodeId);
+
+    private async Task LoadContainerAsync(
+        string? initialHeading,
+        string fallbackHeading,
+        Func<CancellationToken, Task<PagedSearchResults>> fetch,
+        string emptyError,
+        bool saveBackStack,
+        long? targetEpisodeId)
     {
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
@@ -990,7 +1112,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         if (saveBackStack)
         {
-            _previousSearchSnapshot ??= new([.. SearchResults], [.. _pendingSearchResults], ChannelHeading);
+            _previousSearchSnapshot ??= new([.. SearchResults], [.. _pendingSearchResults], ChannelHeading, _loadMorePage);
             SearchResults.Clear();
         }
         else
@@ -1000,6 +1122,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
 
         _pendingSearchResults.Clear();
+        _loadMorePage = null;
+        _isFetchingNextPage = false;
         Interlocked.Increment(ref _searchSessionId);
 
         if (targetEpisodeId.HasValue)
@@ -1013,7 +1137,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         else
         {
             IsResolving = false;
-            ChannelHeading = string.IsNullOrWhiteSpace(initialHeading) ? "Podcast" : initialHeading;
+            ChannelHeading = string.IsNullOrWhiteSpace(initialHeading) ? fallbackHeading : initialHeading;
             IsShowingSearchResults = true;
             IsSearching = true;
         }
@@ -1041,17 +1165,17 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         try
         {
-            IReadOnlyList<OnlineVideoSearchResult> episodes = await _podcastShowLookup(showId, cts.Token).ConfigureAwait(true);
+            PagedSearchResults page = await fetch(cts.Token).ConfigureAwait(true);
+            IReadOnlyList<OnlineVideoSearchResult> episodes = page.Items;
             if (cts.IsCancellationRequested || !ReferenceEquals(_resolveCts, cts) || _disposed) return;
 
             if (episodes.Count == 0)
             {
                 RestoreOrClear();
-                ErrorText = saveBackStack
-                    ? "Couldn't load episodes for this show."
-                    : "This Apple Podcasts link is unavailable or subscriber-only.";
+                ErrorText = emptyError;
                 return;
             }
+            _loadMorePage = page.LoadMore;
 
             if (targetEpisodeId.HasValue)
             {
@@ -1067,7 +1191,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             {
                 IsResolving = false;
                 ChannelHeading = string.IsNullOrWhiteSpace(initialHeading)
-                    ? (episodes.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Channel))?.Channel ?? "Podcast")
+                    ? (episodes.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Channel))?.Channel ?? fallbackHeading)
                     : initialHeading;
                 IsShowingSearchResults = true;
                 IsSearching = true;
@@ -1139,6 +1263,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _pendingSearchResults.Clear();
         foreach (OnlineVideoCardItem item in snapshot.Items) SearchResults.Add(item);
         _pendingSearchResults.AddRange(snapshot.Pending);
+        _loadMorePage = snapshot.LoadMore;
+        _isFetchingNextPage = false;
         ChannelHeading = snapshot.Heading;
         ErrorText = string.Empty;
 
@@ -1154,12 +1280,15 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         }
 
         var missingThumbs = snapshot.Items.Where(c => c.Thumbnail is null && !string.IsNullOrWhiteSpace(c.ThumbnailUrl)).ToList();
-        if (missingThumbs.Count > 0)
+        if (missingThumbs.Count > 0 || _loadMorePage is not null)
         {
             var thumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
             _searchThumbCts = thumbCts;
-            LoadSearchThumbnailsAsync(missingThumbs, thumbCts.Token)
-                .FireAndForget("OnlineVideoDialogViewModel.ReloadSearchThumbnails");
+            if (missingThumbs.Count > 0)
+            {
+                LoadSearchThumbnailsAsync(missingThumbs, thumbCts.Token)
+                    .FireAndForget("OnlineVideoDialogViewModel.ReloadSearchThumbnails");
+            }
         }
     }
 
@@ -1259,10 +1388,13 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Interlocked.Increment(ref _searchSessionId);
         CancelCts(ref _searchThumbCts);
         _pendingSearchResults.Clear();
+        _loadMorePage = null;
+        _isFetchingNextPage = false;
         _lastSearchQuery = null;
         ResetPodcastShowBackStack();
         ClearSearchCardItems();
         ChannelHeading = null;
+        ErrorText = string.Empty;
         IsShowingSearchResults = false;
     }
 
@@ -1287,6 +1419,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (card.IsPodcastShowCard)
             {
                 OpenPodcastShowAsync(card).FireAndForget("OnlineVideoDialogViewModel.OpenPodcastShow");
+                return;
+            }
+            if (card.IsContainer)
+            {
+                OpenContainerAsync(card).FireAndForget("OnlineVideoDialogViewModel.OpenContainer");
                 return;
             }
             ResolvePreviewAsync(card.Url, card)
@@ -1654,6 +1791,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     internal static string FormatSearchError(Exception ex, OnlineVideoSearchSource source = OnlineVideoSearchSource.YouTube)
     {
+        if (ex.Message.Contains("temporarily limiting", StringComparison.OrdinalIgnoreCase))
+        {
+            return ex.Message;
+        }
+
         string msg = OnlineVideoResolver.FormatResolveError(ex);
         if (!string.Equals(msg, "Couldn't play that link. Check the URL and try again.", StringComparison.Ordinal))
         {

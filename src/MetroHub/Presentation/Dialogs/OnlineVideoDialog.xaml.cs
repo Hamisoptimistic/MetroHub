@@ -178,6 +178,11 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         _viewModel.CancelPreviewOrResolve();
     }
 
+    private void OnDismissErrorClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ErrorText = string.Empty;
+    }
+
     private void OnClearSearchClick(object sender, RoutedEventArgs e)
     {
         GridScrollViewer.ScrollToTop();

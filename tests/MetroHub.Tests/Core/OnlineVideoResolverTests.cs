@@ -2407,4 +2407,348 @@ public sealed class OnlineVideoResolverTests : IDisposable
         Assert.Equal("Playing · 100%", info.Buffer);
         Assert.Equal("—", info.Range);
     }
+
+    [Fact]
+    public void ParseYouTubeSearchPageJson_PlaylistsAndChannels_ReturnContainerItems()
+    {
+        string playlistJson = """
+            {
+              "contents": {
+                "lockupViewModel": {
+                  "contentId": "PLF3eNE6vR-4WsBf8qnJLqBywqX39QczxJ",
+                  "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                  "contentImage": {
+                    "collectionThumbnailViewModel": {
+                      "primaryThumbnail": {
+                        "thumbnailViewModel": {
+                          "image": {
+                            "sources": [
+                              { "url": "https://i.ytimg.com/vi/abc/hq720.jpg", "width": 720, "height": 404 }
+                            ]
+                          },
+                          "overlays": [
+                            { "thumbnailBadgeViewModel": { "text": "75 videos", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } }
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "metadata": {
+                    "lockupMetadataViewModel": {
+                      "title": { "content": "1 Hour of Lofi Hip Hop" },
+                      "metadata": {
+                        "contentMetadataViewModel": {
+                          "metadataRows": [
+                            { "metadataParts": [ { "text": { "content": "the bootleg boy 2" } }, { "text": { "content": "Playlist" } } ] }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        (List<OnlineVideoSearchResult> playlists, _) = OnlineVideoResolver.ParseYouTubeSearchPageJson(playlistJson, filter: OnlineVideoSearchFilter.Playlists);
+        OnlineVideoSearchResult pl = Assert.Single(playlists);
+        Assert.True(pl.IsContainer);
+        Assert.False(pl.IsAudioOnly);
+        Assert.Equal("https://www.youtube.com/playlist?list=PLF3eNE6vR-4WsBf8qnJLqBywqX39QczxJ", pl.Url);
+        Assert.Equal("1 Hour of Lofi Hip Hop", pl.Title);
+        Assert.Equal("the bootleg boy 2", pl.Channel);
+        Assert.Equal("75 videos", pl.ViewCount);
+        Assert.Equal("https://i.ytimg.com/vi/abc/hq720.jpg", pl.ThumbnailUrl);
+
+        string channelJson = """
+            {
+              "contents": {
+                "channelRenderer": {
+                  "channelId": "UCEn3fRj2e0mpqYsijxnzayg",
+                  "title": { "simpleText": "Xyla Foxlin" },
+                  "subscriberCountText": { "simpleText": "@xylafoxlin" },
+                  "videoCountText": { "simpleText": "713K subscribers" },
+                  "thumbnail": {
+                    "thumbnails": [
+                      { "url": "//yt3.googleusercontent.com/avatar=s88", "width": 88, "height": 88 },
+                      { "url": "//yt3.googleusercontent.com/avatar=s176", "width": 176, "height": 176 }
+                    ]
+                  }
+                }
+              }
+            }
+            """;
+
+        (List<OnlineVideoSearchResult> channels, _) = OnlineVideoResolver.ParseYouTubeSearchPageJson(channelJson, filter: OnlineVideoSearchFilter.Channels);
+        OnlineVideoSearchResult ch = Assert.Single(channels);
+        Assert.True(ch.IsContainer);
+        Assert.Equal("https://www.youtube.com/channel/UCEn3fRj2e0mpqYsijxnzayg", ch.Url);
+        Assert.Equal("Xyla Foxlin", ch.Title);
+        Assert.Equal("@xylafoxlin", ch.Channel);
+        Assert.Equal("713K subscribers", ch.ViewCount);
+        Assert.Equal("https://yt3.googleusercontent.com/avatar=s176", ch.ThumbnailUrl);
+    }
+
+    [Fact]
+    public void ParseYouTubeBrowseJson_ParsesLockupVideosWithHeaderChannelFallback()
+    {
+        string browseJson = """
+            {
+              "header": {
+                "pageHeaderViewModel": {
+                  "title": { "dynamicTextViewModel": { "text": { "content": "Xyla Foxlin" } } }
+                }
+              },
+              "contents": {
+                "lockupViewModel": {
+                  "contentId": "WMvZFxvy3ko",
+                  "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                  "contentImage": {
+                    "thumbnailViewModel": {
+                      "image": { "sources": [ { "url": "https://i.ytimg.com/vi/WMvZFxvy3ko/hq720.jpg", "width": 720, "height": 404 } ] },
+                      "overlays": [ { "thumbnailBadgeViewModel": { "text": "30:18", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } } ]
+                    }
+                  },
+                  "metadata": {
+                    "lockupMetadataViewModel": {
+                      "title": { "content": "Building Wing Ribs" },
+                      "metadata": {
+                        "contentMetadataViewModel": {
+                          "metadataRows": [
+                            { "metadataParts": [ { "text": { "content": "1.1M views" } }, { "text": { "content": "12 days ago" } } ] }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> videos = OnlineVideoResolver.ParseYouTubeBrowseJson(browseJson);
+        OnlineVideoSearchResult v = Assert.Single(videos);
+        Assert.False(v.IsContainer);
+        Assert.Equal("https://www.youtube.com/watch?v=WMvZFxvy3ko", v.Url);
+        Assert.Equal("Building Wing Ribs", v.Title);
+        Assert.Equal("Xyla Foxlin", v.Channel);
+        Assert.Equal("30:18", v.Duration);
+        Assert.Equal("1.1M views", v.ViewCount);
+        Assert.Equal("12 days ago", v.UploadedAgo);
+    }
+
+    [Fact]
+    public void ParseYouTubeMusicContainerSearchAndBrowse_ParsesNonSquareThumbsAndPodcastEpisodes()
+    {
+        string searchJson = """
+            {
+              "contents": {
+                "musicResponsiveListItemRenderer": {
+                  "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPL123" } },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": { "thumbnails": [ { "url": "https://i.ytimg.com/vi/A7uNvvAKsYU/hq720.jpg", "width": 800, "height": 450 } ] }
+                    }
+                  },
+                  "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Lofi Hip Hop" } ] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Mimi Lofi Chill • 139K views" } ] } } }
+                  ]
+                }
+              }
+            }
+            """;
+
+        OnlineVideoSearchResult pl = Assert.Single(OnlineVideoResolver.ParseYouTubeMusicSearchJson(searchJson, isContainerFilter: true));
+        Assert.True(pl.IsContainer);
+        Assert.Equal("https://music.youtube.com/browse/VLPL123", pl.Url);
+        Assert.Equal("Lofi Hip Hop", pl.Title);
+        Assert.Equal("Mimi Lofi Chill", pl.Channel);
+        Assert.Equal("139K views", pl.ViewCount);
+        Assert.Equal("https://i.ytimg.com/vi/A7uNvvAKsYU/hq720.jpg", pl.ThumbnailUrl);
+
+        string albumBrowseJson = """
+            {
+              "header": {
+                "musicResponsiveHeaderRenderer": {
+                  "straplineTextOne": { "runs": [ { "text": "Daft Punk" } ] },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": { "thumbnails": [ { "url": "https://yt3.googleusercontent.com/ram=w544-h544-l90-rj", "width": 544, "height": 544 } ] }
+                    }
+                  }
+                }
+              },
+              "contents": {
+                "musicResponsiveListItemRenderer": {
+                  "playlistItemData": { "videoId": "IluRBvnYMoY" },
+                  "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Give Life Back to Music" } ] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Daft Punk" } ] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "56M plays" } ] } } }
+                  ],
+                  "fixedColumns": [
+                    { "musicResponsiveListItemFixedColumnRenderer": { "text": { "runs": [ { "text": "4:36" } ] } } }
+                  ]
+                },
+                "musicMultiRowListItemRenderer": {
+                  "onTap": { "watchEndpoint": { "videoId": "NljjYWP_4g0" } },
+                  "title": { "runs": [ { "text": "Ep 508" } ] },
+                  "subtitle": { "runs": [ { "text": "375K views • 19h ago" } ] },
+                  "playbackProgress": {
+                    "musicPlaybackProgressRenderer": {
+                      "playbackProgressText": { "runs": [ { "text": " • 2 hr 39 min" } ] }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> browseItems = OnlineVideoResolver.ParseYouTubeMusicBrowseJson(albumBrowseJson);
+        Assert.Equal(2, browseItems.Count);
+        Assert.Equal("https://music.youtube.com/watch?v=IluRBvnYMoY", browseItems[0].Url);
+        Assert.Equal("4:36", browseItems[0].Duration);
+        Assert.Equal("56M views", browseItems[0].ViewCount);
+        Assert.Equal("https://yt3.googleusercontent.com/ram=w544-h544-l90-rj", browseItems[0].ThumbnailUrl);
+        Assert.Equal("https://music.youtube.com/watch?v=NljjYWP_4g0", browseItems[1].Url);
+        Assert.Equal("Ep 508", browseItems[1].Title);
+        Assert.Equal("Daft Punk", browseItems[1].Channel);
+        Assert.Equal("2 hr 39 min", browseItems[1].Duration);
+        Assert.Equal("375K views", browseItems[1].ViewCount);
+        Assert.Equal("19h ago", browseItems[1].UploadedAgo);
+
+        string nonSquareTrackSearchJson = """
+            {
+              "contents": {
+                "musicResponsiveListItemRenderer": {
+                  "playlistItemData": { "videoId": "FxzBvqY5PP0" },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": { "thumbnails": [ { "url": "https://i.ytimg.com/vi/FxzBvqY5PP0/hqdefault.jpg", "width": 400, "height": 225 } ] }
+                    }
+                  },
+                  "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "One More Time" } ] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Daft Punk • 5:21" } ] } } }
+                  ]
+                }
+              }
+            }
+            """;
+
+        OnlineVideoSearchResult ytmVideo = Assert.Single(OnlineVideoResolver.ParseYouTubeMusicSearchJson(nonSquareTrackSearchJson, audioOnly: false));
+        Assert.Equal("https://i.ytimg.com/vi/FxzBvqY5PP0/hqdefault.jpg", ytmVideo.ThumbnailUrl);
+
+        string playlistContinuationJson = """
+            {
+              "contents": {
+                "continuationItemViewModel": {
+                  "continuationCommand": {
+                    "innertubeCommand": {
+                      "continuationCommand": { "token": "PLAYLIST_PAGE_2" }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        (_, string? playlistToken) = OnlineVideoResolver.ParseYouTubeSearchPageJson(playlistContinuationJson, filter: OnlineVideoSearchFilter.Playlists);
+        Assert.Equal("PLAYLIST_PAGE_2", playlistToken);
+    }
+
+    [Fact]
+    public void ParseSoundCloudContainersAndPlaylist_ParsesAlbumsAndStubIds()
+    {
+        string albumsJson = """
+            {
+              "collection": [
+                {
+                  "id": 243583729,
+                  "title": "Discovery",
+                  "track_count": 14,
+                  "duration": 3669986,
+                  "artwork_url": "https://i1.sndcdn.com/artworks-abc-large.jpg",
+                  "user": { "username": "Daft Punk" }
+                }
+              ]
+            }
+            """;
+        OnlineVideoSearchResult album = Assert.Single(OnlineVideoResolver.ParseSoundCloudApiResultsJson(albumsJson, isContainer: true));
+        Assert.True(album.IsContainer);
+        Assert.True(album.IsAudioOnly);
+        Assert.Equal("https://api.soundcloud.com/playlists/243583729", album.Url);
+        Assert.Equal("Discovery", album.Title);
+        Assert.Equal("Daft Punk", album.Channel);
+        Assert.Equal("14 tracks", album.ViewCount);
+
+        string playlistJson = """
+            {
+              "tracks": [
+                { "id": 1001, "title": "One More Time", "duration": 320000, "policy": "ALLOW", "user": { "username": "Daft Punk" } },
+                { "id": 1002 }
+              ]
+            }
+            """;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        (List<OnlineVideoSearchResult> tracks, List<long> stubs) = OnlineVideoResolver.ParseSoundCloudPlaylistJson(playlistJson, seen);
+        Assert.Equal("https://api.soundcloud.com/tracks/1001", Assert.Single(tracks).Url);
+        Assert.Equal(1002, Assert.Single(stubs));
+
+        // Stub ID must not have poisoned the shared seen set before hydration.
+        string hydratedJson = """
+            [
+              { "id": 1002, "title": "Aerodynamic", "duration": 212000, "policy": "ALLOW", "user": { "username": "Daft Punk" } }
+            ]
+            """;
+        OnlineVideoSearchResult hydrated = Assert.Single(OnlineVideoResolver.ParseSoundCloudTrackArrayJson(hydratedJson, seen));
+        Assert.Equal("Aerodynamic", hydrated.Title);
+        Assert.Equal(
+            "All tracks in this collection require SoundCloud Go+.",
+            OnlineVideoResolver.FormatResolveError("All tracks in this collection require SoundCloud Go+."));
+    }
+
+    [Fact]
+    public void ParseBandcampContainersAndHtml_ParsesAlbumsArtistsAndTracks()
+    {
+        string searchJson = """
+            {
+              "auto": {
+                "results": [
+                  { "type": "a", "name": "one", "band_name": "C418", "item_url_path": "https://c418.bandcamp.com/album/one", "art_id": 1911559443 },
+                  { "type": "b", "name": "C418", "item_url_root": "https://c418.bandcamp.com", "img": "https://f4.bcbits.com/img/0025187517_23.jpg" }
+                ]
+              }
+            }
+            """;
+
+        OnlineVideoSearchResult album = Assert.Single(OnlineVideoResolver.ParseBandcampApiResultsJson(searchJson, OnlineVideoSearchFilter.Albums));
+        Assert.True(album.IsContainer);
+        Assert.Equal("https://c418.bandcamp.com/album/one", album.Url);
+        Assert.Equal("https://f4.bcbits.com/img/a1911559443_2.jpg", album.ThumbnailUrl);
+
+        OnlineVideoSearchResult artist = Assert.Single(OnlineVideoResolver.ParseBandcampApiResultsJson(searchJson, OnlineVideoSearchFilter.Artists));
+        Assert.True(artist.IsContainer);
+        Assert.Equal("https://c418.bandcamp.com", artist.Url);
+        Assert.Equal("C418", artist.Title);
+
+        string albumHtml = "<script data-tralbum=\"{&quot;artist&quot;:&quot;C418&quot;,&quot;art_id&quot;:1911559443,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;cliffside hinson&quot;,&quot;title_link&quot;:&quot;/track/cliffside-hinson&quot;,&quot;duration&quot;:226.0,&quot;file&quot;:{}},{&quot;title&quot;:&quot;locked&quot;,&quot;title_link&quot;:null}]}\"></script>";
+        OnlineVideoSearchResult track = Assert.Single(OnlineVideoResolver.ParseBandcampAlbumHtml(albumHtml, "https://c418.bandcamp.com"));
+        Assert.False(track.IsContainer);
+        Assert.Equal("https://c418.bandcamp.com/track/cliffside-hinson", track.Url);
+        Assert.Equal("cliffside hinson", track.Title);
+        Assert.Equal("3:46", track.Duration);
+        Assert.Equal("C418", track.Channel);
+
+        string artistHtml = """
+            <li class="music-grid-item square"><a href="/album/wanderstop-fm"><img src="https://f4.bcbits.com/img/a0265938150_2.jpg" /><p class="title">Wanderstop FM</p></a></li>
+            <ol data-client-items="[{&quot;title&quot;:&quot;Catacomb Snatch&quot;,&quot;page_url&quot;:&quot;/album/catacomb-snatch&quot;,&quot;art_id&quot;:2317982457}]"></ol>
+            """;
+        IReadOnlyList<OnlineVideoSearchResult> releases = OnlineVideoResolver.ParseBandcampArtistHtml(artistHtml, "https://c418.bandcamp.com");
+        Assert.Equal(2, releases.Count);
+        Assert.All(releases, r => Assert.True(r.IsContainer));
+        Assert.Equal("https://c418.bandcamp.com/album/wanderstop-fm", releases[0].Url);
+        Assert.Equal("https://c418.bandcamp.com/album/catacomb-snatch", releases[1].Url);
+    }
 }

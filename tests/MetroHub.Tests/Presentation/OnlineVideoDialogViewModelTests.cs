@@ -159,7 +159,8 @@ public class OnlineVideoDialogViewModelTests
                         new ResolvedVideoQuality(1080, "1080p", "https://stream.example.com/1080.mp4", false, CodecShort: "h264")
                     ])),
                 (_, _, _) => Task.FromResult<BitmapImage?>(null),
-                (_, _) => Task.FromResult<BitmapImage?>(null));
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]));
 
             vm.InputUrl = "https://www.youtube.com/watch?v=coast";
             await vm.SearchAsync();
@@ -868,7 +869,8 @@ public class OnlineVideoDialogViewModelTests
                 {
                     memoryThumbCalls++;
                     return Task.FromResult<BitmapImage?>(searchThumb);
-                });
+                },
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]));
 
             // Plain text triggers search, not direct resolve
             vm.InputUrl = "tokyo rain";
@@ -974,7 +976,8 @@ public class OnlineVideoDialogViewModelTests
                     returnEmpty
                         ? []
                         : [new OnlineVideoSearchResult("https://www.youtube.com/watch?v=a", "Alpha")]),
-                (_, _) => Task.FromResult<BitmapImage?>(null));
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]));
 
             // Empty search shows friendly error, keeps query, stays on Recent
             vm.InputUrl = "zzzznoresults";
@@ -1171,6 +1174,7 @@ public class OnlineVideoDialogViewModelTests
                     }
                     return Task.FromResult<BitmapImage?>(null);
                 },
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
                 streamSearcher: FakeStream);
 
             vm.InputUrl = "ambient rain";
@@ -1400,6 +1404,7 @@ public class OnlineVideoDialogViewModelTests
                     }
                     return Task.FromResult<BitmapImage?>(null);
                 },
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
                 streamSearcher: FakeStream,
                 channelLiveChecker: (_, _, _) => liveGate.Task);
 
@@ -1703,7 +1708,7 @@ public class OnlineVideoDialogViewModelTests
                 (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "t", IsDirect: true)));
 
             vm.SelectSearchSource(OnlineVideoSearchSource.YouTube);
-            Assert.Equal(["Videos", "Live", "4K", "Long"], vm.SearchFilterTabs.Select(t => t.Label));
+            Assert.Equal(["Videos", "Live", "4K", "Long", "Playlists", "Channels"], vm.SearchFilterTabs.Select(t => t.Label));
             Assert.False(vm.ShowSearchFilterTabs);
 
             vm.SelectSearchSource(OnlineVideoSearchSource.Twitch);
@@ -1712,14 +1717,85 @@ public class OnlineVideoDialogViewModelTests
             vm.SelectSearchSource(OnlineVideoSearchSource.Podcasts);
             Assert.Equal(["Episodes", "Shows"], vm.SearchFilterTabs.Select(t => t.Label));
 
+            vm.SelectSearchSource(OnlineVideoSearchSource.SoundCloud);
+            Assert.Equal(["Tracks", "Albums", "Playlists"], vm.SearchFilterTabs.Select(t => t.Label));
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Bandcamp);
+            Assert.Equal(["Tracks", "Albums", "Artists"], vm.SearchFilterTabs.Select(t => t.Label));
+
             vm.SelectSearchSource(OnlineVideoSearchSource.YouTubeMusic);
-            Assert.Equal(["Songs", "Videos", "Episodes"], vm.SearchFilterTabs.Select(t => t.Label));
+            Assert.Equal(["Songs", "Videos", "Albums", "Playlists", "Episodes", "Podcasts"], vm.SearchFilterTabs.Select(t => t.Label));
 
             vm.SelectSearchSource(OnlineVideoSearchSource.Bilibili);
             Assert.Equal(["Videos", "Live"], vm.SearchFilterTabs.Select(t => t.Label));
 
             vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
             Assert.Equal(["Channel", "Clips"], vm.SearchFilterTabs.Select(t => t.Label));
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task OpenContainerAsync_ExpandsItemsAndGoBackRestoresSearchResults()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSource = current.OnlineVideoSearchSource;
+        try
+        {
+            string? browsedUrl = null;
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "t", IsDirect: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                youtubeSearcher: (_, _, _) => Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                [
+                    new OnlineVideoSearchResult(
+                        "https://www.youtube.com/playlist?list=PL123",
+                        "Lofi Beats",
+                        Channel: "ChilledCow",
+                        ViewCount: "12 videos",
+                        IsContainer: true)
+                ]),
+                searchThumbnailLoader: (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                suggestDebounce: TimeSpan.Zero,
+                browseLookup: (url, _) =>
+                {
+                    browsedUrl = url;
+                    return Task.FromResult<IReadOnlyList<OnlineVideoSearchResult>>(
+                    [
+                        new OnlineVideoSearchResult("https://www.youtube.com/watch?v=vid1", "Track 1", Duration: "3:10", Channel: "ChilledCow")
+                    ]);
+                });
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTube);
+            vm.InputUrl = "lofi";
+            await vm.SearchAsync();
+
+            OnlineVideoCardItem container = Assert.Single(vm.SearchResults);
+            Assert.True(container.IsContainer);
+            Assert.False(vm.CanGoBackFromShow);
+
+            await vm.OpenContainerAsync(container);
+
+            Assert.Equal("https://www.youtube.com/playlist?list=PL123", browsedUrl);
+            Assert.True(vm.CanGoBackFromShow);
+            Assert.False(vm.ShowSearchFilterTabs);
+            Assert.Equal("Lofi Beats", vm.GridHeading);
+            OnlineVideoCardItem track = Assert.Single(vm.SearchResults);
+            Assert.Equal("Track 1", track.Title);
+            Assert.False(track.IsContainer);
+
+            vm.GoBackFromPodcastShow();
+
+            Assert.False(vm.CanGoBackFromShow);
+            Assert.True(vm.ShowSearchFilterTabs);
+            Assert.Equal("Lofi Beats", Assert.Single(vm.SearchResults).Title);
         }
         finally
         {

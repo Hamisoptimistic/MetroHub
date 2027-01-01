@@ -779,12 +779,48 @@
                              Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}" />
             </Grid>
 
-            <TextBlock Text="{Binding ErrorText}"
-                       FontSize="{DynamicResource TypeBodyFontSize}"
-                       Foreground="{DynamicResource StatusErrorBrush}"
-                       TextWrapping="Wrap"
-                       Margin="24,10,24,0"
-                       Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+            <Border Margin="24,10,24,0"
+                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
+                    Background="{DynamicResource SurfaceGlassBrush}"
+                    Padding="10,6,6,6"
+                    Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:SymbolIcon Grid.Column="0"
+                                   Symbol="ErrorCircle16"
+                                   FontSize="15"
+                                   Foreground="{DynamicResource StatusErrorBrush}"
+                                   Margin="0,0,8,0"
+                                   VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding ErrorText}"
+                               FontSize="{DynamicResource TypeCaptionFontSize}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="2"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Width="26"
+                            Height="26"
+                            Padding="0"
+                            Margin="8,0,0,0"
+                            MinHeight="0"
+                            Cursor="Hand"
+                            ToolTip="Dismiss"
+                            Click="OnDismissErrorClick"
+                            VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="Dismiss16"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Button>
+                </Grid>
+            </Border>
         </StackPanel>
 
         <!-- Preview Card (Pinned Above ScrollViewer) -->
@@ -1110,20 +1146,12 @@
 
         <!-- Grid Heading (Recent / Results / Source Filter Tabs) -->
         <Border Grid.Row="2"
+                Height="44"
+                Padding="12,0"
                 BorderThickness="0,0,0,1"
                 BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Padding" Value="12,12,12,10" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding ShowSearchFilterTabs}" Value="True">
-                            <Setter Property="Padding" Value="12,4,12,0" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -1135,7 +1163,7 @@
                                         SelectedItem="{Binding SelectedSearchFilterTab, Mode=TwoWay}"
                                         DisplayMemberPath="Label"
                                         HorizontalAlignment="Left"
-                                        VerticalAlignment="Bottom"
+                                        VerticalAlignment="Stretch"
                                         Visibility="{Binding ShowSearchFilterTabs, Converter={StaticResource BoolToVis}}" />
 
                 <Grid Grid.Column="0"
@@ -1147,18 +1175,21 @@
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0"
                             Style="{DynamicResource SubtleButtonStyle}"
-                            FontFamily="{DynamicResource AppIconFontFamily}"
-                            Content="&#xE72B;"
-                            FontSize="12"
-                            Foreground="{DynamicResource TextSecondaryBrush}"
-                            Padding="6,3"
-                            Margin="0,0,6,0"
-                            MinHeight="0"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            Margin="0,0,8,0"
                             Cursor="Hand"
-                            ToolTip="Back to search results"
+                            ToolTip="Back to results"
                             Click="OnBackFromShowClick"
                             VerticalAlignment="Center"
-                            Visibility="{Binding CanGoBackFromShow, Converter={StaticResource BoolToVis}}" />
+                            Visibility="{Binding CanGoBackFromShow, Converter={StaticResource BoolToVis}}">
+                        <ui:SymbolIcon Symbol="ArrowLeft24"
+                                       FontSize="18"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                    </Button>
                     <TextBlock Grid.Column="1"
                                Text="{Binding GridHeading}"
                                FontSize="{DynamicResource TypeBodyStrongFontSize}"
