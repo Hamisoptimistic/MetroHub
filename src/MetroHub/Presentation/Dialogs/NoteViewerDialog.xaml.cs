@@ -11,7 +11,6 @@ using System.Windows.Threading;
 using MetroHub.Core.Models;
 using MetroHub.Core.Services;
 using MetroHub.Presentation.Converters;
-using MetroHub.Presentation.Views;
 
 namespace MetroHub.Presentation.Dialogs;
 
@@ -97,14 +96,11 @@ public sealed partial class NoteViewerDialog : MetroDialog
         _isShowing = true;
         try
         {
-            using (MainWindow.EnterDialogScope())
+            var dlg = new NoteViewerDialog(tile)
             {
-                var dlg = new NoteViewerDialog(tile)
-                {
-                    Owner = owner ?? Application.Current?.MainWindow
-                };
-                dlg.ShowDialog();
-            }
+                Owner = owner ?? Application.Current?.MainWindow
+            };
+            dlg.ShowDialog();
         }
         finally
         {
@@ -124,7 +120,6 @@ public sealed partial class NoteViewerDialog : MetroDialog
 
         string normalizedUrl = WebFaviconService.NormalizeUrl(rawUrl);
         SourceWebButton.ToolTip = normalizedUrl;
-        SourceWebButton.NavigateUri = normalizedUrl;
         SourceWebButton.Visibility = Visibility.Visible;
 
         string? iconPath = _tile?.WebSourceIconPath;

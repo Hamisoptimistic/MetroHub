@@ -36,119 +36,6 @@
         </ControlTemplate>
     </dialogs:MetroDialog.Template>
 
-    <Window.Resources>
-        <!-- Clean dialog action button without aggressive orange accent focus border -->
-        <Style x:Key="NoteViewerActionButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="MinWidth" Value="85" />
-            <Setter Property="Padding" Value="14,0" />
-            <Setter Property="Background" Value="#1CFFFFFF" />
-            <Setter Property="BorderBrush" Value="#20FFFFFF" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Foreground" Value="#F5FFFFFF" />
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-            <Setter Property="FontSize" Value="{DynamicResource TypeBodyStrongFontSize}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              Margin="{TemplateBinding Padding}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#28FFFFFF" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#38FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#25FFFFFF" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#38FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#25FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.35" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Clean HyperlinkButton style with white tokens, matching 32px height, and elegant fluent hover -->
-        <Style x:Key="NoteViewerHyperlinkButtonStyle" TargetType="{x:Type ui:HyperlinkButton}">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Padding" Value="10,0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-            <Setter Property="FontSize" Value="{DynamicResource TypeBodyStrongFontSize}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ui:HyperlinkButton}">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{DynamicResource ControlCornerRadius}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              Margin="{TemplateBinding Padding}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#18FFFFFF" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#25FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#15FFFFFF" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#38FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource FluentPressedBrush}" />
-                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#20FFFFFF" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.35" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-
     <!-- Master Fluent Acrylic Card Shell with DialogCornerRadius and concentric clipping -->
     <Border Background="{DynamicResource DialogPanelBackground}"
             BorderBrush="{DynamicResource SurfaceBorderBrush}"
@@ -285,17 +172,18 @@
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
-                    <!-- Website HyperlinkButton (icon-only, visible when Web URL is present) -->
-                    <ui:HyperlinkButton x:Name="SourceWebButton"
-                                        Width="32"
-                                        Height="32"
-                                        Padding="0"
-                                        Margin="0,0,8,0"
-                                        VerticalAlignment="Center"
-                                        Style="{StaticResource NoteViewerHyperlinkButtonStyle}"
-                                        Visibility="Collapsed"
-                                        TabIndex="1"
-                                        Click="OnSourceWebButtonClick">
+                    <!-- Website Link Button (icon-only, visible when Web URL is present) -->
+                    <Button x:Name="SourceWebButton"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            Margin="0,0,8,0"
+                            Cursor="Hand"
+                            VerticalAlignment="Center"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Visibility="Collapsed"
+                            TabIndex="1"
+                            Click="OnSourceWebButtonClick">
                         <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Image x:Name="SourceWebFaviconImage"
                                    Width="18"
@@ -313,25 +201,25 @@
                                            HorizontalAlignment="Center"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
                         </Grid>
-                    </ui:HyperlinkButton>
+                    </Button>
 
                     <!-- Open Button (no glyph, clean text only, placed in the middle) -->
                     <Button x:Name="OpenWithButton"
                             Height="32"
                             Padding="14,0"
                             Margin="0,0,8,0"
-                            Style="{StaticResource NoteViewerActionButtonStyle}"
+                            Style="{DynamicResource DefaultButtonStyle}"
                             Click="OnOpenWithClick"
                             TabIndex="2"
                             ToolTip="Open with another app">
                         <TextBlock Text="Open" VerticalAlignment="Center" />
                     </Button>
 
-                    <!-- Copy Button (first from right, neutral border without orange system accent) -->
+                    <!-- Copy Button (first from right, neutral style matching Open) -->
                     <Button x:Name="CopyButton"
                             Height="32"
                             Padding="14,0"
-                            Style="{StaticResource NoteViewerActionButtonStyle}"
+                            Style="{DynamicResource DefaultButtonStyle}"
                             TabIndex="3"
                             Click="OnCopyClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
