@@ -1691,6 +1691,43 @@ public class OnlineVideoDialogViewModelTests
         }
     }
 
+    [Fact]
+    public void SearchFilterTabs_FollowSourceAndShowOnlyWhenSearchingWithMultipleModes()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalSource = current.OnlineVideoSearchSource;
+        try
+        {
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "t", IsDirect: true)));
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTube);
+            Assert.Equal(["Videos", "Live", "4K", "Long"], vm.SearchFilterTabs.Select(t => t.Label));
+            Assert.False(vm.ShowSearchFilterTabs);
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Twitch);
+            Assert.Empty(vm.SearchFilterTabs);
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Podcasts);
+            Assert.Equal(["Episodes", "Shows"], vm.SearchFilterTabs.Select(t => t.Label));
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTubeMusic);
+            Assert.Equal(["Songs", "Videos", "Episodes"], vm.SearchFilterTabs.Select(t => t.Label));
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Bilibili);
+            Assert.Equal(["Videos", "Live"], vm.SearchFilterTabs.Select(t => t.Label));
+
+            vm.SelectSearchSource(OnlineVideoSearchSource.Kick);
+            Assert.Equal(["Channel", "Clips"], vm.SearchFilterTabs.Select(t => t.Label));
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };

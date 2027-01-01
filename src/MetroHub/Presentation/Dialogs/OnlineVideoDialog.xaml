@@ -1108,20 +1108,39 @@
             </Grid>
         </Border>
 
-        <!-- Grid Heading (Recent / Results) -->
+        <!-- Grid Heading (Recent / Results / Source Filter Tabs) -->
         <Border Grid.Row="2"
                 BorderThickness="0,0,0,1"
                 BorderBrush="{DynamicResource SurfaceBorderSubtleBrush}"
-                Padding="12,12,12,10"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding ShowGridHeading, Converter={StaticResource BoolToVis}}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Padding" Value="12,12,12,10" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowSearchFilterTabs}" Value="True">
+                            <Setter Property="Padding" Value="12,4,12,0" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Grid Grid.Column="0" VerticalAlignment="Center">
+                <controls:MetroTabStrip Grid.Column="0"
+                                        ItemsSource="{Binding SearchFilterTabs}"
+                                        SelectedItem="{Binding SelectedSearchFilterTab, Mode=TwoWay}"
+                                        DisplayMemberPath="Label"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Visibility="{Binding ShowSearchFilterTabs, Converter={StaticResource BoolToVis}}" />
+
+                <Grid Grid.Column="0"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding ShowGridHeadingText, Converter={StaticResource BoolToVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />

@@ -59,6 +59,8 @@ public sealed class BilibiliSearchClientTests
 
         Assert.Empty(BilibiliSearchClient.ParseVideoSearchJson("""{"code":-352,"data":{"result":[{"bvid":"BV1","title":"X"}]}}""", out int riskCode));
         Assert.Equal(-352, riskCode);
+        Assert.Empty(BilibiliSearchClient.ParseVideoSearchJson("""{"code":0,"data":{"v_voucher":"voucher_abc"}}""", out int voucherCode));
+        Assert.Equal(-352, voucherCode);
         Assert.Empty(BilibiliSearchClient.ParseVideoSearchJson("not json", out _));
     }
 

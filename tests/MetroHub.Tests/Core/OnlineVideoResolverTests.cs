@@ -2026,6 +2026,100 @@ public sealed class OnlineVideoResolverTests : IDisposable
     }
 
     [Fact]
+    public void ParsePodcastsSearchJson_ShowsOnly_ParsesShowCardsAndPseudoUrl()
+    {
+        string json = """
+            {
+              "results": [
+                {
+                  "wrapperType": "track",
+                  "kind": "podcast",
+                  "collectionId": 1605187815,
+                  "collectionName": "Let's Talk Religion",
+                  "artistName": "Filip Holm",
+                  "artworkUrl600": "https://is5-ssl.mzstatic.com/art/600x600bb.jpg",
+                  "trackCount": 194
+                },
+                {
+                  "wrapperType": "track",
+                  "collectionId": 1605187815,
+                  "collectionName": "Duplicate"
+                }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> shows = OnlineVideoResolver.ParsePodcastsSearchJson(json, showsOnly: true);
+        OnlineVideoSearchResult show = Assert.Single(shows);
+        Assert.Equal("https://podcasts.apple.com/podcast/id1605187815", show.Url);
+        Assert.Equal("Let's Talk Religion", show.Title);
+        Assert.Equal("194 eps", show.ViewCount);
+        Assert.Equal("Filip Holm", show.UploadedAgo);
+        Assert.Equal(1605187815, show.PodcastCollectionId);
+        Assert.True(show.IsAudioOnly);
+    }
+
+    [Fact]
+    public void ParseKickClipsJson_ParsesClipsAndFiltersInvalid()
+    {
+        string json = """
+            {
+              "clips": [
+                {
+                  "title": "Wild Moment",
+                  "clip_url": "https://clips.kick.com/clips/dh/abc/playlist.m3u8",
+                  "thumbnail_url": "https://clips.kick.com/clips/dh/abc/thumbnail.png",
+                  "duration": 30,
+                  "views": 359497,
+                  "created_at": "2026-12-01T00:00:00Z"
+                },
+                { "title": "Bad", "clip_url": "not-a-url" }
+              ]
+            }
+            """;
+
+        IReadOnlyList<OnlineVideoSearchResult> clips = OnlineVideoResolver.ParseKickClipsJson(json, "xqc");
+        OnlineVideoSearchResult clip = Assert.Single(clips);
+        Assert.Equal("https://clips.kick.com/clips/dh/abc/playlist.m3u8", clip.Url);
+        Assert.Equal("Wild Moment", clip.Title);
+        Assert.Equal("0:30", clip.Duration);
+        Assert.Equal("xqc", clip.Channel);
+        Assert.False(clip.IsLive);
+    }
+
+    [Fact]
+    public void BilibiliParseLiveSearchJson_ParsesLiveRooms()
+    {
+        string json = """
+            {
+              "code": 0,
+              "data": {
+                "result": {
+                  "live_room": [
+                    {
+                      "roomid": 1823457060,
+                      "title": "<em>Music</em> Live",
+                      "uname": "HostA",
+                      "cover": "//i0.hdslb.com/bfs/live/cover.jpg",
+                      "online": 1200
+                    }
+                  ]
+                }
+              }
+            }
+            """;
+
+        var rooms = BilibiliSearchClient.ParseLiveSearchJson(json, out int code);
+        Assert.Equal(0, code);
+        OnlineVideoSearchResult room = Assert.Single(rooms);
+        Assert.Equal("https://live.bilibili.com/1823457060", room.Url);
+        Assert.Equal("Music Live", room.Title);
+        Assert.Equal("HostA", room.Channel);
+        Assert.Equal("https://i0.hdslb.com/bfs/live/cover.jpg", room.ThumbnailUrl);
+        Assert.True(room.IsLive);
+    }
+
+    [Fact]
     public void YouTubeMusic_InnerTubeSearchAndArtworkAndForceAudioOnly_Work()
     {
         string searchJson = """

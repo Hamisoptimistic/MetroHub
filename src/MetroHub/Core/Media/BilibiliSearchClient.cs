@@ -28,6 +28,18 @@ internal static partial class BilibiliSearchClient
     private static readonly TimeSpan CookieTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan WbiKeyTtl = TimeSpan.FromHours(6);
     private static readonly SemaphoreSlim SessionGate = new(1, 1);
+    private static readonly SocketsHttpHandler Handler = new()
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        AutomaticDecompression = DecompressionMethods.All
+    };
+    private static readonly HttpClient Client = new(Handler)
+    {
+        DefaultRequestVersion = HttpVersion.Version20,
+        DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        Timeout = ApiTimeout
+    };
 
     private static ReadOnlySpan<byte> MixinKeyEncTab =>
     [
@@ -46,20 +58,21 @@ internal static partial class BilibiliSearchClient
     internal static async IAsyncEnumerable<OnlineVideoSearchResult> SearchStreamAsync(
         string query,
         int maxResults,
-        [EnumeratorCancellation] CancellationToken ct)
+        bool liveOnly = false,
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
         int yielded = 0;
 
         for (int page = 1; yielded < maxResults; page++)
         {
-            List<OnlineVideoSearchResult>? items = await FetchSearchPageAsync(query, page, seenIds, throwOnFailure: yielded == 0, ct).ConfigureAwait(false);
+            List<OnlineVideoSearchResult>? items = await FetchSearchPageAsync(query, page, seenIds, liveOnly, throwOnFailure: yielded == 0, ct).ConfigureAwait(false);
             if (items is not { Count: > 0 }) yield break;
 
             foreach (OnlineVideoSearchResult item in items)
             {
                 yield return item;
-                if (++yielded >= maxResults) yield break;
+                if (++yielded >= maxResults || liveOnly) yield break;
             }
         }
     }
@@ -81,12 +94,12 @@ internal static partial class BilibiliSearchClient
     }
 
     // Keys are fixed in ASCII order: keyword, order, page, page_size, search_type, wts.
-    internal static string BuildWbiSignedQuery(string keyword, int page, int pageSize, string mixinKey, long unixSeconds)
+    internal static string BuildWbiSignedQuery(string keyword, int page, int pageSize, string mixinKey, long unixSeconds, string searchType = "video")
     {
         string cleanKeyword = StripWbiChars(keyword);
-        string query = pageSize > 0
-            ? $"keyword={Uri.EscapeDataString(cleanKeyword)}&order=click&page={page}&page_size={pageSize}&search_type=video&wts={unixSeconds}"
-            : $"keyword={Uri.EscapeDataString(cleanKeyword)}&order=click&page={page}&search_type=video&wts={unixSeconds}";
+        string orderPart = string.Equals(searchType, "video", StringComparison.Ordinal) ? "order=click&" : string.Empty;
+        string sizePart = pageSize > 0 ? $"page_size={pageSize}&" : string.Empty;
+        string query = $"keyword={Uri.EscapeDataString(cleanKeyword)}&{orderPart}page={page}&{sizePart}search_type={searchType}&wts={unixSeconds}";
 #pragma warning disable CA5351 // Bilibili's WBI request-signing protocol mandates MD5 (not used for security).
         string wRid = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(query + mixinKey)));
 #pragma warning restore CA5351
@@ -110,8 +123,16 @@ internal static partial class BilibiliSearchClient
                 apiCode = code.GetInt32();
                 if (apiCode != 0) return [];
             }
-            if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object ||
-                !data.TryGetProperty("result", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array)
+            if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+            if (HasRiskVoucher(data))
+            {
+                apiCode = -352;
+                return [];
+            }
+            if (!data.TryGetProperty("result", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array)
             {
                 return [];
             }
@@ -143,6 +164,69 @@ internal static partial class BilibiliSearchClient
         }
     }
 
+    internal static List<OnlineVideoSearchResult> ParseLiveSearchJson(string? json, out int apiCode, HashSet<string>? seenIds = null)
+    {
+        apiCode = 0;
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException) { return []; }
+
+        using (doc)
+        {
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return [];
+            if (root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.Number)
+            {
+                apiCode = code.GetInt32();
+                if (apiCode != 0) return [];
+            }
+            if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object)
+            {
+                return [];
+            }
+            if (HasRiskVoucher(data))
+            {
+                apiCode = -352;
+                return [];
+            }
+            if (!data.TryGetProperty("result", out JsonElement resultObj) || resultObj.ValueKind != JsonValueKind.Object ||
+                !resultObj.TryGetProperty("live_room", out JsonElement rooms) || rooms.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            seenIds ??= new HashSet<string>(StringComparer.Ordinal);
+            var results = new List<OnlineVideoSearchResult>(rooms.GetArrayLength());
+            foreach (JsonElement room in rooms.EnumerateArray())
+            {
+                if (room.ValueKind != JsonValueKind.Object) continue;
+                long roomId = OnlineVideoResolver.GetJsonLong(room, "roomid");
+                if (roomId <= 0) continue;
+                string roomKey = roomId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!seenIds.Add(roomKey)) continue;
+
+                string? rawTitle = OnlineVideoResolver.GetJsonString(room, "title");
+                string title = OnlineVideoResolver.SanitizeTitle(rawTitle is null ? null : StripHtmlTags(rawTitle));
+                if (string.IsNullOrWhiteSpace(title)) continue;
+
+                string? cover = OnlineVideoResolver.NormalizeThumbnailUrl(
+                    OnlineVideoResolver.GetJsonString(room, "cover") ?? OnlineVideoResolver.GetJsonString(room, "user_cover"));
+                results.Add(new OnlineVideoSearchResult(
+                    $"https://live.bilibili.com/{roomKey}",
+                    title,
+                    cover,
+                    Duration: null,
+                    OnlineVideoResolver.SanitizeTextOrNull(OnlineVideoResolver.GetJsonString(room, "uname")),
+                    IsLive: true,
+                    OnlineVideoResolver.FormatViewCount(OnlineVideoResolver.GetJsonLong(room, "online")),
+                    UploadedAgo: null,
+                    IsAudioOnly: false));
+            }
+            return results;
+        }
+    }
+
     internal static IReadOnlyList<string> ParseSuggestionsJson(string? json, int maxResults) =>
         OnlineVideoResolver.ParseSuggestionsCore(json, maxResults, static (root, results, seen, max) =>
         {
@@ -158,6 +242,9 @@ internal static partial class BilibiliSearchClient
                 if (results.Count >= max) break;
             }
         });
+
+    private static bool HasRiskVoucher(JsonElement data) =>
+        data.TryGetProperty("v_voucher", out JsonElement v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString());
 
     private static string? FormatDuration(string? raw)
     {
@@ -189,6 +276,7 @@ internal static partial class BilibiliSearchClient
         string query,
         int page,
         HashSet<string> seenIds,
+        bool liveOnly,
         bool throwOnFailure,
         CancellationToken ct)
     {
@@ -199,11 +287,12 @@ internal static partial class BilibiliSearchClient
                 Session? session = await GetSessionAsync(forceRefresh: attempt > 0, ct).ConfigureAwait(false);
                 if (session is null) break;
 
-                string signed = BuildWbiSignedQuery(query, page, PageSize, session.MixinKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                string searchType = liveOnly ? "live" : "video";
+                string signed = BuildWbiSignedQuery(query, page, PageSize, session.MixinKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), searchType);
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeoutCts.CancelAfter(ApiTimeout);
                 using var request = CreateRequest($"https://api.bilibili.com/x/web-interface/wbi/search/type?{signed}", session.Cookie);
-                using HttpResponseMessage response = await HttpHelper.Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+                using HttpResponseMessage response = await Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
 
                 if (attempt == 0 && response.StatusCode == HttpStatusCode.PreconditionFailed)
                 {
@@ -217,7 +306,9 @@ internal static partial class BilibiliSearchClient
                 if (!response.IsSuccessStatusCode) break;
 
                 string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-                List<OnlineVideoSearchResult> items = ParseVideoSearchJson(json, out int apiCode, seenIds);
+                List<OnlineVideoSearchResult> items = liveOnly
+                    ? ParseLiveSearchJson(json, out int apiCode, seenIds)
+                    : ParseVideoSearchJson(json, out apiCode, seenIds);
                 if (apiCode is -352 or -403 or -412)
                 {
                     if (attempt == 0) { Volatile.Write(ref _session, null); continue; }
@@ -286,7 +377,7 @@ internal static partial class BilibiliSearchClient
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(ApiTimeout);
         using var request = CreateRequest(url, cookie);
-        using HttpResponseMessage response = await HttpHelper.Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+        using HttpResponseMessage response = await Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
         return response.IsSuccessStatusCode
             ? JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false))
             : null;

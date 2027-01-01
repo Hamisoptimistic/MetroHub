@@ -74,7 +74,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public bool IsAudioOnly { get; }
     public bool IsPreview { get; }
     public long? PodcastCollectionId { get; }
-    public bool HasPodcastShowLink => IsSearchResult && PodcastCollectionId is > 0 && HasChannel;
+    public bool IsPodcastShowCard => IsSearchResult && PodcastCollectionId is > 0 && Url.StartsWith("https://podcasts.apple.com/podcast/id", StringComparison.OrdinalIgnoreCase);
+    public bool HasPodcastShowLink => IsSearchResult && PodcastCollectionId is > 0 && HasChannel && !IsPodcastShowCard;
     public IReadOnlyList<PreviewQualityOption> QualityOptions { get; }
     public bool HasQualityPicker => QualityOptions.Count > 1;
     public bool ShowStaticQuality => !HasQualityPicker && HasQuality;
@@ -159,6 +160,8 @@ public sealed partial class SearchSuggestionItem(string text) : ObservableObject
     private bool _isSelected;
 }
 
+public sealed record SearchFilterTab(OnlineVideoSearchFilter Filter, string Label);
+
 /// <summary>
 /// ViewModel for managing, previewing, switching, and removing online video wallpapers.
 /// </summary>
@@ -184,6 +187,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private readonly List<OnlineVideoSearchResult> _pendingSearchResults = [];
     private sealed record PodcastSearchSnapshot(List<OnlineVideoCardItem> Items, List<OnlineVideoSearchResult> Pending, string? Heading);
     private PodcastSearchSnapshot? _previousSearchSnapshot;
+    private string? _lastSearchQuery;
+    private OnlineVideoSearchFilter _activeFilter = OnlineVideoSearchFilter.Default;
+    private bool _suppressFilterSearch;
 
     private CancellationTokenSource? _resolveCts;
     private CancellationTokenSource? _previewThumbCts;
@@ -207,6 +213,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowGridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
+    [NotifyPropertyChangedFor(nameof(ShowSearchFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowGridHeadingText))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isSearching;
@@ -216,10 +224,15 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowGridHeading))]
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
+    [NotifyPropertyChangedFor(nameof(ShowSearchFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowGridHeadingText))]
     [NotifyPropertyChangedFor(nameof(ActiveItems))]
     [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isShowingSearchResults;
+
+    [ObservableProperty]
+    private SearchFilterTab? _selectedSearchFilterTab;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
@@ -284,6 +297,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];
     public ObservableCollection<SearchSuggestionItem> SearchSuggestions { get; } = [];
+    public ObservableCollection<SearchFilterTab> SearchFilterTabs { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> ActiveItems => IsShowingSearchResults ? SearchResults : HistoryItems;
 
     public bool IsNotResolving => !IsResolving;
@@ -298,6 +312,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool ShowEmptyState => !ShowGridHeading && !IsSearching && !ShowPreviewCard;
     public bool ShowClearResultsButton => IsShowingSearchResults && !IsSearching;
     public bool CanGoBackFromShow => IsShowingSearchResults && !IsSearching && _previousSearchSnapshot is not null;
+    public bool ShowSearchFilterTabs => IsShowingSearchResults && !CanGoBackFromShow && SearchFilterTabs.Count > 1;
+    public bool ShowGridHeadingText => !ShowSearchFilterTabs;
     public bool ShowGridItems => !IsSearching;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
@@ -325,7 +341,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         _streamSearcher = streamSearcher
             ?? (youtubeSearcher is not null
                 ? (q, _, ct) => StreamFromBatchSearchAsync(youtubeSearcher, q, ct)
-                : (q, source, ct) => OnlineVideoResolver.Instance.SearchStreamAsync(q, null, source, ct));
+                : (q, source, ct) => OnlineVideoResolver.Instance.SearchStreamAsync(q, null, source, _activeFilter, ct));
         _channelLiveChecker = channelLiveChecker ?? OnlineVideoResolver.Instance.CheckChannelLiveAsync;
         _searchThumbnailLoader = searchThumbnailLoader ?? OnlineVideoThumbnailCache.GetInMemoryAsync;
         _suggester = suggester ?? ((q, source, ct) => OnlineVideoResolver.GetSuggestionsAsync(q, source, ct));
@@ -342,16 +358,49 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         {
             _searchSource = savedSource;
         }
+        RebuildFilterTabs();
         LoadHistoryFromSettings();
     }
 
     partial void OnSearchSourceChanged(OnlineVideoSearchSource value)
     {
         IsSourceMenuOpen = false;
+        RebuildFilterTabs();
         if (value != OnlineVideoSearchSource.YouTube)
         {
             CloseSuggestions();
         }
+    }
+
+    partial void OnSelectedSearchFilterTabChanged(SearchFilterTab? value)
+    {
+        if (_suppressFilterSearch || value is null || value.Filter == _activeFilter) return;
+        _activeFilter = value.Filter;
+        if (IsShowingSearchResults && !CanGoBackFromShow && !string.IsNullOrWhiteSpace(_lastSearchQuery))
+        {
+            SearchQueryAsync(_lastSearchQuery).FireAndForget("OnlineVideoDialogViewModel.SwitchSearchFilter");
+        }
+    }
+
+    private void RebuildFilterTabs()
+    {
+        _suppressFilterSearch = true;
+        try
+        {
+            _activeFilter = OnlineVideoSearchFilter.Default;
+            SearchFilterTabs.Clear();
+            foreach ((OnlineVideoSearchFilter filter, string label) in OnlineVideoResolver.GetSearchFilters(SearchSource))
+            {
+                SearchFilterTabs.Add(new SearchFilterTab(filter, label));
+            }
+            SelectedSearchFilterTab = SearchFilterTabs.Count > 0 ? SearchFilterTabs[0] : null;
+        }
+        finally
+        {
+            _suppressFilterSearch = false;
+        }
+        OnPropertyChanged(nameof(ShowSearchFilterTabs));
+        OnPropertyChanged(nameof(ShowGridHeadingText));
     }
 
     public void SelectSearchSource(OnlineVideoSearchSource source)
@@ -653,6 +702,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private async Task SearchQueryAsync(string query)
     {
         OnlineVideoSearchSource activeSource = SearchSource;
+        OnlineVideoSearchFilter activeFilter = _activeFilter;
         bool isChannelSource = OnlineVideoResolver.IsChannelSearchSource(activeSource);
         string normalizedQuery = isChannelSource
             ? OnlineVideoResolver.NormalizeChannelName(query)
@@ -662,6 +712,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             ErrorText = "Enter a valid streamer username.";
             return;
         }
+        _lastSearchQuery = normalizedQuery;
 
         CancelCts(ref _resolveCts);
         CancelCts(ref _previewThumbCts);
@@ -680,17 +731,18 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         var searchThumbCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _searchThumbCts = searchThumbCts;
 
+        bool runLiveCheck = isChannelSource && !(activeSource == OnlineVideoSearchSource.Kick && activeFilter == OnlineVideoSearchFilter.Clips);
         ChannelHeading = isChannelSource ? normalizedQuery : null;
         IsShowingSearchResults = true;
         IsSearching = true;
         bool firstBatchShown = false;
-        bool liveCheckHandled = !isChannelSource;
+        bool liveCheckHandled = !runLiveCheck;
         string? displayChannelName = isChannelSource ? normalizedQuery : null;
         var firstBatch = new List<OnlineVideoCardItem>(SearchPageSize);
         int sid = VideoWallpaperLog.NextId();
         int searchSession = Interlocked.Increment(ref _searchSessionId);
 
-        Task<OnlineVideoSearchResult?> liveCheckTask = !isChannelSource
+        Task<OnlineVideoSearchResult?> liveCheckTask = !runLiveCheck
             ? Task.FromResult<OnlineVideoSearchResult?>(null)
             : StartLivePinCheckAsync(normalizedQuery, activeSource, searchSession, live =>
             {
@@ -787,12 +839,21 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
             if (SearchResults.Count == 0)
             {
-                ClearSearchResults();
+                if (activeFilter == OnlineVideoSearchFilter.Default)
+                {
+                    ClearSearchResults();
+                }
+                else
+                {
+                    IsSearching = false;
+                }
                 ErrorText = activeSource switch
                 {
+                    OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili when activeFilter == OnlineVideoSearchFilter.Live => "No live streams found.",
                     OnlineVideoSearchSource.YouTube or OnlineVideoSearchSource.Bilibili => NoResultsError,
                     OnlineVideoSearchSource.SoundCloud or OnlineVideoSearchSource.Bandcamp or OnlineVideoSearchSource.YouTubeMusic => "No tracks found.",
-                    OnlineVideoSearchSource.Podcasts => "No podcast episodes found.",
+                    OnlineVideoSearchSource.Podcasts => activeFilter == OnlineVideoSearchFilter.Shows ? "No podcast shows found." : "No podcast episodes found.",
+                    OnlineVideoSearchSource.Kick when activeFilter == OnlineVideoSearchFilter.Clips => "No clips found.",
                     _ => $"No live stream or videos found for \"{normalizedQuery}\"."
                 };
                 return;
@@ -1088,6 +1149,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         if (!wasSearching && wasShowing)
         {
             OnPropertyChanged(nameof(CanGoBackFromShow));
+            OnPropertyChanged(nameof(ShowSearchFilterTabs));
+            OnPropertyChanged(nameof(ShowGridHeadingText));
         }
 
         var missingThumbs = snapshot.Items.Where(c => c.Thumbnail is null && !string.IsNullOrWhiteSpace(c.ThumbnailUrl)).ToList();
@@ -1109,6 +1172,8 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             if (!SearchResults.Contains(card)) ClearCardThumbnail(card);
         }
         OnPropertyChanged(nameof(CanGoBackFromShow));
+        OnPropertyChanged(nameof(ShowSearchFilterTabs));
+        OnPropertyChanged(nameof(ShowGridHeadingText));
     }
 
     public void AddPreview()
@@ -1194,6 +1259,7 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         Interlocked.Increment(ref _searchSessionId);
         CancelCts(ref _searchThumbCts);
         _pendingSearchResults.Clear();
+        _lastSearchQuery = null;
         ResetPodcastShowBackStack();
         ClearSearchCardItems();
         ChannelHeading = null;
@@ -1218,6 +1284,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         if (card.IsSearchResult)
         {
+            if (card.IsPodcastShowCard)
+            {
+                OpenPodcastShowAsync(card).FireAndForget("OnlineVideoDialogViewModel.OpenPodcastShow");
+                return;
+            }
             ResolvePreviewAsync(card.Url, card)
                 .FireAndForget("OnlineVideoDialogViewModel.PreviewSearchResult");
             return;
