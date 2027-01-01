@@ -270,4 +270,25 @@ public class VideoBackdropAudioSyncTests
         Assert.Contains("indexRange=\"723-2362\"", mpd);
         Assert.Contains("<Initialization range=\"0-722\" />", mpd);
     }
+
+    [Fact]
+    public void IsVideoFrozenBehindAudio_DetectsStuckVideoWithoutBlockingNormalOrAudioBehind()
+    {
+        DateTime stallSince = DateTime.MinValue;
+        TimeSpan stuckVideo = TimeSpan.FromSeconds(99.5);
+
+        // First observation seeds stall timer; not frozen yet.
+        Assert.False(VideoBackdropAudioSync.IsVideoFrozenBehindAudio(stuckVideo, stuckVideo, TimeSpan.FromSeconds(102), BaseUtc, ref stallSince));
+        Assert.Equal(BaseUtc, stallSince);
+
+        // Video still stuck and audio ahead after 500ms -> frozen (block backward DriftSeek).
+        Assert.True(VideoBackdropAudioSync.IsVideoFrozenBehindAudio(stuckVideo, stuckVideo, TimeSpan.FromSeconds(103), BaseUtc + TimeSpan.FromMilliseconds(500), ref stallSince));
+
+        // Audio behind stuck video -> do not block audio catching up.
+        Assert.False(VideoBackdropAudioSync.IsVideoFrozenBehindAudio(stuckVideo, stuckVideo, TimeSpan.FromSeconds(98), BaseUtc + TimeSpan.FromSeconds(1), ref stallSince));
+
+        // Video advances -> clears stall timer immediately.
+        Assert.False(VideoBackdropAudioSync.IsVideoFrozenBehindAudio(TimeSpan.FromSeconds(100.0), stuckVideo, TimeSpan.FromSeconds(104), BaseUtc + TimeSpan.FromSeconds(2), ref stallSince));
+        Assert.Equal(DateTime.MinValue, stallSince);
+    }
 }

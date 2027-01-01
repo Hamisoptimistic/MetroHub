@@ -97,7 +97,7 @@ public sealed class OnlineVideoResolverTests : IDisposable
         OnlineVideoResolution? resolved1080 = OnlineVideoResolver.ParseYtDlpJson(vodJson, "youtube.com", maxHeight: 1080, caps);
         Assert.NotNull(resolved1080);
         Assert.Equal("Tokyo Night — 雨 · Lo-Fi", resolved1080.Title);
-        Assert.Equal("https://v.example.com/1080_60_webm.webm", resolved1080.StreamUrl);
+        Assert.Equal("https://v.example.com/1080_60.mp4", resolved1080.StreamUrl);
         Assert.Equal("https://a.example.com/audio.m4a", resolved1080.AudioStreamUrl);
         Assert.Equal("https://i.ytimg.com/vi/abc/hqdefault.jpg", resolved1080.ThumbnailUrl);
         Assert.Equal("3:45", resolved1080.Duration);

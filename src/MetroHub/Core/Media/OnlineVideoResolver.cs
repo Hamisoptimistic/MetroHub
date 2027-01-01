@@ -3979,10 +3979,11 @@ public sealed class OnlineVideoResolver
         if (vcodec.StartsWith("hvc1", StringComparison.OrdinalIgnoreCase) ||
             vcodec.StartsWith("hev1", StringComparison.OrdinalIgnoreCase) ||
             vcodec.StartsWith("hevc", StringComparison.OrdinalIgnoreCase)) return 3;
-        if (vcodec.StartsWith("vp9", StringComparison.OrdinalIgnoreCase) ||
-            vcodec.StartsWith("vp09", StringComparison.OrdinalIgnoreCase)) return 2;
+        // Prefer H.264 MP4 over VP9 WebM at <=1080p for reliable Media Foundation seeking; 2K/4K still picks VP9 WebM when H.264 is absent.
         if (vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ||
-            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return 1;
+            vcodec.StartsWith("h264", StringComparison.OrdinalIgnoreCase)) return 2;
+        if (vcodec.StartsWith("vp9", StringComparison.OrdinalIgnoreCase) ||
+            vcodec.StartsWith("vp09", StringComparison.OrdinalIgnoreCase)) return 1;
         return 0;
     }
 
