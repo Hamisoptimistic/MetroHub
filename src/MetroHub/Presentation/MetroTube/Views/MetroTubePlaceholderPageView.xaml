@@ -1,0 +1,27 @@
+<UserControl x:Class="MetroHub.Presentation.MetroTube.Views.MetroTubePlaceholderPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MetroHub.Presentation.Controls">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/MetroHub;component/Presentation/MetroTube/MetroTubeTokens.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!-- Single reusable empty page mold shared by albums, playlists, podcasts, channels, and search -->
+    <ScrollViewer controls:AutoHideScrollBehavior.IsEnabled="True"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  CanContentScroll="False"
+                  Focusable="False"
+                  Background="Transparent">
+        <StackPanel Margin="{StaticResource MetroTubeBodyPadding}">
+            <TextBlock x:Name="TitleText"
+                       Style="{StaticResource MetroTubeSectionTitleStyle}" />
+            <WrapPanel x:Name="PlaceholderGrid"
+                       Margin="0,12,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

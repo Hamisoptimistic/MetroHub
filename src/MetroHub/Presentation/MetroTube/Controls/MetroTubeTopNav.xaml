@@ -1,0 +1,34 @@
+<UserControl x:Class="MetroHub.Presentation.MetroTube.Controls.MetroTubeTopNav"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/MetroHub;component/Presentation/MetroTube/MetroTubeTokens.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!-- Locked 1B+2A TopNavSlot: RadioButton pivots + far-right search toggle -->
+    <Grid VerticalAlignment="Center">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel x:Name="PivotsPanel"
+                    Grid.Column="0"
+                    Orientation="Horizontal"
+                    VerticalAlignment="Center" />
+
+        <RadioButton x:Name="SearchToggle"
+                     Grid.Column="1"
+                     GroupName="MetroTubeTopNav"
+                     Style="{StaticResource MetroTubeIconToggleStyle}"
+                     ToolTip="search"
+                     Checked="OnTabChecked">
+            <ui:SymbolIcon Symbol="Search24" FontSize="18" />
+        </RadioButton>
+    </Grid>
+</UserControl>
