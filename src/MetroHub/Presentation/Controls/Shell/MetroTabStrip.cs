@@ -96,6 +96,17 @@ public class MetroTabStrip : ListBox
     public MetroTabStrip()
     {
         Loaded += (s, e) => UpdateIndicator(false);
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && IsLoaded)
+            {
+                UpdateIndicator(false);
+            }
+            else
+            {
+                _updateGeneration++;
+            }
+        };
         Unloaded += (s, e) =>
         {
             _isTransitioning = false;
@@ -157,6 +168,11 @@ public class MetroTabStrip : ListBox
         }
 
         long currentGen = ++_updateGeneration;
+        if (!IsLoaded || !IsVisible)
+        {
+            return;
+        }
+
         int index = SelectedIndex;
 
         if (index < 0 || index >= Items.Count)
@@ -171,7 +187,7 @@ public class MetroTabStrip : ListBox
             // Defer the fade-out check to allow the new selection to arrive in the same dispatch cycle.
             Dispatcher.InvokeAsync(() =>
             {
-                if (currentGen != _updateGeneration) return;
+                if (currentGen != _updateGeneration || !IsLoaded || !IsVisible) return;
                 if (SelectedIndex < 0 || SelectedIndex >= Items.Count)
                 {
                     PerformFadeOut(animate);
@@ -185,8 +201,11 @@ public class MetroTabStrip : ListBox
             !container.IsDescendantOf(_hostGrid))
         {
             // Container not ready or not measured yet. Defer update until layout completes, preserving animation mode.
-            Dispatcher.InvokeAsync(() => UpdateIndicator(animate), DispatcherPriority.Loaded)
-                      .FireAndForget("MetroTabStrip.UpdateIndicator");
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (currentGen != _updateGeneration || !IsLoaded || !IsVisible) return;
+                UpdateIndicator(animate);
+            }, DispatcherPriority.Loaded).FireAndForget("MetroTabStrip.UpdateIndicator");
             return;
         }
 

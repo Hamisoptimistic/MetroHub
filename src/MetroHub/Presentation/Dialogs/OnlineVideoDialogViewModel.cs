@@ -58,6 +58,7 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
         MetaLine = metaLine;
         SourceHost = TryGetSourceHost(url);
         IsAudioOnly = isAudioOnly || IsHostMatch(SourceHost, "soundcloud.com") || IsHostMatch(SourceHost, "bandcamp.com") || IsHostMatch(SourceHost, "music.youtube.com");
+        IsPodcast = podcastCollectionId is > 0 || OnlineVideoResolver.TryParseApplePodcastsUrl(url, out _, out _);
         IsPreview = isPreview;
         QualityOptions = qualityOptions ?? [];
         _selectedQualityOption = selectedQualityOption;
@@ -74,6 +75,8 @@ public sealed partial class OnlineVideoCardItem : ObservableObject
     public bool IsSearchResult { get; }
     public string? MetaLine { get; }
     public bool IsAudioOnly { get; }
+    public bool IsPodcast { get; }
+    public bool IsSquareArt => IsAudioOnly || IsPodcast;
     public bool IsPreview { get; }
     public long? PodcastCollectionId { get; }
     public bool IsContainer { get; }
@@ -165,6 +168,17 @@ public sealed partial class SearchSuggestionItem(string text) : ObservableObject
 
 public sealed record SearchFilterTab(OnlineVideoSearchFilter Filter, string Label);
 
+public enum RecentMediaFilter
+{
+    All,
+    Video,
+    Audio,
+    Live,
+    Podcasts
+}
+
+public sealed record RecentFilterTab(RecentMediaFilter Filter, string Label);
+
 /// <summary>
 /// ViewModel for managing, previewing, switching, and removing online video wallpapers.
 /// </summary>
@@ -196,7 +210,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     private bool _isFetchingNextPage;
     private string? _lastSearchQuery;
     private OnlineVideoSearchFilter _activeFilter = OnlineVideoSearchFilter.Default;
+    private RecentMediaFilter _activeRecentFilter = RecentMediaFilter.All;
     private bool _suppressFilterSearch;
+    private bool _suppressRecentFilter;
+    private bool _suppressHistoryRefresh;
 
     private CancellationTokenSource? _resolveCts;
     private CancellationTokenSource? _previewThumbCts;
@@ -221,8 +238,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
     [NotifyPropertyChangedFor(nameof(ShowSearchFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowRecentFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowClearAllHistoryButton))]
+    [NotifyPropertyChangedFor(nameof(ShowRecentGrid))]
+    [NotifyPropertyChangedFor(nameof(ShowSearchResultsList))]
     [NotifyPropertyChangedFor(nameof(ShowGridHeadingText))]
-    [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isSearching;
 
@@ -232,14 +252,20 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     [NotifyPropertyChangedFor(nameof(ShowClearResultsButton))]
     [NotifyPropertyChangedFor(nameof(CanGoBackFromShow))]
     [NotifyPropertyChangedFor(nameof(ShowSearchFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowRecentFilterTabs))]
+    [NotifyPropertyChangedFor(nameof(ShowClearAllHistoryButton))]
+    [NotifyPropertyChangedFor(nameof(ShowRecentGrid))]
+    [NotifyPropertyChangedFor(nameof(ShowSearchResultsList))]
     [NotifyPropertyChangedFor(nameof(ShowGridHeadingText))]
     [NotifyPropertyChangedFor(nameof(ActiveItems))]
-    [NotifyPropertyChangedFor(nameof(ShowGridItems))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool _isShowingSearchResults;
 
     [ObservableProperty]
     private SearchFilterTab? _selectedSearchFilterTab;
+
+    [ObservableProperty]
+    private RecentFilterTab? _selectedRecentFilterTab;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
@@ -302,9 +328,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     };
 
     public ObservableCollection<OnlineVideoCardItem> HistoryItems { get; } = [];
+    public ObservableCollection<OnlineVideoCardItem> FilteredHistoryItems { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> SearchResults { get; } = [];
     public ObservableCollection<SearchSuggestionItem> SearchSuggestions { get; } = [];
     public ObservableCollection<SearchFilterTab> SearchFilterTabs { get; } = [];
+    public ObservableCollection<RecentFilterTab> RecentFilterTabs { get; } = [];
     public ObservableCollection<OnlineVideoCardItem> ActiveItems => IsShowingSearchResults ? SearchResults : HistoryItems;
 
     public bool IsNotResolving => !IsResolving;
@@ -318,10 +346,13 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     public bool ShowGridHeading => IsShowingSearchResults || HistoryItems.Count > 0;
     public bool ShowEmptyState => !ShowGridHeading && !IsSearching && !ShowPreviewCard;
     public bool ShowClearResultsButton => IsShowingSearchResults && !IsSearching;
+    public bool ShowClearAllHistoryButton => !IsShowingSearchResults && !IsSearching && HistoryItems.Count > 0;
     public bool CanGoBackFromShow => IsShowingSearchResults && !IsSearching && _previousSearchSnapshot is not null;
     public bool ShowSearchFilterTabs => IsShowingSearchResults && !CanGoBackFromShow && SearchFilterTabs.Count > 1;
-    public bool ShowGridHeadingText => !ShowSearchFilterTabs;
-    public bool ShowGridItems => !IsSearching;
+    public bool ShowRecentFilterTabs => !IsShowingSearchResults && !IsSearching && RecentFilterTabs.Count > 1;
+    public bool ShowGridHeadingText => !ShowSearchFilterTabs && !ShowRecentFilterTabs;
+    public bool ShowRecentGrid => !IsShowingSearchResults && !IsSearching && FilteredHistoryItems.Count > 0;
+    public bool ShowSearchResultsList => IsShowingSearchResults && !IsSearching;
 
     public OnlineVideoDialogViewModel(SettingsService? settingsService = null)
         : this(settingsService, onlineVideoResolver: null, thumbnailLoader: null, faviconLoader: null)
@@ -364,7 +395,10 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
         HistoryItems.CollectionChanged += (_, _) =>
         {
+            if (_suppressHistoryRefresh) return;
+            RebuildRecentFilterTabs();
             OnPropertyChanged(nameof(ShowGridHeading));
+            OnPropertyChanged(nameof(ShowClearAllHistoryButton));
             OnPropertyChanged(nameof(ShowEmptyState));
         };
         if (Enum.TryParse(_settingsService.Current.OnlineVideoSearchSource, ignoreCase: true, out OnlineVideoSearchSource savedSource) &&
@@ -419,12 +453,94 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         OnPropertyChanged(nameof(ShowGridHeadingText));
     }
 
+    partial void OnSelectedRecentFilterTabChanged(RecentFilterTab? value)
+    {
+        if (_suppressRecentFilter || value is null || value.Filter == _activeRecentFilter) return;
+        _activeRecentFilter = value.Filter;
+        ApplyRecentFilter();
+    }
+
+    private void RebuildRecentFilterTabs()
+    {
+        bool hasVideo = false, hasAudio = false, hasLive = false, hasPodcast = false;
+        foreach (OnlineVideoCardItem item in HistoryItems)
+        {
+            if (item.IsLive) hasLive = true;
+            else if (item.IsPodcast) hasPodcast = true;
+            else if (item.IsAudioOnly) hasAudio = true;
+            else hasVideo = true;
+        }
+
+        var desired = new List<RecentFilterTab> { new(RecentMediaFilter.All, "All") };
+        if (hasVideo) desired.Add(new(RecentMediaFilter.Video, "Video"));
+        if (hasAudio) desired.Add(new(RecentMediaFilter.Audio, "Audio"));
+        if (hasLive) desired.Add(new(RecentMediaFilter.Live, "Live"));
+        if (hasPodcast) desired.Add(new(RecentMediaFilter.Podcasts, "Podcasts"));
+
+        if (desired.All(t => t.Filter != _activeRecentFilter))
+        {
+            _activeRecentFilter = RecentMediaFilter.All;
+        }
+
+        _suppressRecentFilter = true;
+        try
+        {
+            bool tabsChanged = RecentFilterTabs.Count != desired.Count ||
+                               RecentFilterTabs.Where((t, i) => t.Filter != desired[i].Filter).Any();
+            if (tabsChanged)
+            {
+                RecentFilterTabs.Clear();
+                foreach (RecentFilterTab tab in desired) RecentFilterTabs.Add(tab);
+            }
+
+            SelectedRecentFilterTab = RecentFilterTabs.FirstOrDefault(t => t.Filter == _activeRecentFilter)
+                                      ?? RecentFilterTabs.FirstOrDefault();
+        }
+        finally
+        {
+            _suppressRecentFilter = false;
+        }
+
+        ApplyRecentFilter();
+        OnPropertyChanged(nameof(ShowRecentFilterTabs));
+        OnPropertyChanged(nameof(ShowGridHeadingText));
+    }
+
+    private void ApplyRecentFilter()
+    {
+        FilteredHistoryItems.Clear();
+        foreach (OnlineVideoCardItem item in HistoryItems)
+        {
+            if (MatchesRecentFilter(item, _activeRecentFilter))
+            {
+                FilteredHistoryItems.Add(item);
+            }
+        }
+        OnPropertyChanged(nameof(ShowRecentGrid));
+    }
+
+    private static bool MatchesRecentFilter(OnlineVideoCardItem item, RecentMediaFilter filter) => filter switch
+    {
+        RecentMediaFilter.Live => item.IsLive,
+        RecentMediaFilter.Podcasts => !item.IsLive && item.IsPodcast,
+        RecentMediaFilter.Audio => !item.IsLive && !item.IsPodcast && item.IsAudioOnly,
+        RecentMediaFilter.Video => !item.IsLive && !item.IsPodcast && !item.IsAudioOnly,
+        _ => true
+    };
+
     public void SelectSearchSource(OnlineVideoSearchSource source)
     {
+        bool changed = SearchSource != source;
         IsSourceMenuOpen = false;
         SearchSource = source;
         _settingsService.Current.OnlineVideoSearchSource = source.ToString();
         _settingsService.Save();
+
+        string trimmed = InputUrl?.Trim() ?? string.Empty;
+        if (changed && trimmed.Length > 0 && !OnlineVideoResolver.TryNormalizeInputUrl(trimmed, out _))
+        {
+            SearchAsync().FireAndForget("OnlineVideoDialogViewModel.AutoReSearch");
+        }
     }
 
     partial void OnInputUrlChanged(string value)
@@ -1312,8 +1428,9 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         var current = _settingsService.Current;
         current.OnlineVideoHistory ??= [];
 
+        string previewKey = GetCanonicalHistoryKey(preview.Url);
         current.OnlineVideoHistory.RemoveAll(item =>
-            string.Equals(item.Url?.Trim(), preview.Url, StringComparison.OrdinalIgnoreCase));
+            string.Equals(GetCanonicalHistoryKey(item.Url), previewKey, StringComparison.OrdinalIgnoreCase));
 
         int? preferredHeight = preview.SelectedQualityOption?.Height;
         var newHistoryItem = new OnlineVideoHistoryItem(
@@ -1451,16 +1568,15 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
     {
         if (_disposed || card is null) return;
 
-        string cardUrl = card.Url.Trim();
+        string cardKey = GetCanonicalHistoryKey(card.Url);
         var current = _settingsService.Current;
         bool wasPlaying = !string.IsNullOrWhiteSpace(current.OnlineVideoUrl) &&
-                          string.Equals(current.OnlineVideoUrl.Trim(), cardUrl, StringComparison.OrdinalIgnoreCase);
+                          string.Equals(GetCanonicalHistoryKey(current.OnlineVideoUrl), cardKey, StringComparison.OrdinalIgnoreCase);
 
         current.OnlineVideoHistory?.RemoveAll(item =>
-            string.Equals(item.Url?.Trim(), cardUrl, StringComparison.OrdinalIgnoreCase));
+            string.Equals(GetCanonicalHistoryKey(item.Url), cardKey, StringComparison.OrdinalIgnoreCase));
 
-        ClearCardThumbnail(card);
-        HistoryItems.Remove(card);
+        RemoveMatchingCard(card.Url);
 
         OnlineVideoThumbnailCache.DeleteCachedThumbnail(card.Url);
 
@@ -1472,6 +1588,40 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
         else
         {
             _settingsService.Save();
+        }
+    }
+
+    public void ClearAllHistory()
+    {
+        if (_disposed || HistoryItems.Count == 0) return;
+
+        string? activeKey = string.IsNullOrWhiteSpace(_settingsService.Current.OnlineVideoUrl)
+            ? null
+            : GetCanonicalHistoryKey(_settingsService.Current.OnlineVideoUrl);
+        var urlsToDelete = HistoryItems
+            .Select(c => c.Url)
+            .Where(url => activeKey is null || !string.Equals(GetCanonicalHistoryKey(url), activeKey, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        foreach (OnlineVideoCardItem card in HistoryItems)
+        {
+            ClearCardThumbnail(card);
+        }
+
+        _activeRecentFilter = RecentMediaFilter.All;
+        HistoryItems.Clear();
+        _settingsService.Current.OnlineVideoHistory?.Clear();
+        _settingsService.Save();
+
+        if (urlsToDelete.Count > 0)
+        {
+            Task.Run(() =>
+            {
+                foreach (string url in urlsToDelete)
+                {
+                    OnlineVideoThumbnailCache.DeleteCachedThumbnail(url);
+                }
+            }).FireAndForget("OnlineVideoDialogViewModel.DeleteClearedThumbnails");
         }
     }
 
@@ -1581,32 +1731,121 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
             _ => null
         };
 
+    internal static string GetCanonicalHistoryKey(string? url)
+    {
+        string trimmed = url?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0) return string.Empty;
+
+        string canonical = OnlineVideoResolver.CanonicalizeInputUrl(trimmed);
+        if (!Uri.TryCreate(canonical, UriKind.Absolute, out Uri? uri))
+        {
+            return canonical;
+        }
+
+        if (TryExtractYouTubeVideoId(canonical, uri) is { } ytId)
+        {
+            return "yt:" + ytId;
+        }
+
+        if (OnlineVideoResolver.TryParseApplePodcastsUrl(canonical, out long showId, out long? epId))
+        {
+            return epId.HasValue ? $"apple:{showId}:{epId.Value}" : $"apple:{showId}";
+        }
+
+        string host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        return $"{uri.Scheme}://{host}{uri.AbsolutePath.TrimEnd('/')}{StripTrackingQueryParams(uri.Query)}";
+    }
+
+    private static string? TryExtractYouTubeVideoId(string canonical, Uri uri)
+    {
+        if (!OnlineVideoResolver.IsYouTubeUrl(canonical)) return null;
+
+        if (OnlineVideoResolver.TryGetQueryVideoId(uri) is { } queryId)
+        {
+            return queryId;
+        }
+
+        string[] segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (string.Equals(uri.Host, "youtu.be", StringComparison.OrdinalIgnoreCase))
+        {
+            return segments.Length > 0 && OnlineVideoResolver.IsSafeVideoId(segments[0]) ? segments[0] : null;
+        }
+
+        return segments.Length >= 2 &&
+               (string.Equals(segments[0], "shorts", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(segments[0], "live", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(segments[0], "embed", StringComparison.OrdinalIgnoreCase)) &&
+               OnlineVideoResolver.IsSafeVideoId(segments[1])
+            ? segments[1]
+            : null;
+    }
+
+    private static string StripTrackingQueryParams(string query)
+    {
+        if (string.IsNullOrEmpty(query)) return string.Empty;
+        var kept = new List<string>();
+        foreach (string part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            string key = eq >= 0 ? part[..eq] : part;
+            if (key.Equals("t", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("si", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("feature", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("pp", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("index", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("utm_", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            kept.Add(part);
+        }
+        return kept.Count == 0 ? string.Empty : "?" + string.Join('&', kept);
+    }
+
     private void LoadHistoryFromSettings()
     {
         var current = _settingsService.Current;
         var items = current.OnlineVideoHistory;
-        string? activeUrl = current.OnlineVideoUrl?.Trim();
+        string? activeKey = string.IsNullOrWhiteSpace(current.OnlineVideoUrl)
+            ? null
+            : GetCanonicalHistoryKey(current.OnlineVideoUrl);
 
-        HistoryItems.Clear();
-        if (items is not null)
+        _suppressHistoryRefresh = true;
+        try
         {
-            foreach (OnlineVideoHistoryItem item in items)
+            HistoryItems.Clear();
+            if (items is not null)
             {
-                if (string.IsNullOrWhiteSpace(item.Url)) continue;
-                string title = string.IsNullOrWhiteSpace(item.Title) ? item.Url : item.Title;
-                bool isActive = !string.IsNullOrWhiteSpace(activeUrl) &&
-                                string.Equals(item.Url.Trim(), activeUrl, StringComparison.OrdinalIgnoreCase);
-                HistoryItems.Add(new OnlineVideoCardItem(
-                    item.Url,
-                    title,
-                    item.ThumbnailUrl,
-                    item.Duration,
-                    item.Channel,
-                    item.IsLive,
-                    isActive,
-                    isAudioOnly: item.IsAudioOnly));
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (OnlineVideoHistoryItem item in items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Url)) continue;
+                    string key = GetCanonicalHistoryKey(item.Url);
+                    if (!seenKeys.Add(key)) continue;
+
+                    string title = string.IsNullOrWhiteSpace(item.Title) ? item.Url : item.Title;
+                    bool isActive = activeKey is not null && string.Equals(key, activeKey, StringComparison.OrdinalIgnoreCase);
+                    HistoryItems.Add(new OnlineVideoCardItem(
+                        item.Url,
+                        title,
+                        item.ThumbnailUrl,
+                        item.Duration,
+                        item.Channel,
+                        item.IsLive,
+                        isActive,
+                        isAudioOnly: item.IsAudioOnly));
+                }
             }
         }
+        finally
+        {
+            _suppressHistoryRefresh = false;
+        }
+
+        RebuildRecentFilterTabs();
+        OnPropertyChanged(nameof(ShowGridHeading));
+        OnPropertyChanged(nameof(ShowClearAllHistoryButton));
+        OnPropertyChanged(nameof(ShowEmptyState));
 
         if (HistoryItems.Count > 0)
         {
@@ -1922,11 +2161,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     private void RemoveMatchingCard(string url)
     {
-        string target = url.Trim();
+        string targetKey = GetCanonicalHistoryKey(url);
         for (int i = HistoryItems.Count - 1; i >= 0; i--)
         {
             OnlineVideoCardItem existing = HistoryItems[i];
-            if (string.Equals(existing.Url.Trim(), target, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(GetCanonicalHistoryKey(existing.Url), targetKey, StringComparison.OrdinalIgnoreCase))
             {
                 ClearCardThumbnail(existing);
                 HistoryItems.RemoveAt(i);
@@ -1936,11 +2175,11 @@ public sealed partial class OnlineVideoDialogViewModel : ObservableObject, IDisp
 
     private void UpdateActiveMarkers(string? activeUrl)
     {
-        string? target = activeUrl?.Trim();
+        string? targetKey = string.IsNullOrWhiteSpace(activeUrl) ? null : GetCanonicalHistoryKey(activeUrl);
         foreach (OnlineVideoCardItem item in HistoryItems)
         {
-            item.IsActive = !string.IsNullOrWhiteSpace(target) &&
-                            string.Equals(item.Url.Trim(), target, StringComparison.OrdinalIgnoreCase);
+            item.IsActive = targetKey is not null &&
+                            string.Equals(GetCanonicalHistoryKey(item.Url), targetKey, StringComparison.OrdinalIgnoreCase);
         }
     }
 

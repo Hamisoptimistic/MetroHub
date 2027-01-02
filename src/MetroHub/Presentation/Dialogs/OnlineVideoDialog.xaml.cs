@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +18,7 @@ public sealed partial class OnlineVideoDialog : MetroDialog
 
     private readonly OnlineVideoDialogViewModel _viewModel;
     private long _lastSourceMenuClosedTickMs;
+    private bool _isClearAllArmed;
 
     protected override IInputElement? InitialFocusedElement => UrlInputBox;
 
@@ -58,6 +60,19 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         base.OnClosed(e);
     }
 
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && !SourcePickerMenu.IsOpen && !_viewModel.IsSuggestionsOpen && _viewModel.CanGoBackFromShow)
+        {
+            e.Handled = true;
+            GridScrollViewer.ScrollToTop();
+            _viewModel.GoBackFromPodcastShow();
+            return;
+        }
+
+        base.OnPreviewKeyDown(e);
+    }
+
     private void OnUrlInputKeyDown(object sender, KeyEventArgs e)
     {
         switch (e.Key)
@@ -65,6 +80,10 @@ public sealed partial class OnlineVideoDialog : MetroDialog
             case Key.Down when _viewModel.IsSuggestionsOpen:
                 e.Handled = true;
                 _viewModel.MoveSuggestionSelection(1);
+                break;
+            case Key.Down when !_viewModel.IsSuggestionsOpen && !_viewModel.IsSearching:
+                e.Handled = true;
+                FocusFirstResultItem();
                 break;
             case Key.Up when _viewModel.IsSuggestionsOpen:
                 e.Handled = true;
@@ -226,6 +245,129 @@ public sealed partial class OnlineVideoDialog : MetroDialog
         {
             _viewModel.SelectCard(card);
         }
+    }
+
+    private void OnClearAllHistoryClick(object sender, RoutedEventArgs e)
+    {
+        if (!_isClearAllArmed)
+        {
+            _isClearAllArmed = true;
+            ClearAllHistoryButton.Content = "Confirm clear?";
+            ClearAllHistoryButton.SetResourceReference(ForegroundProperty, "StatusDangerBrush");
+            return;
+        }
+
+        ResetClearAllButton();
+        GridScrollViewer.ScrollToTop();
+        _viewModel.ClearAllHistory();
+    }
+
+    private void OnClearAllHistoryLostFocus(object sender, RoutedEventArgs e) => ResetClearAllButton();
+
+    private void ResetClearAllButton()
+    {
+        _isClearAllArmed = false;
+        ClearAllHistoryButton.Content = "Clear all";
+        ClearAllHistoryButton.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
+    }
+
+    private void FocusFirstResultItem()
+    {
+        ListBox list = _viewModel.IsShowingSearchResults ? SearchResultsListBox : RecentGridListBox;
+        if (list.Items.Count == 0) return;
+        list.SelectedIndex = Math.Max(0, list.SelectedIndex);
+        if (list.ItemContainerGenerator.ContainerFromIndex(list.SelectedIndex) is ListBoxItem item)
+        {
+            item.Focus();
+        }
+        else
+        {
+            list.Focus();
+        }
+    }
+
+    private void OnResultsListPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not ListBox list || list.SelectedItem is not OnlineVideoCardItem card) return;
+
+        if (e.Key == Key.Up)
+        {
+            bool atTopRow = ReferenceEquals(list, SearchResultsListBox) ? list.SelectedIndex == 0 : list.SelectedIndex < 4;
+            if (atTopRow)
+            {
+                e.Handled = true;
+                UrlInputBox.Focus();
+            }
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            _viewModel.SelectCard(card);
+        }
+        else if (e.Key == Key.Delete && !card.IsSearchResult)
+        {
+            e.Handled = true;
+            int idx = list.SelectedIndex;
+            _viewModel.RemoveCard(card);
+            if (list.Items.Count > 0)
+            {
+                list.SelectedIndex = Math.Clamp(idx, 0, list.Items.Count - 1);
+                if (list.ItemContainerGenerator.ContainerFromIndex(list.SelectedIndex) is ListBoxItem next)
+                {
+                    next.Focus();
+                }
+            }
+            else
+            {
+                UrlInputBox.Focus();
+            }
+        }
+    }
+
+    private void OnContextPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCard(sender) is { } card)
+        {
+            _viewModel.SelectCard(card);
+        }
+    }
+
+    private void OnContextCopyLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCard(sender) is { } card && !string.IsNullOrWhiteSpace(card.Url))
+        {
+            Safe.TryIgnore(() => Clipboard.SetText(card.Url), "OnlineVideoDialog.CopyLink");
+        }
+    }
+
+    private void OnContextOpenBrowserClick(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCard(sender) is { } card &&
+            Uri.TryCreate(card.Url, UriKind.Absolute, out Uri? uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            Safe.TryIgnore(() => Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }), "OnlineVideoDialog.OpenBrowser");
+        }
+    }
+
+    private void OnContextRemoveClick(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCard(sender) is { IsSearchResult: false } card)
+        {
+            _viewModel.RemoveCard(card);
+        }
+    }
+
+    private static OnlineVideoCardItem? GetContextCard(object sender)
+    {
+        if (sender is MenuItem { Parent: ContextMenu { PlacementTarget: FrameworkElement target } } &&
+            target.DataContext is OnlineVideoCardItem targetCard)
+        {
+            return targetCard;
+        }
+        return sender is FrameworkElement { DataContext: OnlineVideoCardItem card } ? card : null;
     }
 
     private void OnRemoveCardClick(object sender, RoutedEventArgs e)

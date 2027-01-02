@@ -2130,7 +2130,7 @@ public sealed class OnlineVideoResolver
             IsAudioOnly: true);
     }
 
-    private static string? GetQueryParam(string query, string key)
+    internal static string? GetQueryParam(string query, string key)
     {
         if (query.Length < key.Length + 2) return null;
         string prefix = key + "=";
@@ -2295,7 +2295,7 @@ public sealed class OnlineVideoResolver
     internal static bool IsSafeVideoId(string? id) =>
         !string.IsNullOrWhiteSpace(id) && id.IndexOfAny([' ', '/', '?', '&', '#']) < 0;
 
-    private static string? TryGetQueryVideoId(Uri uri) =>
+    internal static string? TryGetQueryVideoId(Uri uri) =>
         GetQueryParam(uri.Query, "v") is { } id && IsSafeVideoId(id) ? id : null;
 
     private static async Task<PagedSearchResults> FetchBandcampBrowseAsync(Uri uri, CancellationToken ct)
@@ -3838,7 +3838,7 @@ public sealed class OnlineVideoResolver
         return null;
     }
 
-    private static bool IsYouTubeUrl(string url)
+    internal static bool IsYouTubeUrl(string url)
     {
         if (!TryParseHttpUri(url, out _, out Uri? uri))
         {

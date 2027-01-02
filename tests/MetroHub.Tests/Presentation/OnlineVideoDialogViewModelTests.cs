@@ -1804,6 +1804,169 @@ public class OnlineVideoDialogViewModelTests
         }
     }
 
+    [Fact]
+    public async Task History_DeduplicatesCanonicalYouTubeUrls_AndMatchesActiveAcrossVariants()
+    {
+        var current = SettingsService.Instance.Current;
+        string originalBackdrop = current.BackdropType;
+        string? originalUrl = current.OnlineVideoUrl;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.BackdropType = "OnlineVideo";
+            current.OnlineVideoUrl = "https://youtu.be/AbCdEf12345?si=tracking123";
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://www.youtube.com/watch?v=AbCdEf12345&t=42s", "JRE #2478"),
+                new OnlineVideoHistoryItem("https://music.youtube.com/watch?v=AbCdEf12345&list=RD123", "JRE #2478 Music"),
+                new OnlineVideoHistoryItem("https://www.youtube.com/watch?v=OtherVid999", "Other Video")
+            ];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "JRE #2478 Updated", IsDirect: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null));
+
+            Assert.Equal(2, vm.HistoryItems.Count);
+            Assert.Equal("JRE #2478", vm.HistoryItems[0].Title);
+            Assert.True(vm.HistoryItems[0].IsActive);
+            Assert.False(vm.HistoryItems[1].IsActive);
+
+            // Re-adding via short link replaces existing canonical entry in both UI and settings
+            vm.InputUrl = "https://youtu.be/AbCdEf12345?t=10";
+            await vm.SearchAsync();
+            vm.AddPreview();
+
+            Assert.Equal(2, vm.HistoryItems.Count);
+            Assert.Equal("JRE #2478 Updated", vm.HistoryItems[0].Title);
+            Assert.Equal(2, current.OnlineVideoHistory.Count);
+
+            // RemoveCard removes canonical match even when settings holds another URL variant
+            vm.RemoveCard(vm.HistoryItems[0]);
+            Assert.Single(vm.HistoryItems);
+            Assert.Single(current.OnlineVideoHistory);
+            Assert.Null(current.OnlineVideoUrl);
+        }
+        finally
+        {
+            current.BackdropType = originalBackdrop;
+            current.OnlineVideoUrl = originalUrl;
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public void RecentFilterTabs_FiltersOnlyPresentCategories_FallsBackToAll_AndClearAllEmptiesHistory()
+    {
+        var current = SettingsService.Instance.Current;
+        var originalHistory = new List<OnlineVideoHistoryItem>(current.OnlineVideoHistory);
+
+        try
+        {
+            current.OnlineVideoHistory =
+            [
+                new OnlineVideoHistoryItem("https://www.youtube.com/watch?v=vid1", "4K Alps"),
+                new OnlineVideoHistoryItem("https://music.youtube.com/watch?v=aud1", "Prison Song", IsAudioOnly: true),
+                new OnlineVideoHistoryItem("https://www.twitch.tv/live1", "Live Stream", IsLive: true),
+                new OnlineVideoHistoryItem("https://podcasts.apple.com/us/podcast/show/id123?i=456", "Episode 1", IsAudioOnly: true)
+            ];
+
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "x", IsDirect: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null));
+
+            Assert.True(vm.ShowRecentFilterTabs);
+            Assert.False(vm.ShowGridHeadingText);
+            Assert.Equal(["All", "Video", "Audio", "Live", "Podcasts"], vm.RecentFilterTabs.Select(t => t.Label));
+
+            vm.SelectedRecentFilterTab = vm.RecentFilterTabs.Single(t => t.Filter == RecentMediaFilter.Live);
+            Assert.Single(vm.FilteredHistoryItems);
+            Assert.Equal("Live Stream", vm.FilteredHistoryItems[0].Title);
+
+            // Removing last Live item drops Live tab and falls back to All
+            vm.RemoveCard(vm.FilteredHistoryItems[0]);
+            Assert.Equal(RecentMediaFilter.All, vm.SelectedRecentFilterTab!.Filter);
+            Assert.Equal(["All", "Video", "Audio", "Podcasts"], vm.RecentFilterTabs.Select(t => t.Label));
+            Assert.Equal(3, vm.FilteredHistoryItems.Count);
+
+            // ClearAllHistory empties UI and persisted history
+            vm.ClearAllHistory();
+            Assert.Empty(vm.HistoryItems);
+            Assert.Empty(vm.FilteredHistoryItems);
+            Assert.Empty(current.OnlineVideoHistory);
+            Assert.False(vm.ShowClearAllHistoryButton);
+            Assert.True(vm.ShowEmptyState);
+        }
+        finally
+        {
+            current.OnlineVideoHistory = originalHistory;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    [Fact]
+    public async Task SelectSearchSource_AutoReSearchesNonUrlQuery_AndSkipsBlankOrDirectUrls()
+    {
+        var current = SettingsService.Instance.Current;
+        string? originalSource = current.OnlineVideoSearchSource;
+
+        try
+        {
+            var calls = new List<(string Query, OnlineVideoSearchSource Source)>();
+            var tcs = new TaskCompletionSource();
+            using var vm = new OnlineVideoDialogViewModel(
+                SettingsService.Instance,
+                (url, _, _, _) => Task.FromResult(new OnlineVideoResolution(url, "x", IsDirect: true)),
+                (_, _, _) => Task.FromResult<BitmapImage?>(null),
+                (_, _) => Task.FromResult<BitmapImage?>(null),
+                searchThumbnailLoader: (_, _) => Task.FromResult<BitmapImage?>(null),
+                suggester: (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                suggestDebounce: TimeSpan.Zero,
+                streamSearcher: (q, s, _) =>
+                {
+                    calls.Add((q, s));
+                    tcs.TrySetResult();
+                    return ToAsyncEnumerable([new OnlineVideoSearchResult("https://soundcloud.com/a/b", "Track", IsAudioOnly: true)]);
+                });
+
+            // Blank query does not trigger search on source change
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTube);
+            Assert.Empty(calls);
+
+            // Direct URL does not trigger search on source change
+            vm.InputUrl = "https://www.youtube.com/watch?v=abc123";
+            vm.SelectSearchSource(OnlineVideoSearchSource.SoundCloud);
+            await Task.Delay(50);
+            Assert.Empty(calls);
+
+            // Plain query triggers auto re-search when switching source
+            vm.InputUrl = "ambient synth";
+            vm.SelectSearchSource(OnlineVideoSearchSource.YouTubeMusic);
+            await tcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Single(calls);
+            Assert.Equal(("ambient synth", OnlineVideoSearchSource.YouTubeMusic), calls[0]);
+        }
+        finally
+        {
+            current.OnlineVideoSearchSource = originalSource;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    private static async IAsyncEnumerable<T> ToAsyncEnumerable<T>(IEnumerable<T> items)
+    {
+        foreach (T item in items)
+        {
+            await Task.Yield();
+            yield return item;
+        }
+    }
+
     private static BitmapImage CreateFrozenTestBitmap()
     {
         var pixel = new byte[] { 255, 255, 255, 255 };
