@@ -310,6 +310,11 @@ public sealed partial class MainWindow
     {
         if (target == null) return;
 
+        if (_isMetroTubeOpen)
+        {
+            SetMetroTubeOpen(false);
+        }
+
         if (_activeCanvas?.Workspace is { } outgoingWs && ContentScrollViewer != null)
         {
             outgoingWs.ScrollOffset = ContentScrollViewer.VerticalOffset;

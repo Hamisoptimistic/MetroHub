@@ -507,6 +507,16 @@
                     </Border>
                 </StackPanel>
             </Border>
+
+            <!-- MetroTube Standalone Tab Button (right below Workspaces) -->
+            <Button x:Name="MetroTubeButton"
+                    Style="{StaticResource RailButtonStyle}"
+                    ToolTip="MetroTube"
+                    Click="OnMetroTubeToggleClick">
+                <ui:SymbolIcon Symbol="Play24"
+                               FontSize="19"
+                               Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+            </Button>
         </StackPanel>
 
         <!-- 2. Center Dynamic Shortcuts Area -->

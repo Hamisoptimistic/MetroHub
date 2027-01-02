@@ -1,0 +1,37 @@
+<UserControl x:Class="MetroHub.Presentation.MetroTube.Views.MetroTubeHomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
+             xmlns:mtControls="clr-namespace:MetroHub.Presentation.MetroTube.Controls">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/MetroHub;component/Presentation/MetroTube/MetroTubeTokens.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <ScrollViewer controls:AutoHideScrollBehavior.IsEnabled="True"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  CanContentScroll="False"
+                  Focusable="False"
+                  Background="Transparent">
+        <StackPanel Margin="{StaticResource MetroTubeBodyPadding}">
+
+            <!-- Slot 2: 4-Row Brick-Shifted Video Wall (256×144, gap 8, half-shift 132) -->
+            <mtControls:MetroTubeSectionHost Title="video"
+                                             ScrollStep="528">
+                <StackPanel x:Name="VideoRowsPanel" />
+            </mtControls:MetroTubeSectionHost>
+
+            <!-- 48px Fluent SpaceSection gap between titled page sections -->
+            <mtControls:MetroTubeSectionHost Title="audio"
+                                             Margin="0,48,0,0"
+                                             ScrollStep="460">
+                <Grid x:Name="AudioMosaicGrid" />
+            </mtControls:MetroTubeSectionHost>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,49 @@
+<UserControl x:Class="MetroHub.Presentation.MetroTube.MetroTubeShellView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True"
+             FontFamily="{DynamicResource AppFontFamily}"
+             TextOptions.TextFormattingMode="Ideal"
+             TextOptions.TextRenderingMode="Grayscale"
+             TextOptions.TextHintingMode="Animated">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/MetroHub;component/Presentation/MetroTube/MetroTubeTokens.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!-- Standalone pitch-black shell with 3 replaceable slots (no wallpaper, tiles, or widgets) -->
+    <Grid Background="{StaticResource MetroTubeBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="{StaticResource MetroTubeTopBarHeight}" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="{StaticResource MetroTubeBottomBarHeight}" />
+        </Grid.RowDefinitions>
+
+        <!-- Slot 1: TopNavSlot (empty mold — nav tabs / search / filters plug in later) -->
+        <Border Grid.Row="0"
+                BorderBrush="{StaticResource MetroTubeLineBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="{StaticResource MetroTubePagePadding}">
+            <ContentControl x:Name="TopNavSlot"
+                            Focusable="False" />
+        </Border>
+
+        <!-- Slots 2 & 3 host: MainContentSlot (Home / Search / Library / Player views swap here) -->
+        <ContentControl x:Name="MainContentSlot"
+                        Grid.Row="1"
+                        Focusable="False" />
+
+        <!-- Slot 4: BottomBarSlot (empty mold — mini-player plugs in later) -->
+        <Border Grid.Row="2"
+                BorderBrush="{StaticResource MetroTubeLineBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="{StaticResource MetroTubePagePadding}">
+            <ContentControl x:Name="BottomBarSlot"
+                            Focusable="False" />
+        </Border>
+    </Grid>
+</UserControl>

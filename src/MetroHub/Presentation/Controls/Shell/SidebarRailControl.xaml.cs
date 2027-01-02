@@ -23,6 +23,7 @@ public sealed partial class SidebarRailControl : UserControl, ISidebarShortcutSt
 {
     public event EventHandler? AppsToggleRequested;
     public event EventHandler? AppsOpenRequested;
+    public event EventHandler? MetroTubeToggleRequested;
     public event EventHandler? ShortcutsChanged;
     public event EventHandler<string?>? AddWebLinkRequested;
     public event EventHandler? SettingsRequested;
@@ -550,6 +551,17 @@ public sealed partial class SidebarRailControl : UserControl, ISidebarShortcutSt
         {
             SidebarPinningService.PinCatalogItem(this, item);
         }
+    }
+
+    public void SetMetroTubeActive(bool isActive)
+    {
+        if (MetroTubeButton == null) return;
+        MetroTubeButton.Tag = isActive ? "Active" : null;
+    }
+
+    private void OnMetroTubeToggleClick(object sender, RoutedEventArgs e)
+    {
+        MetroTubeToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnAddWebLinkClick(object sender, RoutedEventArgs e)

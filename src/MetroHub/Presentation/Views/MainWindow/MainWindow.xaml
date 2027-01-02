@@ -119,6 +119,7 @@
                                      Panel.ZIndex="2000"
                                      AppsToggleRequested="OnSidebarAppsToggleRequested"
                                      AppsOpenRequested="OnSidebarAppsOpenRequested"
+                                     MetroTubeToggleRequested="OnSidebarMetroTubeToggleRequested"
                                      AddWebLinkRequested="OnSidebarAddWebLinkRequested"
                                      SettingsRequested="OnSidebarSettingsRequested"
                                      MouseEnter="OnSidebarRailMouseEnter"
@@ -558,6 +559,14 @@
                                               HorizontalAlignment="Stretch"
                                               VerticalAlignment="Bottom"
                                               Panel.ZIndex="1800" />
+
+            <!-- Lazy Standalone MetroTube Tab Host (created only on first click) -->
+            <ContentControl x:Name="MetroTubeHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            Focusable="False"
+                            Panel.ZIndex="1200" />
 
         </Grid>
 
