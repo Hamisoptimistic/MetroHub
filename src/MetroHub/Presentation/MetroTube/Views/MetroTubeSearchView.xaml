@@ -4,6 +4,7 @@
              xmlns:sys="clr-namespace:System;assembly=mscorlib"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:controls="clr-namespace:MetroHub.Presentation.Controls"
+             xmlns:mtControls="clr-namespace:MetroHub.Presentation.MetroTube.Controls"
              xmlns:vm="clr-namespace:MetroHub.Presentation.MetroTube.ViewModels">
     <UserControl.Resources>
         <ResourceDictionary>
@@ -248,13 +249,14 @@
                            VerticalAlignment="Top"
                            Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}" />
 
-                <!-- Compact Horizontal Rows (matches OnlineVideoDialog: 144x81 video, 81x81 audio/podcast) -->
+                <!-- Compact Horizontal Rows (reuses shared MetroTubeRow!) -->
                 <ListBox ItemsSource="{Binding Results}"
                          Background="Transparent"
                          BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          KeyboardNavigation.DirectionalNavigation="Continue"
+                         mtControls:MetroTubeRow.MenuRequested="OnRowMenuRequested"
                          Visibility="{Binding ShowResultsList, Converter={StaticResource BoolToVis}}">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource OnlineVideoCardContainerStyle}">
@@ -263,119 +265,7 @@
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:MetroTubeSearchResultItem}">
-                            <Border Padding="6"
-                                    CornerRadius="{DynamicResource ControlCornerRadius}"
-                                    Cursor="Hand"
-                                    SnapsToDevicePixels="True">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="Transparent" />
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="Background" Value="{DynamicResource FluentHoverBrush}" />
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border Grid.Column="0"
-                                            Height="81"
-                                            HorizontalAlignment="Left"
-                                            Background="{DynamicResource SurfaceInsetWellBrush}"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            ClipToBounds="True">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Width" Value="144" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsSquareArt}" Value="True">
-                                                        <Setter Property="Width" Value="81" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <Image Source="{Binding Thumbnail}"
-                                               Stretch="UniformToFill"
-                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                    </Border>
-
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Top" Margin="12,1,12,0">
-                                        <TextBlock Text="{Binding Title}"
-                                                   ToolTip="{Binding Title}"
-                                                   FontSize="{DynamicResource TypeBodyStrongFontSize}"
-                                                   FontWeight="SemiBold"
-                                                   LineHeight="20"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextWrapping="Wrap"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   MaxHeight="40" />
-                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <TextBlock Text="{Binding Channel}"
-                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       MaxWidth="320"
-                                                       Visibility="{Binding HasChannel, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Text=" · "
-                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Opacity="0.6">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding HasChannel}" Value="True" />
-                                                                    <Condition Binding="{Binding HasMetaLine}" Value="True" />
-                                                                </MultiDataTrigger.Conditions>
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </MultiDataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                            <TextBlock Text="{Binding MetaLine}"
-                                                       FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Opacity="0.82"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Visibility="{Binding HasMetaLine, Converter={StaticResource BoolToVis}}" />
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <Grid Grid.Column="2" VerticalAlignment="Top" MinWidth="54" Margin="4,3,6,0">
-                                        <Border Padding="6,2"
-                                                Background="#D60B0C10"
-                                                CornerRadius="2"
-                                                HorizontalAlignment="Right"
-                                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Ellipse Width="5"
-                                                         Height="5"
-                                                         Fill="{DynamicResource StatusDangerBrush}"
-                                                         Margin="0,0,4,0"
-                                                         VerticalAlignment="Center" />
-                                                <TextBlock Text="LIVE"
-                                                           Style="{StaticResource OnlineVideoBadgeTextStyle}"
-                                                           FontWeight="Bold" />
-                                            </StackPanel>
-                                        </Border>
-                                        <TextBlock Text="{Binding Duration}"
-                                                   FontSize="{DynamicResource TypeCaptionFontSize}"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   HorizontalAlignment="Right"
-                                                   VerticalAlignment="Center"
-                                                   Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}" />
-                                    </Grid>
-                                </Grid>
-                            </Border>
+                            <mtControls:MetroTubeRow MouseLeftButtonUp="OnResultRowClick" />
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

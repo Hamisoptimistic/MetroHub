@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -36,16 +35,44 @@ public sealed partial class MetroTubeSearchResultItem : ObservableObject
 {
     public required string Url { get; init; }
     public required string Title { get; init; }
+    public required string SourceName { get; init; }
     public string? ThumbnailUrl { get; init; }
     public string? Channel { get; init; }
     public string? MetaLine { get; init; }
     public string? Duration { get; init; }
     public bool IsLive { get; init; }
     public bool IsSquareArt { get; init; }
+    public bool IsContainer { get; init; }
+    public long? PodcastCollectionId { get; init; }
+    public MetroTubeCollectionKind? CollectionKind { get; init; }
 
     public bool HasChannel => !string.IsNullOrWhiteSpace(Channel);
     public bool HasMetaLine => !string.IsNullOrWhiteSpace(MetaLine);
     public bool HasDuration => !IsLive && !string.IsNullOrWhiteSpace(Duration);
+
+    public MetroTubeSavedTrack ToSavedTrack() => new(
+        Url: Url,
+        Title: Title,
+        Source: SourceName,
+        ThumbnailUrl: ThumbnailUrl,
+        Creator: Channel,
+        MetaLine: MetaLine,
+        Duration: Duration,
+        IsLive: IsLive,
+        IsSquareArt: IsSquareArt);
+
+    public MetroTubeSavedItem ToSavedContainer() => new(
+        Id: Guid.NewGuid().ToString("N")[..12],
+        Title: Title,
+        Kind: CollectionKind ?? MetroTubeCollectionKind.Playlist,
+        Source: SourceName,
+        Url: Url,
+        ThumbnailUrl: ThumbnailUrl,
+        Creator: Channel,
+        MetaLine: MetaLine,
+        PodcastCollectionId: PodcastCollectionId,
+        IsSquareArt: IsSquareArt,
+        IsLocal: false);
 
     [ObservableProperty]
     private BitmapImage? _thumbnail;
@@ -57,7 +84,6 @@ public sealed partial class MetroTubeSearchResultItem : ObservableObject
 public sealed partial class MetroTubeSearchViewModel : ObservableObject, IDisposable
 {
     private const int InitialPageCap = 24;
-    private const int MaxConcurrentThumbnails = 4;
     private static readonly TimeSpan SuggestDebounce = TimeSpan.FromMilliseconds(200);
 
     public IReadOnlyList<MetroTubeSourceOption> Sources { get; } =
@@ -300,7 +326,8 @@ public sealed partial class MetroTubeSearchViewModel : ObservableObject, IDispos
             }
             else if (added.Count > 0)
             {
-                LoadThumbnailsAsync(added, thumbCts.Token).FireAndForget("MetroTubeSearchViewModel.LoadThumbnails");
+                MetroTubeThumbnails.LoadAsync(added, x => x.ThumbnailUrl, (x, bmp) => x.Thumbnail = bmp, thumbCts.Token)
+                    .FireAndForget("MetroTubeSearchViewModel.LoadThumbnails");
             }
         }
         catch (OperationCanceledException)
@@ -347,7 +374,8 @@ public sealed partial class MetroTubeSearchViewModel : ObservableObject, IDispos
 
             if (added.Count > 0)
             {
-                LoadThumbnailsAsync(added, thumbCt).FireAndForget("MetroTubeSearchViewModel.LoadMoreThumbnails");
+                MetroTubeThumbnails.LoadAsync(added, x => x.ThumbnailUrl, (x, bmp) => x.Thumbnail = bmp, thumbCt)
+                    .FireAndForget("MetroTubeSearchViewModel.LoadMoreThumbnails");
             }
         }
         catch (OperationCanceledException)
@@ -449,53 +477,6 @@ public sealed partial class MetroTubeSearchViewModel : ObservableObject, IDispos
         }
     }
 
-    private static async Task LoadThumbnailsAsync(List<MetroTubeSearchResultItem> items, CancellationToken ct)
-    {
-        var options = new ParallelOptions
-        {
-            MaxDegreeOfParallelism = MaxConcurrentThumbnails,
-            CancellationToken = ct
-        };
-
-        try
-        {
-            await Parallel.ForEachAsync(items, options, async (item, token) =>
-            {
-                if (string.IsNullOrWhiteSpace(item.ThumbnailUrl)) return;
-
-                try
-                {
-                    BitmapImage? bmp = await OnlineVideoThumbnailCache
-                        .GetInMemoryAsync(item.ThumbnailUrl, token)
-                        .ConfigureAwait(false);
-
-                    if (bmp is null || token.IsCancellationRequested) return;
-
-                    var dispatcher = Application.Current?.Dispatcher;
-                    if (dispatcher is null) return;
-
-                    await dispatcher.InvokeAsync(() =>
-                    {
-                        if (!token.IsCancellationRequested)
-                        {
-                            item.Thumbnail = bmp;
-                        }
-                    });
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (Exception ex)
-                {
-                    Safe.Ignore(ex, "MetroTubeSearchViewModel.LoadThumbnail");
-                }
-            }).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
     private static MetroTubeSearchResultItem CreateCard(
         OnlineVideoSearchResult r,
         OnlineVideoSearchSource source,
@@ -513,16 +494,26 @@ public sealed partial class MetroTubeSearchViewModel : ObservableObject, IDispos
             meta = string.IsNullOrWhiteSpace(meta) ? r.UploadedAgo : $"{meta} · {r.UploadedAgo}";
         }
 
+        bool isContainer = r.IsContainer || r.PodcastCollectionId is > 0 && r.Url.StartsWith("https://podcasts.apple.com/podcast/id", StringComparison.OrdinalIgnoreCase);
+        MetroTubeCollectionKind? kind = isContainer
+            ? MetroTubeLibraryStore.MapFilterToKind(filter)
+                ?? (r.PodcastCollectionId is > 0 ? MetroTubeCollectionKind.Podcast : MetroTubeCollectionKind.Playlist)
+            : null;
+
         return new MetroTubeSearchResultItem
         {
             Url = r.Url,
             Title = string.IsNullOrWhiteSpace(r.Title) ? r.Url : r.Title,
+            SourceName = OnlineVideoResolver.FormatSearchSourceName(source).ToLowerInvariant(),
             ThumbnailUrl = r.ThumbnailUrl,
             Channel = r.Channel,
             MetaLine = meta,
             Duration = r.Duration,
             IsLive = r.IsLive,
-            IsSquareArt = isSquareArt
+            IsSquareArt = isSquareArt,
+            IsContainer = isContainer,
+            PodcastCollectionId = r.PodcastCollectionId,
+            CollectionKind = kind
         };
     }
 

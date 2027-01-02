@@ -5,7 +5,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using MetroHub.Core.Media;
 using MetroHub.Core.Services;
+using MetroHub.Presentation.MetroTube.Controls;
 using MetroHub.Presentation.MetroTube.ViewModels;
 
 namespace MetroHub.Presentation.MetroTube.Views;
@@ -16,6 +18,8 @@ namespace MetroHub.Presentation.MetroTube.Views;
 public sealed partial class MetroTubeSearchView : UserControl, IDisposable
 {
     private const long SourceMenuReopenGuardMs = 180;
+
+    public event Action<MetroTubeSavedItem>? ContainerOpened;
 
     private readonly MetroTubeSearchViewModel _vm = new();
     private long _lastSourceMenuClosedTickMs;
@@ -161,6 +165,24 @@ public sealed partial class MetroTubeSearchView : UserControl, IDisposable
             _vm.CloseSuggestions();
             e.Handled = true;
         }
+    }
+
+    private void OnResultRowClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: MetroTubeSearchResultItem { IsContainer: true } item })
+        {
+            ContainerOpened?.Invoke(item.ToSavedContainer());
+        }
+    }
+
+    private void OnRowMenuRequested(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not FrameworkElement { DataContext: MetroTubeSearchResultItem item } anchor) return;
+        ContextMenu menu = item.IsContainer
+            ? MetroTubeRowMenu.BuildForContainer(item.ToSavedContainer(), onOpen: opened => ContainerOpened?.Invoke(opened))
+            : MetroTubeRowMenu.BuildForTrack(item.ToSavedTrack());
+        if (anchor is Button) MetroTubeRowMenu.OpenAt(anchor, menu);
+        else anchor.ContextMenu = menu;
     }
 
     private void OnResultsScrollChanged(object sender, ScrollChangedEventArgs e)
