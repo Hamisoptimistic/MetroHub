@@ -1464,6 +1464,7 @@
                                     ContextMenu="{StaticResource RecentCardContextMenu}"
                                     SnapsToDevicePixels="True"
                                     UseLayoutRounding="True"
+                                    controls:RevealHighlightBehavior.IsEnabled="True"
                                     MouseLeftButtonUp="OnHistoryCardClick">
                                 <Border.Style>
                                     <Style TargetType="Border">
@@ -1482,41 +1483,6 @@
                                                             ContentTemplate="{StaticResource OnlineVideoThumbnailTemplate}"
                                                             Focusable="False"
                                                             IsHitTestVisible="False" />
-
-                                            <!-- Top-Right Hover-Only Remove Button -->
-                                            <Button Width="24"
-                                                    Height="24"
-                                                    Margin="0,6,6,0"
-                                                    Padding="0"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Top"
-                                                    ToolTip="Remove"
-                                                    Cursor="Hand"
-                                                    Click="OnRemoveCardClick">
-                                                <Button.Resources>
-                                                    <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
-                                                    <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
-                                                </Button.Resources>
-                                                <Button.Style>
-                                                    <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-                                                        <Setter Property="Background" Value="#CC0D0D11" />
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                        <Setter Property="Opacity" Value="0" />
-                                                        <Setter Property="IsHitTestVisible" Value="False" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
-                                                                <Setter Property="Opacity" Value="1" />
-                                                                <Setter Property="IsHitTestVisible" Value="True" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Button.Style>
-                                                <TextBlock Text="×"
-                                                           FontSize="15"
-                                                           LineHeight="15"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center" />
-                                            </Button>
                                         </Grid>
 
                                         <StackPanel Margin="10,8,10,10">
@@ -1539,7 +1505,8 @@
                                     </StackPanel>
 
                                     <!-- Resting / Hover / Active Overlay Ring (0px layout shift) -->
-                                    <Border CornerRadius="{DynamicResource ControlCornerRadius}"
+                                    <Border Panel.ZIndex="2"
+                                            CornerRadius="{DynamicResource ControlCornerRadius}"
                                             IsHitTestVisible="False"
                                             SnapsToDevicePixels="True">
                                         <Border.Style>
@@ -1558,6 +1525,42 @@
                                             </Style>
                                         </Border.Style>
                                     </Border>
+
+                                    <!-- Top-Right Hover-Only Remove Button (above reveal fill) -->
+                                    <Button Panel.ZIndex="5"
+                                            Width="24"
+                                            Height="24"
+                                            Margin="0,6,6,0"
+                                            Padding="0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            ToolTip="Remove"
+                                            Cursor="Hand"
+                                            Click="OnRemoveCardClick">
+                                        <Button.Resources>
+                                            <SolidColorBrush x:Key="FluentHoverBrush" Color="#E60D0D11" po:Freeze="True" />
+                                            <SolidColorBrush x:Key="FluentPressedBrush" Color="#FF0D0D11" po:Freeze="True" />
+                                        </Button.Resources>
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                                                <Setter Property="Background" Value="#CC0D0D11" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Setter Property="IsHitTestVisible" Value="False" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                        <Setter Property="IsHitTestVisible" Value="True" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <TextBlock Text="×"
+                                                   FontSize="15"
+                                                   LineHeight="15"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Button>
                                 </Grid>
                             </Border>
                         </DataTemplate>
