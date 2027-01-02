@@ -42,175 +42,13 @@
     </dialogs:MetroDialog.Template>
 
     <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/MetroHub;component/Presentation/Media/MediaSourceIcons.xaml" />
+                <ResourceDictionary Source="/MetroHub;component/Presentation/Media/MediaSearchStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
-
-        <!-- YouTube, Twitch & Kick brand glyphs for search source picker and card fallbacks -->
-        <DrawingImage x:Key="YouTubeVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FFFF0000">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0.5,3.8,23,16.4" RadiusX="4.8" RadiusY="4.8" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M 9.8,8.5 L 16.5,12 L 9.8,15.5 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="TwitchVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="#FF9146FF" Geometry="M4,1 L1,5 L1,19 L7,19 L7,23 L11,19 L15,19 L22,12 L22,1 Z" />
-                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M20,11 L16.5,14.5 L11.5,14.5 L8.5,17.5 L8.5,14.5 L4.5,14.5 L4.5,3 L20,3 Z" />
-                    <GeometryDrawing Brush="#FF9146FF" Geometry="M15.5,6 L17.5,6 L17.5,11.2 L15.5,11.2 Z M10.2,6 L12.2,6 L12.2,11.2 L10.2,11.2 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="KickVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="#FF53FC18" Geometry="M3,2 L10,2 L10,8 L12,8 L12,5 L15,5 L15,2 L21,2 L21,9 L18,9 L18,11 L15,11 L15,13 L18,13 L18,15 L21,15 L21,22 L15,22 L15,19 L12,19 L12,16 L10,16 L10,22 L3,22 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="SoundCloudVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FFFF5500" Geometry="M 11,17 L 19.5,17 A 3.5,3.5 0 0 0 19.4,10 A 4.8,4.8 0 0 0 10.6,9.2 L 10.6,17 Z M 8.3,10.3 L 9.5,10.3 L 9.5,17 L 8.3,17 Z M 6.1,11.6 L 7.2,11.6 L 7.2,17 L 6.1,17 Z M 4,12.4 L 5,12.4 L 5,17 L 4,17 Z M 2,13.6 L 2.9,13.6 L 2.9,17 L 2,17 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="BandcampVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF1DA0C3" Geometry="M 0,18 L 7.5,6 L 24,6 L 16.5,18 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="YouTubeMusicVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="#FFFF0000">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="12,12" RadiusX="11" RadiusY="11" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#FFFFFFFF" Thickness="1.4" />
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="12,12" RadiusX="6.4" RadiusY="6.4" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M 10.2,8.8 L 15.6,12 L 10.2,15.2 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="PodcastsVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Geometry="M 5.3,17.2 A 8.8,8.8 0 1 1 18.7,17.2 M 7.9,15 A 5.4,5.4 0 1 1 16.1,15">
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#FF9B59B6" Thickness="1.9" StartLineCap="Round" EndLineCap="Round" />
-                        </GeometryDrawing.Pen>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF9B59B6">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="12,11.5" RadiusX="2.2" RadiusY="2.2" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF9B59B6" Geometry="M 10.4,14.8 L 13.6,14.8 L 12.8,20.5 A 0.8,0.8 0 0 1 11.2,20.5 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="BilibiliVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Geometry="M 7.5,3 L 10.8,6.5 M 16.5,3 L 13.2,6.5">
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#FF00AEEC" Thickness="2" StartLineCap="Round" EndLineCap="Round" />
-                        </GeometryDrawing.Pen>
-                    </GeometryDrawing>
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#FF00AEEC" Thickness="2" />
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="2.5,6.8,19,13.5" RadiusX="3.2" RadiusY="3.2" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF00AEEC">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="8.5,13.6" RadiusX="1.4" RadiusY="1.4" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF00AEEC">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="15.5,13.6" RadiusX="1.4" RadiusY="1.4" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <DrawingImage x:Key="RumbleVectorImage" po:Freeze="True">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#FF85C742" Geometry="M 6.5,2.5 C 4.2,2.5 3,4.3 3,6.8 L 3,17.2 C 3,19.7 4.2,21.5 6.5,21.5 C 7.6,21.5 8.8,21.1 10.2,20.3 L 18.8,15.1 C 21.1,13.7 21.1,10.3 18.8,8.9 L 10.2,3.7 C 8.8,2.9 7.6,2.5 6.5,2.5 Z" />
-                    <GeometryDrawing Brush="#FFFFFFFF" Geometry="M 9.3,8.5 L 15.6,12 L 9.3,15.5 Z" />
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <!-- Shared dropdown menu item hover style -->
-        <Style x:Key="SearchDropdownRowStyle" TargetType="Border">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Padding" Value="11,7" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#1FFFFFFF" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
 
         <!-- Shared lightweight pill styles (used by preview card and grid cards) -->
         <Style x:Key="OnlineVideoBadgeBorderStyle" TargetType="Border">
@@ -221,14 +59,6 @@
             <Setter Property="Background" Value="#D60B0C10" />
             <Setter Property="CornerRadius" Value="2" />
             <Setter Property="IsHitTestVisible" Value="False" />
-        </Style>
-
-        <Style x:Key="OnlineVideoBadgeTextStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="LineHeight" Value="12" />
-            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
-            <Setter Property="Foreground" Value="#FFFFFFFF" />
         </Style>
 
         <DataTemplate x:Key="OnlineVideoThumbnailFallbackTemplate" DataType="{x:Type dialogs:OnlineVideoCardItem}">
@@ -403,130 +233,6 @@
             </Grid>
         </DataTemplate>
 
-        <!-- Shimmer sweep overlay active only while resolving -->
-        <Style x:Key="SkeletonShimmerStyle" TargetType="Control">
-            <Setter Property="IsHitTestVisible" Value="False" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Control">
-                        <Rectangle x:Name="PART_Shimmer">
-                            <Rectangle.Fill>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                    <GradientStop Offset="0.0" Color="#00FFFFFF" />
-                                    <GradientStop Offset="0.5" Color="#1CFFFFFF" />
-                                    <GradientStop Offset="1.0" Color="#00FFFFFF" />
-                                    <LinearGradientBrush.RelativeTransform>
-                                        <TranslateTransform X="-1" />
-                                    </LinearGradientBrush.RelativeTransform>
-                                </LinearGradientBrush>
-                            </Rectangle.Fill>
-                        </Rectangle>
-                        <ControlTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True">
-                                <DataTrigger.EnterActions>
-                                    <BeginStoryboard x:Name="ShimmerStoryboard">
-                                        <Storyboard RepeatBehavior="Forever" Timeline.DesiredFrameRate="60">
-                                            <DoubleAnimation Storyboard.TargetName="PART_Shimmer"
-                                                             Storyboard.TargetProperty="(Shape.Fill).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)"
-                                                             From="-1"
-                                                             To="1"
-                                                             Duration="0:0:1.4" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </DataTrigger.EnterActions>
-                                <DataTrigger.ExitActions>
-                                    <StopStoryboard BeginStoryboardName="ShimmerStoryboard" />
-                                </DataTrigger.ExitActions>
-                            </DataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Shared compact list-row skeleton template for search loading state -->
-        <DataTemplate x:Key="OnlineVideoSkeletonItemTemplate">
-            <Grid Margin="0,0,0,4" Height="93" SnapsToDevicePixels="True">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="144" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="56" />
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0"
-                        Height="81"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                        ClipToBounds="True">
-                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Top" Margin="12,2,12,0">
-                    <Border Height="12"
-                            HorizontalAlignment="Left"
-                            Width="320"
-                            Background="{DynamicResource SurfaceInsetWellBrush}"
-                            CornerRadius="2"
-                            ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                    <Border Height="10"
-                            HorizontalAlignment="Left"
-                            Width="180"
-                            Margin="0,7,0,0"
-                            Background="{DynamicResource SurfaceInsetWellBrush}"
-                            CornerRadius="2"
-                            ClipToBounds="True">
-                        <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                    </Border>
-                </StackPanel>
-                <Border Grid.Column="2"
-                        Height="10"
-                        Width="36"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Top"
-                        Margin="0,4,0,0"
-                        Background="{DynamicResource SurfaceInsetWellBrush}"
-                        CornerRadius="2"
-                        ClipToBounds="True">
-                    <Control Style="{StaticResource SkeletonShimmerStyle}" />
-                </Border>
-            </Grid>
-        </DataTemplate>
-
-        <!-- Clean borderless ListBoxItem host for keyboard-navigable Recent grid and Search list -->
-        <Style x:Key="OnlineVideoCardContainerStyle" TargetType="ListBoxItem">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle">
-                <Setter.Value>
-                    <Style>
-                        <Setter Property="Control.Template">
-                            <Setter.Value>
-                                <ControlTemplate>
-                                    <Border BorderThickness="1"
-                                            BorderBrush="#55FFFFFF"
-                                            CornerRadius="{DynamicResource ControlCornerRadius}"
-                                            IsHitTestVisible="False"
-                                            SnapsToDevicePixels="True" />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- Shared right-click context menu for Recent grid cards -->
         <ContextMenu x:Key="RecentCardContextMenu">
             <MenuItem Header="Play" Click="OnContextPlayClick">
@@ -583,6 +289,7 @@
                 </MenuItem.Icon>
             </MenuItem>
         </ContextMenu>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid>

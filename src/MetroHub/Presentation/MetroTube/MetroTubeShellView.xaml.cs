@@ -11,7 +11,7 @@ namespace MetroHub.Presentation.MetroTube;
 /// <summary>
 /// Standalone pitch-black MetroTube shell hosting replaceable TopNav, MainContent, and BottomBar slots.
 /// </summary>
-public sealed partial class MetroTubeShellView : UserControl
+public sealed partial class MetroTubeShellView : UserControl, IDisposable
 {
     private static readonly string[] TopNavPivotIds =
     [
@@ -37,7 +37,7 @@ public sealed partial class MetroTubeShellView : UserControl
             ["playlists"] = static () => new MetroTubePlaceholderPageView("playlists", isSquare: false),
             ["podcasts"] = static () => new MetroTubePlaceholderPageView("podcasts", isSquare: true),
             ["channels"] = static () => new MetroTubePlaceholderPageView("channels", isSquare: false),
-            [MetroTubeTopNav.SearchPageId] = static () => new MetroTubePlaceholderPageView(MetroTubeTopNav.SearchPageId, isSquare: false)
+            [MetroTubeTopNav.SearchPageId] = static () => new MetroTubeSearchView()
         };
 
         _topNav = new MetroTubeTopNav(TopNavPivotIds);
@@ -65,4 +65,16 @@ public sealed partial class MetroTubeShellView : UserControl
     }
 
     protected override AutomationPeer? OnCreateAutomationPeer() => null;
+
+    public void Dispose()
+    {
+        foreach (UIElement view in _pageCache.Values)
+        {
+            if (view is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+        _pageCache.Clear();
+    }
 }

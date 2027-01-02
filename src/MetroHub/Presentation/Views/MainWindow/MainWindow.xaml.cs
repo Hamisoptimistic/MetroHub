@@ -1183,6 +1183,8 @@ public sealed partial class MainWindow : BorderlessFluentWindow, INotifyProperty
     protected override void OnClosed(EventArgs e)
     {
         MediaControlOverlay?.Dispose();
+        _metroTubeShell?.Dispose();
+        _metroTubeShell = null;
         CancelWorkspaceTransition();
         _runningAppTracker?.Dispose();
         _runningAppTracker = null;
